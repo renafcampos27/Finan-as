@@ -51,6 +51,7 @@ try:
         QSizePolicy,
         QTableView,
         QTableWidget,
+        QToolButton,
         QVBoxLayout,
         QWidget,
     )
@@ -195,31 +196,91 @@ class MovementsPage(BasePage):
         grid.addWidget(QLabel("Filtro guardado"), 4, 0)
         grid.addWidget(self.saved_filter, 4, 1, 1, 3)
         btns = FlowLayout(hspacing=8, vspacing=8)
-        for button in [
+        for primary_button in (
             self.apply_btn,
             self.new_btn,
             self.new_transfer_btn,
             self.edit_btn,
-            self.duplicate_btn,
             self.delete_btn,
+        ):
+            btns.addWidget(primary_button)
+
+        def _bind_action_menu(
+            menu: QMenu,
+            pairs: list[tuple[Any, QPushButton]],
+        ) -> None:
+            def _prepare() -> None:
+                apply_menu_theme(menu, self.app.theme)
+                for action, btn in pairs:
+                    action.setText(btn.text())
+                    action.setEnabled(btn.isEnabled())
+                    action.setToolTip(btn.toolTip())
+
+            menu.aboutToShow.connect(_prepare)
+
+        self.more_actions_btn = QToolButton(self)
+        self.more_actions_btn.setText("⚙️ Mais ações ▾")
+        self.more_actions_btn.setObjectName("Secondary")
+        self.more_actions_btn.setPopupMode(QToolButton.InstantPopup)
+        self.more_actions_btn.setCursor(Qt.PointingHandCursor)
+        more_menu = QMenu(self.more_actions_btn)
+        more_pairs: list[tuple[Any, QPushButton]] = []
+        for sec_btn in (
+            self.duplicate_btn,
             self.attach_btn,
             self.bulk_btn,
             self.rules_btn,
             self.duplicates_btn,
             self.reimbursements_btn,
+        ):
+            sec_btn.setParent(filters)
+            sec_btn.setVisible(False)
+            action = more_menu.addAction(sec_btn.text(), sec_btn.click)
+            if sec_btn.toolTip():
+                action.setToolTip(sec_btn.toolTip())
+            more_pairs.append((action, sec_btn))
+        more_menu.addSeparator()
+        self.pt_invoice_btn = QPushButton("🧾 Ler Fatura PT / QR AT…", filters)
+        self.pt_invoice_btn.setVisible(False)
+        self.pt_invoice_btn.clicked.connect(self.import_pt_invoice_or_qr)
+        pt_inv_action = more_menu.addAction(
+            self.pt_invoice_btn.text(), self.pt_invoice_btn.click
+        )
+        more_pairs.append((pt_inv_action, self.pt_invoice_btn))
+        _bind_action_menu(more_menu, more_pairs)
+        self.more_actions_btn.setMenu(more_menu)
+        btns.addWidget(self.more_actions_btn)
+
+        self.export_views_btn = QToolButton(self)
+        self.export_views_btn.setText("📤 Exportar & Filtros ▾")
+        self.export_views_btn.setObjectName("Secondary")
+        self.export_views_btn.setPopupMode(QToolButton.InstantPopup)
+        self.export_views_btn.setCursor(Qt.PointingHandCursor)
+        export_menu = QMenu(self.export_views_btn)
+        export_pairs: list[tuple[Any, QPushButton]] = []
+        for exp_btn in (
             self.export_btn,
             self.export_pdf_btn,
-        ]:
-            btns.addWidget(button)
-        for button in [
             self.save_filter_btn,
             self.load_filter_btn,
             self.delete_filter_btn,
-        ]:
-            btns.addWidget(button)
+        ):
+            exp_btn.setParent(filters)
+            exp_btn.setVisible(False)
+            action = export_menu.addAction(exp_btn.text(), exp_btn.click)
+            if exp_btn.toolTip():
+                action.setToolTip(exp_btn.toolTip())
+            export_pairs.append((action, exp_btn))
+        _bind_action_menu(export_menu, export_pairs)
+        self.export_views_btn.setMenu(export_menu)
+        btns.addWidget(self.export_views_btn)
+
         filters.v.addLayout(btns)
         self.summary = QGridLayout()
         self.summary.setSpacing(14)
+        self.register_responsive_grid(
+            self.summary, max_columns=4, min_column_width=190
+        )
         self.table = self._create_movements_table()
         self._movement_hover_card = MovementHoverCard(self.table.viewport())
         self._hovered_movement_id: Optional[int] = None
@@ -1089,6 +1150,7 @@ class MovementsPage(BasePage):
         self.clear_layout(self.summary)
         for i, m in enumerate(metrics):
             self.summary.addWidget(MetricCard(*m), 0, i)
+        self.reflow_responsive_grid(self.summary)
 
     def refresh(
         self,
@@ -1358,6 +1420,41 @@ class MovementsPage(BasePage):
                 "O movimento foi guardado, mas não foi possível adicionar "
                 f"{len(failed)} anexo(s): {names}{extra}.",
             )
+
+    def import_pt_invoice_or_qr(self) -> None:
+        """Create a movement pre-filled from a pasted AT QR payload or Portuguese PDF invoice."""
+        from PySide6.QtWidgets import QInputDialog
+        from services.pt_invoice_parser import parse_at_qr_payload
+
+        qr_text, ok = QInputDialog.getText(
+            self,
+            "Ler Fatura PT / QR AT",
+            "Cola a string do QR Code AT (ex.: A:503504564*B:...*O:42.50)\n"
+            "ou deixa em branco para escolher uma fatura PDF:",
+        )
+        if not ok:
+            return
+        qr_clean = str(qr_text or "").strip()
+        if qr_clean:
+            meta = parse_at_qr_payload(qr_clean)
+            if meta is None:
+                QMessageBox.warning(
+                    self,
+                    APP_TITLE,
+                    "Não foi possível validar o código QR AT (Portaria 195/2020).\n"
+                    "Confirma se contém o NIF emitente (A:) e campos separados por '*'.",
+                )
+                return
+            self.app.quick_add(qr_payload=qr_clean)
+            return
+        file_path, _ = QFileDialog.getOpenFileName(
+            self,
+            "Escolher fatura PDF portuguesa",
+            str(Path.home()),
+            "Faturas PDF (*.pdf);;Todos os ficheiros (*.*)",
+        )
+        if file_path:
+            self.app.quick_add(invoice_path=Path(file_path))
 
     def add_transaction(self) -> None:
         dialog = TransactionDialog(self.repo, self.app)

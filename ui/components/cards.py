@@ -8,7 +8,7 @@ from ui.core.read_scope import read_setting, invalidate_setting_read
 
 import json
 import sys
-from typing import Any, Optional
+from typing import Any, Callable, Optional
 
 from utils.qt_runtime import configure_qt_runtime
 
@@ -46,6 +46,7 @@ try:
         QLayout,
         QMenu,
         QProgressBar,
+        QPushButton,
         QSizePolicy,
         QVBoxLayout,
         QWidget,
@@ -217,6 +218,8 @@ class GlassCard(QFrame):
         self._original_context_badge: str = ""
         self._original_legend: str = ""
         self._density_baseline: tuple[int, int, int, int, int] | None = None
+        self.height_floor: int = 0
+        self.height_floor_managed: bool = False
         # Cards are painted manually because translucent QSS frames are inconsistent
         # across Windows/PySide6 render backends.
         self.setObjectName("GlassPaintedStrong" if strong else "GlassPainted")
@@ -758,6 +761,13 @@ class GlassCard(QFrame):
             try:
                 if getattr(self, "v", None) is not None and _is_qt_valid(self.v):
                     self.v.invalidate()
+                    if getattr(self, "height_floor_managed", False):
+                        self.setMinimumHeight(
+                            max(
+                                int(getattr(self, "height_floor", 0)),
+                                self.v.minimumSize().height(),
+                            )
+                        )
                 self.updateGeometry()
             except RuntimeError:
                 pass
@@ -779,12 +789,30 @@ class GlassCard(QFrame):
             self._queue_compact_height_sync()
         return result
 
+    def manage_height_floor(self, floor: int = 0) -> None:
+        """Track the layout minimum, bounded below by an explicit content floor."""
+        self.height_floor_managed = True
+        self.height_floor = max(0, int(floor))
+        try:
+            natural = self.v.minimumSize().height() if self.v is not None else 0
+        except RuntimeError:
+            natural = 0
+        self.setMinimumHeight(max(self.height_floor, natural))
+
     def resizeEvent(self, event):  # type: ignore[override]
         super().resizeEvent(event)
         try:
             if getattr(self, "v", None) is not None and _is_qt_valid(self.v):
                 min_h = self.v.minimumSize().height()
-                if min_h > 0 and self.minimumHeight() < min_h:
+                max_h = self.maximumHeight()
+                if 0 < max_h < 16_777_215:
+                    min_h = min(min_h, max_h)
+                if getattr(self, "height_floor_managed", False):
+                    target = max(int(getattr(self, "height_floor", 0)), min_h)
+                    if 0 < max_h < 16_777_215:
+                        target = min(target, max_h)
+                    self.setMinimumHeight(target)
+                elif min_h > 0 and self.minimumHeight() < min_h:
                     self.setMinimumHeight(min_h)
         except RuntimeError:
             pass
@@ -830,13 +858,18 @@ class GlassCard(QFrame):
         painter.setBrush(shadow)
         painter.drawRoundedRect(rect.translated(0, 2), radius, radius)
 
+        border_rgba = getattr(
+            theme,
+            "painter_border_rgba",
+            (255, 255, 255, 38) if dark else (20, 32, 53, 41),
+        )
+        neutral_border = QColor(*border_rgba)
         if dark:
             base = (
                 QColor(45, 55, 76, 241)
                 if self._glass_strong
                 else QColor(32, 39, 56, 227)
             )
-            neutral_border = QColor(255, 255, 255, 38)
             highlight = QColor(255, 255, 255, int(18 + hover * 22))
         else:
             base = (
@@ -844,7 +877,6 @@ class GlassCard(QFrame):
                 if self._glass_strong
                 else QColor(255, 255, 255, 220)
             )
-            neutral_border = QColor(255, 255, 255, 242)
             highlight = QColor(255, 255, 255, int(115 + hover * 90))
 
         fill_gradient = QLinearGradient(rect.topLeft(), rect.bottomRight())
@@ -1555,14 +1587,20 @@ class MetricCard(GlassCard):
         self.setProperty("metricVariant", self.variant)
         self.accent = safe_accent.name()
         self._original_title = str(title or "").strip()
+        self._unmasked_value = str(value or "")
+        self._privacy_masked = False
         self.tone = _normalise_tone(tone)
         self._explicit_accessible_text = str(accessible_text or "")
         self._clickable = False
         self._action_hint = str(action_hint or "")
 
+        # Compact executive geometry so primary KPIs + Hero chart stay above the fold
+        self.v.setContentsMargins(12, 9, 12, 9)
+        self.v.setSpacing(3)
+
         header = QHBoxLayout()
         header.setContentsMargins(0, 0, 0, 0)
-        header.setSpacing(10)
+        header.setSpacing(6)
         self.title_label = QLabel(str(title or ""))
         self.title_label.setObjectName("MetricTitle")
         self.title_label.setWordWrap(True)
@@ -1571,16 +1609,16 @@ class MetricCard(GlassCard):
         self.icon_badge = QLabel(str(icon or ""))
         self.icon_badge.setObjectName("MetricIconBadge")
         self.icon_badge.setAlignment(Qt.AlignCenter)
-        self.icon_badge.setFixedSize(42, 42)
+        self.icon_badge.setFixedSize(30, 30)
         emoji_font = QFont("Segoe UI Emoji")
-        emoji_font.setPixelSize(19)
+        emoji_font.setPixelSize(15)
         self.icon_badge.setFont(emoji_font)
         self.icon_badge.setAccessibleName(f"Ícone de {title}")
         self.icon_badge.setStyleSheet(
             "background-color: "
-            f"{_rgba_css(safe_accent, 34)}; color: {safe_accent.name()}; "
-            f"border: 1px solid {_rgba_css(safe_accent, 60)}; "
-            "border-radius: 14px;"
+            f"{_rgba_css(safe_accent, 28)}; color: {safe_accent.name()}; "
+            f"border: 1px solid {_rgba_css(safe_accent, 52)}; "
+            "border-radius: 9px;"
         )
         header.addWidget(self.title_label, 1)
         header.addWidget(self.icon_badge, 0, Qt.AlignTop)
@@ -1593,11 +1631,12 @@ class MetricCard(GlassCard):
         self.delta_label.setObjectName("MetricDelta")
         self.delta_label.setWordWrap(True)
         self.delta_label.setStyleSheet(
-            f"color: {safe_accent.name()}; font-weight: 750; background: transparent;"
+            f"color: {safe_accent.name()}; font-weight: 700; background: transparent;"
         )
         self.v.addWidget(self.delta_label)
 
         self.sparkline = _MetricSparkline(safe_accent.name(), self)
+        self.sparkline.setFixedHeight(22)
         self.sparkline.set_values(trend or [], trend_label)
         self.v.addWidget(self.sparkline)
 
@@ -1616,8 +1655,14 @@ class MetricCard(GlassCard):
         self.progress_bar.setObjectName("MetricProgress")
         self.progress_bar.setRange(0, 100)
         self.progress_bar.setTextVisible(False)
-        self.progress_bar.setFixedHeight(7)
+        self.progress_bar.setFixedHeight(5)
         self.v.addWidget(self.progress_bar)
+
+        # Compatibility aliases for inspection helpers
+        self.title_lbl = self.title_label
+        self.value_lbl = self.value_label
+        self.delta_lbl = self.delta_label
+        self.sub_lbl = self.delta_label
 
         self.set_data(
             value=str(value or ""),
@@ -1753,6 +1798,72 @@ class MetricCard(GlassCard):
             pass
         self._apply_custom_phrase_elements(self.phrase_preferences())
 
+    def update_content(
+        self,
+        value: Optional[str] = None,
+        sub: Optional[str] = None,
+        *,
+        delta: Optional[str] = None,
+        status: Optional[str] = None,
+        tone: Optional[str] = None,
+        progress: object = _UNSET,
+        trend: object = _UNSET,
+        trend_label: Optional[str] = None,
+    ) -> None:
+        """Partial content updater compatible with privacy masking."""
+        if value is not None:
+            self._unmasked_value = str(value)
+        self.set_data(
+            value="••••••" if (self._privacy_masked and value is not None) else value,
+            delta=delta if delta is not None else sub,
+            status=status,
+            tone=tone,
+            progress=progress,
+            trend=trend,
+            trend_label=trend_label,
+        )
+
+    def set_privacy_masked(self, masked: bool) -> None:
+        """Mask or restore the primary value while preserving context labels."""
+        self._privacy_masked = bool(masked)
+        val_w = getattr(self, "value_label", None)
+        if val_w is not None and _is_qt_valid(val_w):
+            try:
+                if not self._privacy_masked and self._unmasked_value:
+                    val_w.setText(self._unmasked_value)
+                elif self._privacy_masked:
+                    current = (
+                        val_w.fullText()
+                        if hasattr(val_w, "fullText")
+                        else val_w.text()
+                    )
+                    if current and current != "••••••":
+                        self._unmasked_value = current
+                    val_w.setText("••••••")
+            except RuntimeError:
+                pass
+
+    def apply_theme(self) -> None:
+        """Reapply accent and tone styles without recreating child widgets."""
+        safe_accent = _safe_color(self.accent)
+        if getattr(self, "icon_badge", None) is not None and _is_qt_valid(
+            self.icon_badge
+        ):
+            self.icon_badge.setStyleSheet(
+                "background-color: "
+                f"{_rgba_css(safe_accent, 28)}; color: {safe_accent.name()}; "
+                f"border: 1px solid {_rgba_css(safe_accent, 52)}; "
+                "border-radius: 9px;"
+            )
+        if getattr(self, "delta_label", None) is not None and _is_qt_valid(
+            self.delta_label
+        ):
+            self.delta_label.setStyleSheet(
+                f"color: {safe_accent.name()}; font-weight: 700; background: transparent;"
+            )
+        _apply_tone(getattr(self, "status_label", None), self.tone)
+        _apply_tone(getattr(self, "progress_bar", None), self.tone)
+
     def available_customization_elements(self) -> dict[str, dict[str, Any]]:
         elements = super().available_customization_elements()
         prefs = self.phrase_preferences()
@@ -1868,3 +1979,175 @@ class MetricCard(GlassCard):
             event.accept()
             return
         super().keyPressEvent(event)
+
+
+class SubtleSectionPanel(QFrame):
+    """Level-2 recessed surface for nested sections inside a GlassCard.
+
+    Eliminates double-glassmorphism borders/shadows while preserving optional
+    semantic left-stripe accents via dynamic ``tone`` QSS properties.
+    """
+
+    def __init__(
+        self,
+        title: str = "",
+        *,
+        tone: str = "neutral",
+        parent: Optional[QWidget] = None,
+    ) -> None:
+        super().__init__(parent)
+        self.setObjectName("SubtleSectionPanel")
+        self.setAttribute(Qt.WA_StyledBackground, True)
+        self.setProperty("tone", _normalise_tone(tone) if tone != "accent" else "accent")
+        self.v = QVBoxLayout(self)
+        self.v.setContentsMargins(12, 10, 12, 10)
+        self.v.setSpacing(6)
+        self.title_label: Optional[QLabel] = None
+        if title:
+            self.title_label = QLabel(str(title))
+            self.title_label.setObjectName("CompactMetricTitle")
+            self.title_label.setWordWrap(True)
+            self.v.addWidget(self.title_label)
+
+    def set_tone(self, tone: str) -> None:
+        resolved = "accent" if str(tone).strip().lower() == "accent" else _normalise_tone(tone)
+        self.setProperty("tone", resolved)
+        style = self.style()
+        if style is not None:
+            style.unpolish(self)
+            style.polish(self)
+
+
+class CompactMetricRow(QFrame):
+    """Single-strip secondary KPI tile (~54px) for executive metric bands."""
+
+    clicked = Signal()
+
+    def __init__(
+        self,
+        title: str,
+        value: str,
+        subtitle: str = "",
+        *,
+        accent: str = "#0A84FF",
+        icon: str = "",
+        clickable: bool = False,
+        action_hint: str = "",
+        parent: Optional[QWidget] = None,
+    ) -> None:
+        super().__init__(parent)
+        self.setObjectName("CompactMetricRow")
+        self.setAttribute(Qt.WA_StyledBackground, True)
+        self.setMinimumHeight(52)
+        self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+        self._clickable = bool(clickable)
+        self._accent = _safe_color(accent).name()
+
+        row = QHBoxLayout(self)
+        row.setContentsMargins(12, 7, 12, 7)
+        row.setSpacing(10)
+
+        left_col = QVBoxLayout()
+        left_col.setContentsMargins(0, 0, 0, 0)
+        left_col.setSpacing(1)
+
+        title_text = f"{icon} {title}".strip() if icon else str(title or "")
+        self.title_label = QLabel(title_text)
+        self.title_label.setObjectName("CompactMetricTitle")
+        left_col.addWidget(self.title_label)
+
+        self.subtitle_label = QLabel(str(subtitle or ""))
+        self.subtitle_label.setObjectName("CompactMetricSub")
+        self.subtitle_label.setVisible(bool(subtitle))
+        left_col.addWidget(self.subtitle_label)
+
+        self.value_label = QLabel(str(value or ""))
+        self.value_label.setObjectName("CompactMetricValue")
+        self.value_label.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
+
+        row.addLayout(left_col, 1)
+        row.addWidget(self.value_label, 0, Qt.AlignRight | Qt.AlignVCenter)
+
+        self.set_clickable(clickable, action_hint)
+
+    def set_data(self, value: str, subtitle: str = "") -> None:
+        self.value_label.setText(str(value or ""))
+        self.subtitle_label.setText(str(subtitle or ""))
+        self.subtitle_label.setVisible(bool(subtitle))
+
+    def set_clickable(self, clickable: bool, action_hint: str = "") -> None:
+        self._clickable = bool(clickable)
+        self.setCursor(Qt.PointingHandCursor if self._clickable else Qt.ArrowCursor)
+        self.setFocusPolicy(Qt.StrongFocus if self._clickable else Qt.NoFocus)
+        if action_hint:
+            self.setToolTip(str(action_hint))
+
+    def mouseReleaseEvent(self, event):  # type: ignore[override]
+        if (
+            self._clickable
+            and event.button() == Qt.LeftButton
+            and self.rect().contains(event.position().toPoint())
+        ):
+            self.clicked.emit()
+            event.accept()
+            return
+        super().mouseReleaseEvent(event)
+
+    def keyPressEvent(self, event):  # type: ignore[override]
+        if self._clickable and event.key() in (
+            Qt.Key_Return,
+            Qt.Key_Enter,
+            Qt.Key_Space,
+        ):
+            self.clicked.emit()
+            event.accept()
+            return
+        super().keyPressEvent(event)
+
+
+class EmptyStateWidget(QFrame):
+    """Consistent executive empty state with icon, title, subtitle, and optional CTA."""
+
+    def __init__(
+        self,
+        icon: str,
+        title: str,
+        subtitle: str = "",
+        action_text: str = "",
+        action_callback: Optional[Callable[[], Any]] = None,
+        parent: Optional[QWidget] = None,
+    ) -> None:
+        super().__init__(parent)
+        self.setObjectName("EmptyStatePanel")
+        self.setAttribute(Qt.WA_StyledBackground, True)
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(24, 24, 24, 24)
+        layout.setSpacing(8)
+        layout.setAlignment(Qt.AlignCenter)
+
+        self.icon_label = QLabel(str(icon or ""))
+        self.icon_label.setAlignment(Qt.AlignCenter)
+        self.icon_label.setStyleSheet("font-size: 28px; background: transparent;")
+        layout.addWidget(self.icon_label)
+
+        self.title_label = QLabel(str(title or ""))
+        self.title_label.setObjectName("CardTitle")
+        self.title_label.setAlignment(Qt.AlignCenter)
+        self.title_label.setWordWrap(True)
+        layout.addWidget(self.title_label)
+
+        self.subtitle_label: Optional[QLabel] = None
+        if subtitle:
+            self.subtitle_label = QLabel(str(subtitle))
+            self.subtitle_label.setObjectName("Subtle")
+            self.subtitle_label.setAlignment(Qt.AlignCenter)
+            self.subtitle_label.setWordWrap(True)
+            layout.addWidget(self.subtitle_label)
+
+        self.action_btn: Optional[QPushButton] = None
+        if action_text and callable(action_callback):
+            self.action_btn = QPushButton(str(action_text))
+            self.action_btn.setObjectName("Primary")
+            self.action_btn.setCursor(Qt.PointingHandCursor)
+            self.action_btn.clicked.connect(action_callback)
+            layout.addWidget(self.action_btn, 0, Qt.AlignCenter)

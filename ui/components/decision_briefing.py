@@ -26,7 +26,7 @@ except Exception as exc:  # pragma: no cover - only used when PySide6 is missing
     print(exc)
     sys.exit(1)
 
-from ui.components.cards import GlassCard
+from ui.components.cards import GlassCard, SubtleSectionPanel
 from ui.core.layouts import FlowLayout
 from utils.helpers import eur, percent, safe_float
 
@@ -268,6 +268,36 @@ class DecisionBriefingCard(GlassCard):
         )
         self.v.addWidget(self.summary_panel)
 
+        self.actionable_strip = SubtleSectionPanel(tone="accent", parent=self)
+        self.actionable_strip.setObjectName("SubtleSectionPanel")
+        self.actionable_strip.v.setContentsMargins(10, 8, 10, 8)
+        self.actionable_strip.v.setSpacing(6)
+        self._review_primary_page = "movimentos"
+        strip_row = QHBoxLayout()
+        strip_row.setContentsMargins(0, 0, 0, 0)
+        strip_row.setSpacing(8)
+        self.safe_to_spend_label = QLabel()
+        self.safe_to_spend_label.setObjectName("DecisionPriorityMessage")
+        self.safe_to_spend_label.setWordWrap(True)
+        self.safe_to_spend_label.setSizePolicy(
+            QSizePolicy.Expanding, QSizePolicy.Preferred
+        )
+        strip_row.addWidget(self.safe_to_spend_label, 1)
+        self.review_queue_btn = QPushButton()
+        self.review_queue_btn.setObjectName("DecisionAction")
+        self.review_queue_btn.setCursor(Qt.PointingHandCursor)
+        self.review_queue_btn.setSizePolicy(QSizePolicy.Maximum, QSizePolicy.Fixed)
+        self.review_queue_btn.clicked.connect(self._open_review_queue)
+        strip_row.addWidget(self.review_queue_btn, 0, Qt.AlignVCenter)
+        self.actionable_strip.v.addLayout(strip_row)
+        self.actionable_strip.setVisible(False)
+        self.v.addWidget(self.actionable_strip)
+        self.fit_label_height(
+            self.safe_to_spend_label,
+            word_wrap=True,
+            stable_measurement=True,
+        )
+
         self.rows_host = QWidget()
         self.rows_host.setObjectName("DecisionRows")
         self.rows_layout = QVBoxLayout(self.rows_host)
@@ -284,6 +314,13 @@ class DecisionBriefingCard(GlassCard):
             self.method_label,
             word_wrap=True,
             stable_measurement=True,
+        )
+
+    def _open_review_queue(self) -> None:
+        self.action_requested.emit(
+            str(getattr(self, "_review_primary_page", "movimentos") or "movimentos"),
+            "",
+            "",
         )
 
     def set_data(
@@ -328,6 +365,47 @@ class DecisionBriefingCard(GlassCard):
             "🗓️ O filtro aplica-se aos totais. Cada prioridade indica abaixo o "
             "período específico dos dados que utiliza."
         )
+
+        safe_info = dict(self._data.get("safe_to_spend") or {})
+        review_info = dict(self._data.get("review_queue") or {})
+        safe_available = bool(safe_info.get("available"))
+        review_total = max(0, int(safe_float(review_info.get("total"))))
+        show_strip = safe_available or review_total > 0
+        self.actionable_strip.setVisible(show_strip)
+        if show_strip:
+            if safe_available:
+                avail_val = safe_float(safe_info.get("amount"))
+                daily_val = safe_float(safe_info.get("daily_allowance"))
+                committed_val = safe_float(safe_info.get("committed_30d"))
+                days_left = max(1, int(safe_float(safe_info.get("days_left"), 1)))
+                safe_tone = str(safe_info.get("tone") or "accent")
+                self.actionable_strip.set_tone(
+                    safe_tone if safe_tone in ("positive", "warning", "negative") else "accent"
+                )
+                self.safe_to_spend_label.setText(
+                    f"💳 Livre para gastar: {eur(avail_val, privacy)} "
+                    f"({eur(daily_val, privacy)}/dia nos próximos {days_left} dias · "
+                    f"compromissos 30d: {eur(committed_val, privacy)})"
+                )
+                self.safe_to_spend_label.setVisible(True)
+            else:
+                self.actionable_strip.set_tone("accent")
+                self.safe_to_spend_label.setText("📋 Itens pendentes de revisão local")
+                self.safe_to_spend_label.setVisible(True)
+            if review_total > 0:
+                self._review_primary_page = str(
+                    review_info.get("primary_page") or "movimentos"
+                )
+                parts = [
+                    f"{int(item.get('count', 0))} {str(item.get('label', '')).lower()}"
+                    for item in review_info.get("items", [])
+                    if isinstance(item, dict) and int(item.get("count", 0)) > 0
+                ]
+                self.review_queue_btn.setText(f"📋 Por rever ({review_total})  →")
+                self.review_queue_btn.setToolTip(" · ".join(parts))
+                self.review_queue_btn.setVisible(True)
+            else:
+                self.review_queue_btn.setVisible(False)
 
         while self.rows_layout.count():
             item = self.rows_layout.takeAt(0)

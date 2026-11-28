@@ -479,6 +479,7 @@ class LiquidFinanceApp(QMainWindow):
             dark=self.repo.setting("liquid_dark", "0") == "1",
             privacy=self.repo.setting("liquid_privacy", "0") == "1",
             primary_color_name=self.repo.setting("liquid_primary", "Azul"),
+            font_scale=self.repo.setting("global_font_scale", "Normal (100%)"),
         )
         # Install top-level popup selectors before the widget tree exists.
         # Applying QApplication QSS after hundreds of widgets were created
@@ -657,6 +658,7 @@ class LiquidFinanceApp(QMainWindow):
         # most sensitive part of startup.
         QTimer.singleShot(100, self.sync_content_size)
         self._setup_shortcuts()
+        self.setAcceptDrops(True)
         self.accessibility_manager.audit_tree(self)
         self._apply_startup_geometry()
         self._chrome_reflow_timer.start(0)
@@ -2091,6 +2093,7 @@ class LiquidFinanceApp(QMainWindow):
             dark=self.repo.setting("liquid_dark", "0") == "1",
             privacy=self.repo.setting("liquid_privacy", "0") == "1",
             primary_color_name=self.repo.setting("liquid_primary", "Azul"),
+            font_scale=self.repo.setting("global_font_scale", "Normal (100%)"),
         )
         popup_theme_changed = previous_popup_theme != (
             self.theme.dark,
@@ -2141,6 +2144,8 @@ class LiquidFinanceApp(QMainWindow):
             self.refresh_all()
 
     def apply_font_scale(self) -> None:
+        from ui.core.theme import font_scale_factor
+
         val = self.repo.setting("global_font_scale", "Normal (100%)")
         scale_map = {
             "Pequeno (90%)": 9,
@@ -2154,7 +2159,18 @@ class LiquidFinanceApp(QMainWindow):
         QApplication.instance().setFont(font)
         self.setFont(font)
 
+        if hasattr(self, "theme") and self.theme is not None:
+            new_factor = font_scale_factor(val)
+            if abs(getattr(self.theme, "font_scale", 1.0) - new_factor) > 1e-6:
+                self.theme.font_scale = new_factor
+                self.setStyleSheet(self.theme.stylesheet())
+
         for page in self.pages.values():
+            if hasattr(page, "set_dashboard_filters_expanded") and hasattr(
+                page, "filters_card"
+            ):
+                expanded = bool(page.filters_card.property("filtersExpanded"))
+                page.set_dashboard_filters_expanded(expanded)
             if hasattr(page, "reflow_responsive_grids"):
                 page.reflow_responsive_grids()
         self.update()
@@ -2488,8 +2504,77 @@ class LiquidFinanceApp(QMainWindow):
         if message:
             self.statusBar().showMessage(message, 4500)
 
-    def quick_add(self) -> None:
+    def dragEnterEvent(self, event) -> None:  # type: ignore[override]
+        mime = event.mimeData() if event is not None else None
+        if mime is not None and mime.hasUrls():
+            supported = {".csv", ".ofx", ".qfx", ".qif", ".pdf", ".png", ".jpg", ".jpeg", ".webp"}
+            for url in mime.urls():
+                if url.isLocalFile() and Path(url.toLocalFile()).suffix.casefold() in supported:
+                    event.acceptProposedAction()
+                    return
+        super().dragEnterEvent(event)
+
+    def dropEvent(self, event) -> None:  # type: ignore[override]
+        mime = event.mimeData() if event is not None else None
+        if mime is not None and mime.hasUrls():
+            paths = [
+                Path(url.toLocalFile())
+                for url in mime.urls()
+                if url.isLocalFile()
+            ]
+            if paths and self.handle_dropped_paths(paths):
+                event.acceptProposedAction()
+                return
+        super().dropEvent(event)
+
+    def handle_dropped_paths(self, paths: list[Path]) -> str:
+        """Route dropped statement or Portuguese invoice files to the right workflow."""
+        statement_exts = {".csv", ".ofx", ".qfx", ".qif"}
+        invoice_exts = {".pdf", ".png", ".jpg", ".jpeg", ".webp"}
+        for raw_path in paths:
+            path = Path(raw_path)
+            if not path.is_file():
+                continue
+            ext = path.suffix.casefold()
+            if ext in statement_exts:
+                self.goto("importacao")
+                import_page = self.pages["importacao"]
+                loader = getattr(import_page, "load_statement_file", None)
+                if callable(loader) and loader(path):
+                    self.statusBar().showMessage(
+                        f"Extrato carregado por arrasto: {path.name}", 4000
+                    )
+                    return "statement"
+                return ""
+            if ext in invoice_exts:
+                self.quick_add(invoice_path=path)
+                return "invoice"
+        self.statusBar().showMessage(
+            "Formato não suportado para arrasto (usa CSV/OFX/QIF ou fatura PDF/imagem).",
+            4000,
+        )
+        return ""
+
+    def quick_add(
+        self,
+        *,
+        invoice_path: Optional[Path] = None,
+        qr_payload: str = "",
+    ) -> None:
         dialog = TransactionDialog(self.repo, self)
+        if qr_payload:
+            from services.pt_invoice_parser import parse_at_qr_payload
+
+            meta = parse_at_qr_payload(qr_payload)
+            if meta is not None:
+                dialog.apply_pt_invoice(meta, attachment_path=invoice_path)
+        elif invoice_path is not None:
+            meta = (
+                self.document_service.inspect_pt_invoice(invoice_path)
+                if Path(invoice_path).suffix.casefold() == ".pdf"
+                else None
+            )
+            dialog.apply_pt_invoice(meta, attachment_path=invoice_path)
         if dialog.exec() == QDialog.Accepted:
             data = dialog.extended_data()
             if not data["description"]:

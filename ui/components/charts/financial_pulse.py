@@ -10,9 +10,7 @@ from PySide6.QtCore import QPointF, QRectF, Qt
 from PySide6.QtGui import (
     QColor,
     QFont,
-    QLinearGradient,
     QPainter,
-    QPainterPath,
     QPen,
 )
 from PySide6.QtWidgets import QWidget
@@ -20,7 +18,6 @@ from PySide6.QtWidgets import QWidget
 from ui.components.charts.base import StableChart
 from ui.components.charts.utils import (
     _chart_accent,
-    _chart_bg,
     _chart_grid,
     _chart_muted,
     _chart_negative,
@@ -220,29 +217,39 @@ class CumulativeCashflowChart(StableChart):
     ) -> None:
         if not points:
             return
-        path = QPainterPath(points[0])
-        for point in points[1:]:
-            path.lineTo(point)
-        area = QPainterPath(path)
-        area.lineTo(points[-1].x(), bottom)
-        area.lineTo(points[0].x(), bottom)
-        area.closeSubpath()
-        # BUG-CHART-PULSE-01: a flat series (top == bottom) would create a
-        # QLinearGradient with coincident start/end points (invalid); clamp
-        # the span to a minimum non-zero length.
-        gradient_top = points[0].y()
-        gradient_span = bottom - gradient_top
-        if gradient_span < 1.0:
-            gradient_top = bottom - 1.0
-            gradient_span = 1.0
-        fill = QLinearGradient(0, gradient_top, 0, bottom)
-        top_color = QColor(color)
-        top_color.setAlpha(52)
-        bottom_color = QColor(color)
-        bottom_color.setAlpha(3)
-        fill.setColorAt(0.0, top_color)
-        fill.setColorAt(1.0, bottom_color)
-        painter.fillPath(area, fill)
+        from ui.components.charts.utils import (
+            build_smooth_bezier_path,
+            draw_area_gradient,
+            draw_crosshair_and_halo,
+        )
+
+        theme = self.theme_provider()
+        if len(points) == 1:
+            left, top, right, btm = self._plot_rect()
+            plot_box = QRectF(left, top, right - left, btm - top)
+            ref_pen = QPen(color, 1.2, Qt.DashLine)
+            painter.setPen(ref_pen)
+            painter.drawLine(
+                QPointF(left, points[0].y()), QPointF(right, points[0].y())
+            )
+            draw_crosshair_and_halo(
+                painter, points[0], plot_box, color, theme=theme, draw_vertical=False
+            )
+            return
+
+        path = build_smooth_bezier_path(points, tension=0.35, clamp_monotone=True)
+        # BUG-CHART-PULSE-01: keep a non-zero vertical span for flat series.
+        draw_area_gradient(
+            painter,
+            path,
+            points[0],
+            points[-1],
+            max(float(bottom), points[0].y() + 1.0),
+            color,
+            top_alpha=56,
+            mid_alpha=18,
+            bottom_alpha=3,
+        )
         pen = QPen(color, 2.6)
         pen.setCapStyle(Qt.RoundCap)
         pen.setJoinStyle(Qt.RoundJoin)
@@ -258,6 +265,8 @@ class CumulativeCashflowChart(StableChart):
     ) -> None:
         if not points:
             return
+        from ui.components.charts.utils import build_smooth_bezier_path
+
         reference = QColor(color)
         reference.setAlpha(168)
         # BUG-CHART-PULSE-01: with a single comparison point the dashed path
@@ -268,9 +277,7 @@ class CumulativeCashflowChart(StableChart):
             painter.setBrush(reference)
             painter.drawEllipse(points[0], 3.2, 3.2)
             return
-        path = QPainterPath(points[0])
-        for point in points[1:]:
-            path.lineTo(point)
+        path = build_smooth_bezier_path(points, tension=0.35, clamp_monotone=True)
         pen = QPen(reference, 1.8, Qt.DashLine)
         pen.setCapStyle(Qt.RoundCap)
         pen.setJoinStyle(Qt.RoundJoin)
@@ -358,8 +365,10 @@ class CumulativeCashflowChart(StableChart):
             )
 
     def render_chart(self, painter: QPainter) -> None:
+        from ui.components.charts.utils import draw_chart_surface
+
         theme = self.theme_provider()
-        painter.fillRect(self.rect(), _chart_bg(theme))
+        draw_chart_surface(painter, self.rect(), theme=theme, radius=12.0)
         self._point_positions = []
         if not self.rows:
             self.draw_empty(painter, "Sem movimentos no período selecionado")
@@ -723,8 +732,13 @@ class SavingsEfficiencyChart(StableChart):
             )
 
     def render_chart(self, painter: QPainter) -> None:
+        from ui.components.charts.utils import (
+            build_smooth_bezier_path,
+            draw_chart_surface,
+        )
+
         theme = self.theme_provider()
-        painter.fillRect(self.rect(), _chart_bg(theme))
+        draw_chart_surface(painter, self.rect(), theme=theme, radius=12.0)
         self._bar_rects = []
         self._rate_points = []
         self._comparison_rate_points = []
@@ -858,7 +872,6 @@ class SavingsEfficiencyChart(StableChart):
         painter.setPen(target_pen)
         painter.drawLine(QPointF(left, target_y), QPointF(right, target_y))
 
-        comparison_rate_path = QPainterPath()
         for index, row in enumerate(self.rows):
             reference = self._comparison_for_index(index)
             if reference is None:
@@ -869,17 +882,18 @@ class SavingsEfficiencyChart(StableChart):
                 rate_y(safe_float(reference["savings_rate"])),
             )
             self._comparison_rate_points.append(point)
-            if len(self._comparison_rate_points) == 1:
-                comparison_rate_path.moveTo(point)
-            else:
-                comparison_rate_path.lineTo(point)
         if self._comparison_rate_points:
             comparison_rate_pen = QPen(_chart_muted(theme), 1.8, Qt.DashLine)
             comparison_rate_pen.setCapStyle(Qt.RoundCap)
             comparison_rate_pen.setJoinStyle(Qt.RoundJoin)
             painter.setPen(comparison_rate_pen)
             painter.setBrush(Qt.NoBrush)
-            painter.drawPath(comparison_rate_path)
+            if len(self._comparison_rate_points) >= 2:
+                painter.drawPath(
+                    build_smooth_bezier_path(
+                        self._comparison_rate_points, clamp_monotone=True
+                    )
+                )
             # BUG-AUD-C140 hardening: a single comparison point collapses the
             # dashed path to an empty segment; draw an explicit dot so the
             # reference stays visible (same treatment as CHART-PULSE-01).
@@ -888,15 +902,11 @@ class SavingsEfficiencyChart(StableChart):
                 painter.setBrush(_chart_muted(theme))
                 painter.drawEllipse(self._comparison_rate_points[0], 3.2, 3.2)
 
-        rate_path = QPainterPath()
         for index, row in enumerate(self.rows):
             center_x = left + slot * (index + 0.5)
             point = QPointF(center_x, rate_y(safe_float(row["savings_rate"])))
             self._rate_points.append(point)
-            if index == 0:
-                rate_path.moveTo(point)
-            else:
-                rate_path.lineTo(point)
+        rate_path = build_smooth_bezier_path(self._rate_points, clamp_monotone=True)
         rate_pen = QPen(_chart_accent(theme), 2.6)
         rate_pen.setCapStyle(Qt.RoundCap)
         rate_pen.setJoinStyle(Qt.RoundJoin)

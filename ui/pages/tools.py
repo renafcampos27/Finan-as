@@ -50,6 +50,7 @@ from utils.app_logging import log_exception
 from utils.output_security import html_text, privacy_export_cell
 from utils.helpers import (
     APP_TITLE,
+    BLUE,
     GREEN,
     ORANGE,
     RED,
@@ -62,7 +63,7 @@ from ui.core.page import BasePage
 from ui.core.form_accessibility import bind_field
 from ui.core.smart_table import SmartTableWidgetItem as QTableWidgetItem
 from ui.core.widgets import EuroSpinBox
-from ui.components.cards import GlassCard
+from ui.components.cards import GlassCard, MetricCard
 from ui.components.charts import DonutChart
 from services.imports import (
     AMOUNT_LOCALE_AUTO,
@@ -763,20 +764,25 @@ class SmartImportPage(BasePage):
         )
         if not path:
             return
+        self.load_statement_file(Path(path))
+
+    def load_statement_file(self, path: Path | str) -> bool:
+        """Load a bank or broker statement file directly (dialog or drag-and-drop)."""
+        target = Path(path)
         try:
-            data = self.import_service.read_file(Path(path))
+            data = self.import_service.read_file(target)
         except Exception as exc:
             QMessageBox.warning(
                 self, APP_TITLE, f"Não foi possível ler o extrato:\n{exc}"
             )
-            return
+            return False
         self.headers = data.headers
         self.rows = data.rows
         self.csv_encoding = data.encoding
         self.csv_warnings = data.warnings
         self.detected_bank = self.import_service.detect_bank_dialect(self.headers)
         self.source_sha256 = getattr(data, "source_sha256", "")
-        self.source_path = Path(path)
+        self.source_path = target
         self._review_batch = None
         self.account_nature = "credit_card" if data.is_credit_card else "bank"
         self.account_nature_label.setText("Conta: cartão de crédito" if data.is_credit_card else "Conta: bancária / não identificada")
@@ -829,6 +835,7 @@ class SmartImportPage(BasePage):
             for combo in mapping_combos:
                 combo.blockSignals(False)
         self.populate_preview()
+        return True
 
     def import_mapping(self) -> dict[str, str]:
         return {
@@ -1023,6 +1030,15 @@ class SmartImportPage(BasePage):
         repeated_file = self.import_service.file_history_warning(self.source_sha256, [entry.transaction.account for entry in result.rows])
         if repeated_file:
             warning_line += "<br>⚠️ " + html_text(repeated_file)
+        is_broker = getattr(self.import_service, "is_broker_dialect", None)
+        if callable(is_broker) and is_broker(str(getattr(self, "detected_bank", "") or "")):
+            warning_line += (
+                "<br>ℹ️ "
+                + html_text(
+                    "Extrato de corretora detetado: importa apenas fluxos de caixa, "
+                    "dividendos e comissões. Vendas para IRS exigem fecho explícito na Carteira."
+                )
+            )
         self.import_btn.setEnabled(not result.ambiguous_dates)
         if self._review_batch is not None:
             pending = self._review_batch.pending_count
@@ -1142,10 +1158,18 @@ class SimulatorPage(BasePage):
         for i, (label, w) in enumerate(widgets):
             form.addWidget(QLabel(label), i // 2 * 2, i % 2)
             form.addWidget(w, i // 2 * 2 + 1, i % 2)
+        self.kpi_summary = QGridLayout()
+        self.kpi_summary.setSpacing(12)
+        self.register_responsive_grid(
+            self.kpi_summary, max_columns=3, min_column_width=190
+        )
+
         self.result = QTextEdit()
+        self.out = self.result
         self.result.setReadOnly(True)
-        self.result.setMinimumHeight(360)
+        self.result.setMinimumHeight(170)
         result_card = GlassCard("Impacto estimado", strong=True)
+        result_card.v.addLayout(self.kpi_summary)
         result_card.v.addWidget(self.result)
         self.body.addWidget(form_card)
         self.body.addWidget(result_card)
@@ -1200,14 +1224,63 @@ class SimulatorPage(BasePage):
         annual = monthly * 12 - self.purchase.value()
         before = self.income.value() - self.expenses.value()
         gain = (income - expenses) - before
+        privacy = bool(getattr(self.app.theme, "privacy", False))
+
+        while self.kpi_summary.count():
+            item = self.kpi_summary.takeAt(0)
+            if item.widget():
+                item.widget().deleteLater()
+
+        gain_prefix = "+" if gain > 0 and not privacy else ""
+        kpis = [
+            MetricCard(
+                "Poupança mensal no cenário",
+                eur(monthly, privacy),
+                f"Antes: {eur(before, privacy)}",
+                GREEN if monthly >= 0 else RED,
+                "💰",
+                status="Positivo" if monthly >= 0 else "Défice",
+                tone="positive" if monthly >= 0 else "negative",
+            ),
+            MetricCard(
+                "Ganho mensal de folga",
+                f"{gain_prefix}{eur(gain, privacy)}",
+                f"Investimento extra: {eur(self.extra_invest.value(), privacy)}/mês",
+                BLUE if gain >= 0 else ORANGE,
+                "📈",
+                status=(
+                    "Melhoria"
+                    if gain > 0
+                    else ("Neutro" if gain == 0 else "Pressão")
+                ),
+                tone=(
+                    "positive"
+                    if gain > 0
+                    else ("neutral" if gain == 0 else "warning")
+                ),
+            ),
+            MetricCard(
+                "Saldo anual após compra",
+                eur(annual, privacy),
+                f"Compra única: {eur(self.purchase.value(), privacy)}",
+                GREEN if annual >= 0 else RED,
+                "🛡️",
+                status="Sustentável" if annual >= 0 else "Atenção",
+                tone="positive" if annual >= 0 else "negative",
+            ),
+        ]
+        for idx, card in enumerate(kpis):
+            self.kpi_summary.addWidget(card, 0, idx)
+        self.reflow_responsive_grid(self.kpi_summary)
+
         lines = [
             "RESULTADO DO CENÁRIO",
             "",
-            f"Poupança mensal atual estimada: {eur(before, self.app.theme.privacy)}",
-            f"Poupança mensal no cenário: {eur(monthly, self.app.theme.privacy)}",
-            f"Melhoria mensal antes de investimento extra: {eur(gain, self.app.theme.privacy)}",
-            f"Investimento extra mensal: {eur(self.extra_invest.value(), self.app.theme.privacy)}",
-            f"Impacto anual depois da compra única: {eur(annual, self.app.theme.privacy)}",
+            f"Poupança mensal atual estimada: {eur(before, privacy)}",
+            f"Poupança mensal no cenário: {eur(monthly, privacy)}",
+            f"Melhoria mensal antes de investimento extra: {eur(gain, privacy)}",
+            f"Investimento extra mensal: {eur(self.extra_invest.value(), privacy)}",
+            f"Impacto anual depois da compra única: {eur(annual, privacy)}",
             "",
         ]
         if annual > 0:
@@ -1265,14 +1338,25 @@ class CompoundInterestPage(BasePage):
             form.addWidget(w, i // 2 * 2 + 1, i % 2)
             w.valueChanged.connect(self.calculate)
 
+        self.kpi_summary = QGridLayout()
+        self.kpi_summary.setSpacing(12)
+        self.register_responsive_grid(
+            self.kpi_summary, max_columns=3, min_column_width=190
+        )
+
         self.result = QTextEdit()
+        self.out = self.result
         self.result.setReadOnly(True)
-        self.result.setMinimumHeight(250)
+        self.result.setMinimumHeight(160)
         result_card = GlassCard("Projeção", strong=True)
+        result_card.v.addLayout(self.kpi_summary)
         result_card.v.addWidget(self.result)
 
         self.body.addWidget(form_card)
         self.body.addWidget(result_card)
+        self.calculate()
+
+    def refresh(self) -> None:
         self.calculate()
 
     def calculate(self):
@@ -1280,6 +1364,7 @@ class CompoundInterestPage(BasePage):
         pmt = self.monthly.value()
         r = self.rate.value() / 100.0
         t = int(self.years.value())
+        privacy = bool(getattr(self.app.theme, "privacy", False))
 
         # Cálculo composto mensal
         n = 12
@@ -1295,15 +1380,54 @@ class CompoundInterestPage(BasePage):
 
         invested = p + (pmt * 12 * t)
         interest = total - invested
+        interest_share = (interest / total * 100.0) if total > 0 else 0.0
+
+        while self.kpi_summary.count():
+            item = self.kpi_summary.takeAt(0)
+            if item.widget():
+                item.widget().deleteLater()
+
+        kpis = [
+            MetricCard(
+                "Capital final acumulado",
+                eur(total, privacy),
+                f"Horizonte: {t} anos a {self.rate.value():.2f}%/ano",
+                GREEN,
+                "🏛️",
+                status="Projeção",
+                tone="positive",
+            ),
+            MetricCard(
+                "Total investido (aportes)",
+                eur(invested, privacy),
+                f"Inicial: {eur(p, privacy)} + {eur(pmt, privacy)}/mês",
+                BLUE,
+                "📥",
+                status="Capital próprio",
+                tone="neutral",
+            ),
+            MetricCard(
+                "Juros compostos ganhos",
+                eur(interest, privacy),
+                f"{interest_share:.1f}% do valor final acumulado",
+                GREEN if interest > 0 else BLUE,
+                "✨",
+                status="Efeito composto" if interest > 0 else "Sem juro",
+                tone="positive" if interest > 0 else "neutral",
+            ),
+        ]
+        for idx, card in enumerate(kpis):
+            self.kpi_summary.addWidget(card, 0, idx)
+        self.reflow_responsive_grid(self.kpi_summary)
 
         lines = [
             "RESULTADOS DA SIMULAÇÃO",
             "",
-            f"Capital Inicial: {eur(p, self.app.theme.privacy)}",
-            f"Total de Reforços: {eur(pmt * 12 * t, self.app.theme.privacy)}",
-            f"Total Investido: {eur(invested, self.app.theme.privacy)}",
-            f"Juros Ganhos: {eur(interest, self.app.theme.privacy)}",
+            f"Capital Inicial: {eur(p, privacy)}",
+            f"Total de Reforços: {eur(pmt * 12 * t, privacy)}",
+            f"Total Investido: {eur(invested, privacy)}",
+            f"Juros Ganhos: {eur(interest, privacy)}",
             "",
-            f"VALOR FINAL ESTIMADO: {eur(total, self.app.theme.privacy)}",
+            f"VALOR FINAL ESTIMADO: {eur(total, privacy)}",
         ]
         self.result.setPlainText("\n".join(lines))

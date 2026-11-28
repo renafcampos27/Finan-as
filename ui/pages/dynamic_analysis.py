@@ -97,6 +97,9 @@ class DynamicAnalysisPage(BasePage):
         filters.v.addLayout(grid)
         self.summary = QGridLayout()
         self.summary.setSpacing(14)
+        self.register_responsive_grid(
+            self.summary, max_columns=4, min_column_width=190
+        )
         self.chart = BarChart(lambda: self.app.theme)
         self.chart.setAccessibleName("Resultados da análise dinâmica")
         self.chart.configure_details(
@@ -242,6 +245,7 @@ class DynamicAnalysisPage(BasePage):
         ]
         for i, m in enumerate(metrics):
             self.summary.addWidget(MetricCard(*m), 0, i)
+        self.reflow_responsive_grid(self.summary)
         colors = [GREEN, BLUE, PURPLE, ORANGE, PINK, TEAL, YELLOW]
         self.chart.set_items(
             [

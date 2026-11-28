@@ -135,6 +135,9 @@ class SubscriptionsPage(BasePage):
 
         self.summary = QGridLayout()
         self.summary.setSpacing(14)
+        self.register_responsive_grid(
+            self.summary, max_columns=3, min_column_width=190
+        )
         self.table = QTableWidget(0, 13)
         self.table.setProperty("columnPersistenceId", "subscriptions.list")
         self.table.setHorizontalHeaderLabels(
@@ -263,6 +266,7 @@ class SubscriptionsPage(BasePage):
         ]
         for index, metric in enumerate(metrics):
             self.summary.addWidget(MetricCard(*metric), index // 3, index % 3)
+        self.reflow_responsive_grid(self.summary)
 
     def refresh(self) -> None:
         rows = self.repo.subscriptions(active_only=self.active_only.isChecked())

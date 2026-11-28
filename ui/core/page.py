@@ -621,18 +621,33 @@ class BasePage(QWidget):
         min_column_width: int,
         spacing: int = 0,
     ) -> int:
+        density = str(getattr(self, "page_density", "comfortable") or "comfortable")
         effective_minimum = int(
-            round(min_column_width * (0.90 if self.page_density == "compact" else 1.0))
+            round(min_column_width * (0.90 if density == "compact" else 1.0))
         )
         try:
-            viewport_w = (
+            raw_viewport_w = (
                 self.app.content_scroll.viewport().width()
                 if hasattr(self.app, "content_scroll")
                 else 0
             )
-        except (AttributeError, RuntimeError):
+            viewport_w = (
+                raw_viewport_w
+                if isinstance(raw_viewport_w, int) and not isinstance(raw_viewport_w, bool)
+                else 0
+            )
+        except (AttributeError, RuntimeError, TypeError):
             viewport_w = 0
-        effective_width = max(self.width(), viewport_w)
+        try:
+            raw_own_w = self.width()
+            own_w = (
+                raw_own_w
+                if isinstance(raw_own_w, int) and not isinstance(raw_own_w, bool)
+                else 0
+            )
+        except (RuntimeError, TypeError):
+            own_w = 0
+        effective_width = max(own_w, viewport_w)
         return ResponsivePolicy.grid_columns(
             effective_width,
             max_columns,
@@ -643,9 +658,21 @@ class BasePage(QWidget):
     def reflow_responsive_grid(
         self,
         layout: QGridLayout,
-        max_columns: int = 4,
-        min_column_width: int = 290,
+        max_columns: int | None = None,
+        min_column_width: int | None = None,
     ) -> None:
+        if not self._qt_object_is_valid(self) or not hasattr(self, "_responsive_grids"):
+            return
+        if max_columns is None or min_column_width is None:
+            for reg_layout, reg_max, reg_min in self._responsive_grids:
+                if reg_layout is layout:
+                    if max_columns is None:
+                        max_columns = reg_max
+                    if min_column_width is None:
+                        min_column_width = reg_min
+                    break
+        resolved_max = 4 if max_columns is None else int(max_columns)
+        resolved_min = 290 if min_column_width is None else int(min_column_width)
         positioned: list[tuple[int, int, QWidget, Qt.Alignment]] = []
         for index in range(layout.count()):
             item = layout.itemAt(index)
@@ -659,15 +686,15 @@ class BasePage(QWidget):
         if spacing < 0:
             spacing = layout.spacing()
         columns = self._responsive_column_count(
-            max_columns,
-            min_column_width,
+            resolved_max,
+            resolved_min,
             max(0, spacing),
         )
         for _row, _column, widget, _alignment in positioned:
             layout.removeWidget(widget)
         for index, (_row, _column, widget, alignment) in enumerate(positioned):
             layout.addWidget(widget, index // columns, index % columns, alignment)
-        for column in range(max_columns):
+        for column in range(resolved_max):
             layout.setColumnStretch(column, 1 if column < columns else 0)
         layout.invalidate()
 

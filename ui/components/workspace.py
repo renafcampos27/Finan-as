@@ -33,11 +33,12 @@ class WorkspaceSwitcher(QWidget):
         self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Minimum)
 
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(10, 8, 10, 8)
-        layout.setSpacing(5)
-        title = QLabel(workspace.title)
-        title.setObjectName("WorkspaceTitle")
-        layout.addWidget(title)
+        layout.setContentsMargins(8, 6, 8, 6)
+        layout.setSpacing(4)
+        self.title_label = QLabel(workspace.title)
+        self.title_label.setObjectName("WorkspaceTitle")
+        self.title_label.setVisible(False)
+        layout.addWidget(self.title_label)
 
         tabs = FlowLayout(hspacing=7, vspacing=7)
         for item in workspace.items:

@@ -133,7 +133,8 @@ class HistoryPage(BasePage):
         self.table.horizontalHeader().setSectionResizeMode(0, QHeaderView.Stretch)
         self.table.verticalHeader().setVisible(False)
         self.table.setAlternatingRowColors(True)
-        self.table.setMinimumHeight(430)
+        self.table.setMinimumHeight(300)
+        self.table.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
         self.table.setHorizontalScrollBarPolicy(Qt.ScrollBarAsNeeded)
         self.table.setVerticalScrollBarPolicy(Qt.ScrollBarAsNeeded)
         for column in range(1, 5):
@@ -142,17 +143,17 @@ class HistoryPage(BasePage):
                 QHeaderView.ResizeToContents,
             )
         category_card = GlassCard("Resumo por categoria", strong=True)
-        category_card.setMinimumHeight(520)
+        category_card.setMinimumHeight(340)
         category_card.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
         category_card.v.addWidget(self.table)
         self.monthly_distribution_card = GlassCard("Distribuição mensal")
-        self.monthly_distribution_card.setMinimumHeight(520)
+        self.monthly_distribution_card.setMinimumHeight(340)
         self.monthly_distribution_card.setSizePolicy(
             QSizePolicy.Expanding,
             QSizePolicy.Expanding,
         )
         self.monthly_distribution_card.set_compact_header()
-        self.bar.setMinimumHeight(430)
+        self.bar.setMinimumHeight(300)
         self.monthly_distribution_card.v.addWidget(self.bar)
 
         history_blocks = QHBoxLayout()

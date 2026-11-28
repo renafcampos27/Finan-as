@@ -70,6 +70,9 @@ class PlanningPage(BasePage):
         self.summary = QGridLayout()
         self.summary.setContentsMargins(0, 0, 0, 0)
         self.summary.setSpacing(8)
+        self.register_responsive_grid(
+            self.summary, max_columns=4, min_column_width=190
+        )
         self.table = QTableWidget(0, 7)
         self.table.setProperty("columnPersistenceId", "planned_purchases.list")
         self.table.setHorizontalHeaderLabels(
@@ -152,6 +155,7 @@ class PlanningPage(BasePage):
         ]
         for index, metric in enumerate(summary_metrics):
             self.summary.addWidget(MetricCard(*metric), 0, index)
+        self.reflow_responsive_grid(self.summary)
 
         self.table.setRowCount(len(rows))
         for row_index, row in enumerate(rows):

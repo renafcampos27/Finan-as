@@ -83,25 +83,32 @@ def fit_tooltip_rect(
     offset_y: float = -14.0,
 ) -> QRectF:
     """Compute tooltip geometry anchored at `anchor`, kept strictly within `bounds`."""
-    width = size.width()
-    height = size.height()
+    pad = 6.0
+    max_width = max(1.0, bounds.width() - pad * 2.0)
+    max_height = max(1.0, bounds.height() - pad * 2.0)
+    req_w = size.width() if math.isfinite(size.width()) and size.width() > 0 else 1.0
+    req_h = size.height() if math.isfinite(size.height()) and size.height() > 0 else 1.0
+    width = min(req_w, max_width)
+    height = min(req_h, max_height)
 
-    # Center horizontally on anchor
-    x = anchor.x() - width / 2.0
-    if x < bounds.left() + 6.0:
-        x = bounds.left() + 6.0
-    elif x + width > bounds.right() - 6.0:
-        x = bounds.right() - width - 6.0
+    ax = anchor.x() if math.isfinite(anchor.x()) else bounds.center().x()
+    ay = anchor.y() if math.isfinite(anchor.y()) else bounds.center().y()
 
-    # Prefer placing above anchor
-    y = anchor.y() + offset_y - height
-    if y < bounds.top() + 6.0:
-        # Flip below anchor if it overflows top
-        y = anchor.y() - offset_y
+    # Center horizontally on anchor and clamp strictly inside bounds
+    x = ax - width / 2.0
+    if x < bounds.left() + pad:
+        x = bounds.left() + pad
+    elif x + width > bounds.right() - pad:
+        x = bounds.right() - width - pad
+    x = max(bounds.left() + pad, min(x, bounds.right() - width - pad))
 
-    # If it still overflows bottom, clamp
-    if y + height > bounds.bottom() - 6.0:
-        y = bounds.bottom() - height - 6.0
+    # Prefer placing above anchor, flip below if overflowing top, then clamp
+    y = ay + offset_y - height
+    if y < bounds.top() + pad:
+        y = ay - offset_y
+    if y + height > bounds.bottom() - pad:
+        y = bounds.bottom() - height - pad
+    y = max(bounds.top() + pad, min(y, bounds.bottom() - height - pad))
 
     return QRectF(x, y, width, height)
 
@@ -115,22 +122,31 @@ def paint_hover_card(
     border_color: QColor | None = None,
 ) -> None:
     """Paint an elegant, high-contrast hover card surface with rounded corners."""
+    from ui.components.charts.utils import _chart_tooltip_bg
+
     painter.save()
     painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+
+    is_dark = bool(getattr(theme, "dark", False))
 
     # Soft subtle shadow
     shadow_rect = rect.translated(0, 3)
     painter.setPen(Qt.PenStyle.NoPen)
-    painter.setBrush(QColor(0, 0, 0, 40 if getattr(theme, "dark", False) else 20))
+    painter.setBrush(QColor(0, 0, 0, 40 if is_dark else 20))
     painter.drawRoundedRect(shadow_rect, 10.0, 10.0)
 
-    # Card background
-    if surface == "opaque_light" or not getattr(theme, "dark", False):
-        bg = QColor("#FFFFFF")
+    # Card background aligned with shared tooltip palette
+    if surface == "opaque_light":
+        bg = QColor(255, 255, 255, 255)
         stroke = border_color or QColor(226, 232, 240)
     else:
-        bg = QColor(22, 27, 34, 240)
-        stroke = border_color or QColor(56, 68, 86, 200)
+        bg = _chart_tooltip_bg(theme)
+        border_rgba = getattr(
+            theme,
+            "painter_border_rgba",
+            (255, 255, 255, 38) if is_dark else (20, 32, 53, 41),
+        )
+        stroke = border_color or QColor(*border_rgba)
 
     painter.setBrush(bg)
     painter.setPen(QPen(stroke, 1.0))
@@ -232,3 +248,32 @@ def draw_ghost_axes(
         painter.drawLine(QPointF(left, y), QPointF(right, y))
 
     painter.restore()
+
+
+from ui.components.charts.utils import (  # noqa: E402
+    adaptive_text_color,
+    build_smooth_bezier_path,
+    draw_area_gradient,
+    draw_chart_surface,
+    draw_chart_tooltip,
+    draw_crosshair_and_halo,
+    format_compact_eur,
+    relative_luminance,
+)
+
+__all__ = [
+    "adaptive_text_color",
+    "build_smooth_bezier_path",
+    "chart_font",
+    "draw_area_gradient",
+    "draw_chart_surface",
+    "draw_chart_tooltip",
+    "draw_crosshair_and_halo",
+    "draw_ghost_axes",
+    "fit_tooltip_rect",
+    "format_axis_money",
+    "format_compact_eur",
+    "monotone_cubic_path",
+    "paint_hover_card",
+    "relative_luminance",
+]

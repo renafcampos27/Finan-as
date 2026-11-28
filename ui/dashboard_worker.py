@@ -487,6 +487,7 @@ class DashboardWorker(QThread):
                 anomalies=anomalies,
                 work_value=work_value,
                 data_quality=data_quality,
+                current_balance=balance,
                 start=self._start_date,
                 end=self._end_date,
                 period_label=self.period_label,

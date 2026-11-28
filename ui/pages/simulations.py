@@ -41,7 +41,7 @@ from services.habit_personalization import (
 )
 from services.habit_plans import build_habit_plan_payload, scenario_plan_values
 from services.fire import FirePlanningEngine
-from ui.components import GlassCard, HabitImpactChart, MetricCard
+from ui.components import GlassCard, HabitImpactChart, MetricCard, SubtleSectionPanel
 from ui.components.habit_audit import HabitAuditDialog
 from ui.components.habit_plans import HabitPlanDialog, HabitPlansCard
 from ui.core import (
@@ -716,19 +716,22 @@ class HabitSimulationsPage(BasePage):
             self.fire_milestones_grid, max_columns=4, min_column_width=180
         )
 
-        # GK Guardrails Panel
-        self.fire_gk_card = GlassCard(
-            "🛡️ Guardrails Dinâmicos de Guyton-Klinger", strong=False
+        # GK Guardrails flat recessed panel (avoids GlassCard inside GlassCard)
+        self.fire_gk_card = SubtleSectionPanel(
+            "🛡️ Guardrails Dinâmicos de Guyton-Klinger",
+            tone="accent",
+            parent=self.fire_card,
         )
         self.fire_gk_label = QLabel()
         self.fire_gk_label.setWordWrap(True)
         self.fire_gk_card.v.addWidget(self.fire_gk_label)
         self.fire_card.v.addWidget(self.fire_gk_card)
 
-        # SRR Stress Test Panel
-        self.fire_srr_card = GlassCard(
+        # SRR Stress Test flat recessed panel
+        self.fire_srr_card = SubtleSectionPanel(
             "💥 Stress Test: Risco de Sequência de Retornos (SRR - 30 anos)",
-            strong=False,
+            tone="warning",
+            parent=self.fire_card,
         )
         self.fire_srr_label = QLabel()
         self.fire_srr_label.setWordWrap(True)

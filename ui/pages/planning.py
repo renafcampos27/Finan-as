@@ -215,6 +215,9 @@ class BudgetsPage(BasePage):
         top.addWidget(self.export_btn)
         self.summary = QGridLayout()
         self.summary.setSpacing(14)
+        self.register_responsive_grid(
+            self.summary, max_columns=4, min_column_width=190
+        )
         self.table = QTableWidget(0, 8)
         self.table.setProperty("columnPersistenceId", "budgets.list")
         self.table.setHorizontalHeaderLabels(
@@ -503,6 +506,7 @@ class BudgetsPage(BasePage):
         ]
         for i, (args, kwargs) in enumerate(data):
             self.summary.addWidget(MetricCard(*args, **kwargs), 0, i)
+        self.reflow_responsive_grid(self.summary)
 
         self.forecast_chart.set_rows(
             rows, str(forecast.get("month_label") or "Mês selecionado")
@@ -782,6 +786,9 @@ class GoalsPage(BasePage):
 
         self.summary = QGridLayout()
         self.summary.setSpacing(14)
+        self.register_responsive_grid(
+            self.summary, max_columns=4, min_column_width=190
+        )
         self.body.addLayout(self.summary)
 
         card = GlassCard("Objetivos", strong=True)
@@ -923,6 +930,7 @@ class GoalsPage(BasePage):
             ]
         ):
             self.summary.addWidget(MetricCard(*metric), 0, i)
+        self.reflow_responsive_grid(self.summary)
 
         self.table.setRowCount(len(rows))
         if not rows:
@@ -1233,7 +1241,8 @@ class ScheduledPaymentsPage(BasePage):
         self.table.setSelectionBehavior(QTableWidget.SelectRows)
         self.table.setAlternatingRowColors(True)
         self.table.verticalHeader().setVisible(False)
-        self.table.setMinimumHeight(520)
+        self.table.setMinimumHeight(280)
+        self.table.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
         card = GlassCard("Pagamentos configurados", strong=True)
         card.v.addWidget(self.table)
         self.body.addLayout(top)
@@ -1411,7 +1420,8 @@ class MonthlyGoalsPage(BasePage):
         self.table.setSelectionBehavior(QTableWidget.SelectRows)
         self.table.setAlternatingRowColors(True)
         self.table.verticalHeader().setVisible(False)
-        self.table.setMinimumHeight(520)
+        self.table.setMinimumHeight(280)
+        self.table.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
         card = GlassCard("Metas do mês", strong=True)
         card.v.addWidget(self.table)
         self.body.addLayout(top)

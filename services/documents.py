@@ -516,9 +516,17 @@ class DocumentService:
         return extension.upper() or "Ficheiro"
 
     @staticmethod
+    def inspect_pt_invoice(original: Path):
+        """Extract Portuguese invoice metadata (AT QR / PDF text) when available."""
+        from services.pt_invoice_parser import extract_pdf_invoice_metadata
+
+        return extract_pdf_invoice_metadata(Path(original))
+
+    @staticmethod
     def infer_metadata(original: Path) -> tuple[str, str, Optional[float]]:
-        """Infer supplier, invoice date and amount from common filename patterns."""
-        stem = Path(original).stem
+        """Infer supplier, invoice date and amount from filename and PDF content."""
+        path = Path(original)
+        stem = path.stem
         date_match = re.search(
             r"(20\d{2})[-_.](\d{1,2})[-_.](\d{1,2})|"
             r"(\d{1,2})[-_.](\d{1,2})[-_.](20\d{2})",
@@ -543,7 +551,7 @@ class DocumentService:
             except ValueError as exc:
                 log_warning(
                     "Ignored invalid invoice date in attachment filename %s: %s",
-                    Path(original).name,
+                    path.name,
                     exc,
                 )
             amount_text = (
@@ -566,6 +574,36 @@ class DocumentService:
             stem,
         )
         supplier = re.sub(r"[_\\-]+", " ", supplier).strip()
+
+        if path.is_file() and path.suffix.casefold() == ".pdf":
+            from services.pt_invoice_parser import extract_pdf_invoice_metadata
+
+            pdf_meta = extract_pdf_invoice_metadata(path)
+            if pdf_meta.has_useful_data:
+                generic_names = {
+                    "",
+                    "fatura",
+                    "factura",
+                    "recibo",
+                    "invoice",
+                    "doc",
+                    "documento",
+                    "comprovativo",
+                    "scan",
+                    "pdf",
+                }
+                clean_stem_key = re.sub(r"[\d\s]+", "", supplier).casefold()
+                if pdf_meta.supplier and (
+                    clean_stem_key in generic_names or pdf_meta.source == "at_qr"
+                ):
+                    supplier = pdf_meta.supplier
+                if not invoice_date and pdf_meta.invoice_date:
+                    invoice_date = pdf_meta.invoice_date
+                if pdf_meta.total_amount is not None and (
+                    total_amount is None or pdf_meta.source == "at_qr"
+                ):
+                    total_amount = pdf_meta.total_amount
+
         return supplier[:120], invoice_date, total_amount
 
     def _target_for(self, transaction_id: int, original: Path) -> Path:

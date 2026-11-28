@@ -8,10 +8,17 @@ Mantém a base de dados e a app clássica intactas; esta é apenas uma camada vi
 
 from __future__ import annotations
 
+import re
 import sys
 import textwrap
 from typing import Optional
 
+from ui.core.design_tokens import (
+    SEMANTIC,
+    mode_of,
+    qss_tokens,
+    triplet as rgb_triplet,
+)
 from utils.app_logging import log_exception
 from utils.qt_runtime import configure_qt_runtime
 
@@ -54,15 +61,36 @@ from utils.helpers import (
 )
 
 
+FONT_SCALE_FACTORS: dict[str, float] = {
+    "Pequeno (90%)": 0.9,
+    "Normal (100%)": 1.0,
+    "Grande (110%)": 1.1,
+    "Muito Grande (125%)": 1.25,
+}
+
+_QSS_TOKEN_PATTERN = re.compile(r"@([A-Za-z0-9_]+)@")
+
+
+def font_scale_factor(label: str | float | int | None) -> float:
+    """Resolve a persisted font-scale label or numeric ratio to a bounded float."""
+    if isinstance(label, (int, float)):
+        return max(0.8, min(1.6, float(label)))
+    return FONT_SCALE_FACTORS.get(str(label or "").strip(), 1.0)
+
+
 class Theme:
     def __init__(
         self,
         dark: bool = False,
         privacy: bool = False,
         primary_color_name: str = "Azul",
+        *,
+        font_scale: float = 1.0,
     ) -> None:
         self.dark = dark
         self.privacy = privacy
+        self.mode = mode_of(dark)
+        self.font_scale = font_scale_factor(font_scale)
 
         # Primary colors mapping
         primary_map = {
@@ -75,13 +103,31 @@ class Theme:
         name_lower = primary_color_name.lower().strip()
         if name_lower not in primary_map:
             name_lower = "azul"
+        self.primary_color_name = name_lower
 
         self.primary_color, self.secondary_color = primary_map[name_lower]
+        self.primary_rgb = rgb_triplet(self.primary_color)
+        self.secondary_rgb = rgb_triplet(self.secondary_color)
+
+        sem = SEMANTIC[self.mode]
+        self.positive = sem.success
+        self.negative = sem.danger
+        self.warning = sem.warning
+        self.info = sem.info
+        self.positive_rgb = rgb_triplet(sem.success)
+        self.negative_rgb = rgb_triplet(sem.danger)
+        self.warning_rgb = rgb_triplet(sem.warning)
+        self.painter_border_rgba: tuple[int, int, int, int] = (
+            (255, 255, 255, 38) if dark else (20, 32, 53, 41)
+        )
+
         if dark:
             self.bg1 = QColor("#0B1020")
             self.bg2 = QColor("#111827")
             self.card = "rgba(32, 39, 56, 0.88)"
             self.card_strong = "rgba(45, 55, 76, 0.94)"
+            self.surface_subtle = "rgba(22, 29, 44, 0.72)"
+            self.surface_subtle_border = "rgba(148, 163, 184, 0.16)"
             self.text = "#F8FAFC"
             self.muted = "#A7B2C4"
             self.border = "rgba(255,255,255,0.13)"
@@ -95,16 +141,16 @@ class Theme:
             self.arrow_down = ARROW_DOWN_DARK
             self.page_surface = "rgba(11,16,32,0.01)"
             self.sidebar = "rgba(15,23,42,0.78)"
-            self.nav_active = "rgba(10,132,255,0.18)"
-            self.nav_active_border = "rgba(125,211,252,0.26)"
+            self.nav_active = f"rgba({self.primary_rgb},0.18)"
+            self.nav_active_border = f"rgba({self.primary_rgb},0.34)"
             self.header_bg = "rgba(15,23,42,0.82)"
             self.table_alt = "rgba(255,255,255,0.04)"
-            self.table_item_selected = "rgba(10,132,255,0.28)"
+            self.table_item_selected = f"rgba({self.primary_rgb},0.28)"
             self.scroll_handle = "rgba(148,163,184,0.34)"
             self.calendar_bg = "rgba(15,23,42,0.88)"
             self.calendar_nav = "rgba(30,41,59,0.92)"
             self.calendar_grid = "rgba(148,163,184,0.22)"
-            self.calendar_selection = "rgba(10,132,255,0.48)"
+            self.calendar_selection = f"rgba({self.primary_rgb},0.48)"
             self.combo_surface = "#172033"
             self.combo_text = "#F8FAFC"
             self.combo_popup = "#111827"
@@ -123,15 +169,17 @@ class Theme:
             self.message_text = "#F8FAFC"
             self.message_muted = "#CBD5E1"
             self.message_border = "rgba(148,163,184,0.42)"
-            self.message_hover = "rgba(10,132,255,0.28)"
+            self.message_hover = f"rgba({self.primary_rgb},0.28)"
         else:
             self.bg1 = QColor("#F4F8FF")
             self.bg2 = QColor("#EAFBF3")
             self.card = "rgba(255,255,255,204)"
             self.card_strong = "rgba(255,255,255,217)"
+            self.surface_subtle = "rgba(241, 245, 252, 0.86)"
+            self.surface_subtle_border = "rgba(20, 32, 53, 0.14)"
             self.text = "#142035"
-            self.muted = "#64748B"
-            self.border = "rgba(255,255,255,230)"
+            self.muted = "#627288"
+            self.border = "rgba(20,32,53,0.16)"
             # Milky input surfaces: consistent with the Liquid Glass look.
             self.input = "rgba(255,255,255,184)"
             self.input_text = "#142035"
@@ -143,16 +191,16 @@ class Theme:
             self.page_surface = "transparent"
             self.sidebar = "rgba(255,255,255,43)"
             self.nav_active = "rgba(255,255,255,217)"
-            self.nav_active_border = "rgba(255,255,255,230)"
+            self.nav_active_border = f"rgba({self.primary_rgb},0.32)"
             self.header_bg = "rgba(255,255,255,51)"
             self.table_alt = "rgba(255,255,255,41)"
-            self.table_item_selected = "rgba(10,132,255,0.18)"
+            self.table_item_selected = f"rgba({self.primary_rgb},0.18)"
             self.scroll_handle = "rgba(100,116,139,0.28)"
             # Light mode calendar must look like the other cards, not like a dark/native widget.
             self.calendar_bg = "rgba(255,255,255,217)"
             self.calendar_nav = "rgba(255,255,255,230)"
             self.calendar_grid = "rgba(100,116,139,0.18)"
-            self.calendar_selection = "rgba(10,132,255,0.26)"
+            self.calendar_selection = f"rgba({self.primary_rgb},0.26)"
             self.combo_surface = "#FFFFFF"
             self.combo_text = "#142035"
             self.combo_popup = "#FFFFFF"
@@ -160,72 +208,94 @@ class Theme:
             self.combo_arrow = ARROW_DARK
             self.topbar_surface = "#FFFFFF"
             self.topbar_text = "#142035"
-            self.topbar_placeholder = "#64748B"
+            self.topbar_placeholder = "#627288"
             self.status_surface = "#F8FAFC"
             self.status_text = "#142035"
             self.check_surface = "#FFFFFF"
-            self.check_border = "#64748B"
+            self.check_border = "#627288"
             self.checkmark = CHECKMARK_LIGHT
             self.message_surface = "#F8FAFF"
             self.message_button = "#FFFFFF"
             self.message_text = "#142035"
             self.message_muted = "#52647D"
             self.message_border = "rgba(20,32,53,0.22)"
-            self.message_hover = "rgba(10,132,255,0.14)"
+            self.message_hover = f"rgba({self.primary_rgb},0.14)"
 
     def stylesheet(self) -> str:
         from utils.config import resource_path
 
         with open(resource_path("assets/style.qss"), "r", encoding="utf-8") as f:
             css = f.read()
-        return (
-            css.replace("@text@", self.text)
-            .replace("@page_surface@", self.page_surface)
-            .replace("@muted@", self.muted)
-            .replace("@card@", self.card)
-            .replace("@border@", self.border)
-            .replace("@card_strong@", self.card_strong)
-            .replace("@sidebar@", self.sidebar)
-            .replace("@input@", self.input)
-            .replace("@input_popup@", self.input_popup)
-            .replace("@input_text@", self.input_text)
-            .replace("@input_border@", self.input_border)
-            .replace("@combo_surface@", self.combo_surface)
-            .replace("@combo_text@", self.combo_text)
-            .replace("@combo_popup@", self.combo_popup)
-            .replace("@combo_border@", self.combo_border)
-            .replace("@combo_arrow@", self.combo_arrow)
-            .replace("@topbar_surface@", self.topbar_surface)
-            .replace("@topbar_text@", self.topbar_text)
-            .replace("@topbar_placeholder@", self.topbar_placeholder)
-            .replace("@status_surface@", self.status_surface)
-            .replace("@status_text@", self.status_text)
-            .replace("@check_surface@", self.check_surface)
-            .replace("@check_border@", self.check_border)
-            .replace("@checkmark@", self.checkmark)
-            .replace("@message_surface@", self.message_surface)
-            .replace("@message_button@", self.message_button)
-            .replace("@message_text@", self.message_text)
-            .replace("@message_muted@", self.message_muted)
-            .replace("@message_border@", self.message_border)
-            .replace("@message_hover@", self.message_hover)
-            .replace("@nav_active_border@", self.nav_active_border)
-            .replace("@hover@", self.nav_active)
-            .replace("@scroll_thumb@", self.scroll_handle)
-            .replace("@primary@", self.primary_color)
-            .replace("@secondary@", self.secondary_color)
-            .replace("@nav_active@", self.nav_active)
-            .replace("@nav_active_border@", self.nav_active_border)
-            .replace("@arrow@", self.arrow)
-            .replace("@arrow_up@", self.arrow_up)
-            .replace("@arrow_down@", self.arrow_down)
-            .replace("@table_alt@", self.table_alt)
-            .replace("@table_item_selected@", self.table_item_selected)
-            .replace("@header_bg@", self.header_bg)
-            .replace("@calendar_bg@", self.calendar_bg)
-            .replace("@calendar_nav@", self.calendar_nav)
-            .replace("@calendar_selection@", self.calendar_selection)
-            .replace("@calendar_grid@", self.calendar_grid)
+
+        replacements = qss_tokens(
+            accent=self.primary_color,
+            secondary=self.secondary_color,
+            mode=self.mode,
+            factor=self.font_scale,
+        )
+        replacements.update(
+            {
+                "text": self.text,
+                "page_surface": self.page_surface,
+                "muted": self.muted,
+                "card": self.card,
+                "border": self.border,
+                "card_strong": self.card_strong,
+                "surface_subtle": self.surface_subtle,
+                "surface_subtle_border": self.surface_subtle_border,
+                "sidebar": self.sidebar,
+                "input": self.input,
+                "input_popup": self.input_popup,
+                "input_text": self.input_text,
+                "input_border": self.input_border,
+                "combo_surface": self.combo_surface,
+                "combo_text": self.combo_text,
+                "combo_popup": self.combo_popup,
+                "combo_border": self.combo_border,
+                "combo_arrow": self.combo_arrow,
+                "topbar_surface": self.topbar_surface,
+                "topbar_text": self.topbar_text,
+                "topbar_placeholder": self.topbar_placeholder,
+                "status_surface": self.status_surface,
+                "status_text": self.status_text,
+                "check_surface": self.check_surface,
+                "check_border": self.check_border,
+                "checkmark": self.checkmark,
+                "message_surface": self.message_surface,
+                "message_button": self.message_button,
+                "message_text": self.message_text,
+                "message_muted": self.message_muted,
+                "message_border": self.message_border,
+                "message_hover": self.message_hover,
+                "hover": self.nav_active,
+                "scroll_thumb": self.scroll_handle,
+                "primary": self.primary_color,
+                "secondary": self.secondary_color,
+                "primary_rgb": self.primary_rgb,
+                "secondary_rgb": self.secondary_rgb,
+                "positive": self.positive,
+                "negative": self.negative,
+                "warning": self.warning,
+                "positive_rgb": self.positive_rgb,
+                "negative_rgb": self.negative_rgb,
+                "warning_rgb": self.warning_rgb,
+                "nav_active": self.nav_active,
+                "nav_active_border": self.nav_active_border,
+                "arrow": self.arrow,
+                "arrow_up": self.arrow_up,
+                "arrow_down": self.arrow_down,
+                "table_alt": self.table_alt,
+                "table_item_selected": self.table_item_selected,
+                "header_bg": self.header_bg,
+                "calendar_bg": self.calendar_bg,
+                "calendar_nav": self.calendar_nav,
+                "calendar_selection": self.calendar_selection,
+                "calendar_grid": self.calendar_grid,
+            }
+        )
+        return _QSS_TOKEN_PATTERN.sub(
+            lambda match: replacements.get(match.group(1), match.group(0)),
+            css,
         )
 
 
@@ -508,27 +578,28 @@ def apply_menu_theme(menu: QMenu, theme: Theme) -> None:
     directly to the QMenu prevents black unreadable context menus in tables.
     """
     menu.setObjectName("FinanceMenu")
+    primary_rgb = getattr(theme, "primary_rgb", rgb_triplet(theme.primary_color))
+    accent_qcolor = QColor(theme.primary_color)
+    accent_qcolor.setAlpha(46 if not theme.dark else 82)
     if theme.dark:
         bg = "#111827"
         text = "#F8FAFC"
         muted = "#94A3B8"
         border = "rgba(255,255,255,0.16)"
-        hover = "rgba(10,132,255,0.28)"
+        hover = f"rgba({primary_rgb},0.28)"
     else:
         bg = "#FFFFFF"
         text = "#142035"
-        muted = "#64748B"
+        muted = "#627288"
         border = "rgba(20,32,53,0.18)"
-        hover = "rgba(10,132,255,0.18)"
+        hover = f"rgba({primary_rgb},0.18)"
     palette = menu.palette()
     palette.setColor(QPalette.Window, QColor(bg))
     palette.setColor(QPalette.Base, QColor(bg))
     palette.setColor(QPalette.Text, QColor(text))
     palette.setColor(QPalette.WindowText, QColor(text))
     palette.setColor(QPalette.ButtonText, QColor(text))
-    palette.setColor(
-        QPalette.Highlight, QColor(10, 132, 255, 46 if not theme.dark else 82)
-    )
+    palette.setColor(QPalette.Highlight, accent_qcolor)
     palette.setColor(QPalette.HighlightedText, QColor(text))
     menu.setPalette(palette)
     menu.setAutoFillBackground(True)
@@ -602,30 +673,32 @@ def apply_calendar_theme(calendar: QCalendarWidget, theme: Theme) -> None:
     an opaque palette and a per-widget stylesheet to the calendar and its internal
     children so the Centro Financeiro calendar stays coherent with the other cards.
     """
+    primary_rgb = getattr(theme, "primary_rgb", rgb_triplet(theme.primary_color))
+    selected = QColor(theme.primary_color)
     if theme.dark:
         bg = QColor(15, 23, 42, 235)
         nav = QColor(30, 41, 59, 242)
         text = QColor(248, 250, 252)
-        selected = QColor(10, 132, 255, 120)
+        selected.setAlpha(120)
         border = "rgba(255,255,255,0.13)"
         bg_css = "#0F172A"
         nav_css = "#1E293B"
         text_css = "#F8FAFC"
         muted_css = "#A7B2C4"
-        selected_css = "rgba(10,132,255,0.46)"
+        selected_css = f"rgba({primary_rgb},0.46)"
     else:
         # Use solid/opaque colours here, not rgba, to avoid the black native calendar
         # background that some Windows/Qt builds show with transparent calendar views.
         bg = QColor(248, 251, 255, 255)
         nav = QColor(255, 255, 255, 255)
         text = QColor(20, 32, 53)
-        selected = QColor(10, 132, 255, 58)
+        selected.setAlpha(58)
         border = "rgba(20,32,53,0.16)"
         bg_css = "#F8FBFF"
         nav_css = "#FFFFFF"
         text_css = "#142035"
-        muted_css = "#64748B"
-        selected_css = "rgba(10,132,255,0.22)"
+        muted_css = "#627288"
+        selected_css = f"rgba({primary_rgb},0.22)"
 
     pal = calendar.palette()
     for role in (
@@ -675,6 +748,7 @@ def apply_calendar_theme(calendar: QCalendarWidget, theme: Theme) -> None:
         .replace("@nav_css@", nav_css)
         .replace("@selected_css@", selected_css)
         .replace("@muted_css@", muted_css)
+        .replace("@primary_rgb@", primary_rgb)
     )
 
     # We apply the palette to children, but DO NOT force auto-fill on viewports,

@@ -353,3 +353,117 @@ def test_page_header_widget_contract() -> None:
     assert header.sub_label.isHidden()
 
 
+def test_metric_card_compact_geometry_and_helpers() -> None:
+    from PySide6.QtWidgets import QApplication
+    from ui.components.cards import MetricCard
+
+    _ = QApplication.instance() or QApplication([])
+    card = MetricCard(
+        "Saldo atual",
+        "2 450,00 €",
+        "Disponível em contas",
+        "#30D158",
+        "💰",
+        status="✅ Saldo positivo",
+        tone="positive",
+        progress=0.8,
+        trend=[1800.0, 2100.0, 2450.0],
+        variant="primary",
+    )
+    assert card.icon_badge.width() == 30
+    assert card.icon_badge.height() == 30
+    assert card.sparkline.height() == 22
+    assert card.progress_bar.height() == 5
+    assert card.title_lbl is card.title_label
+    assert card.value_lbl is card.value_label
+
+    card.set_privacy_masked(True)
+    assert card.value_label.fullText() == "••••••"
+    card.set_privacy_masked(False)
+    assert card.value_label.fullText() == "2 450,00 €"
+
+    card.update_content(value="2 900,00 €", sub="Atualizado")
+    assert card.value_label.fullText() == "2 900,00 €"
+    assert card.delta_label.text() == "Atualizado"
+    card.apply_theme()
+    card.close()
+
+
+def test_dashboard_budget_card_caps_top6_without_internal_scroll() -> None:
+    from PySide6.QtCore import Qt
+    from PySide6.QtWidgets import QApplication
+    from main import LiquidFinanceApp
+
+    _app = QApplication.instance() or QApplication([])
+    win = LiquidFinanceApp()
+    try:
+        dash = win.pages["dashboard"]
+        assert dash.budget_scroll.verticalScrollBarPolicy() == Qt.ScrollBarAlwaysOff
+
+        rows = [
+            {
+                "category": f"Categoria {idx}",
+                "budget": 200.0,
+                "spent": 40.0 + idx * 25.0,
+                "projected": 60.0 + idx * 35.0,
+                "previous_spend": 120.0,
+                "forecast_status": "Ultrapassado" if idx >= 8 else "Controlado",
+            }
+            for idx in range(10)
+        ]
+        dash._refresh_budget_forecast(
+            {
+                "month_label": "Novembro 2026",
+                "rows": rows,
+                "as_of": "2026-11-28",
+                "coverage_pct": 92.0,
+                "total_spent": 1525.0,
+                "total_budget": 2000.0,
+                "total_projected": 2175.0,
+                "projected_margin": -175.0,
+                "overall_status": "Atenção",
+                "overall_tone": "warning",
+                "risk_count": 2,
+                "over_count": 2,
+            }
+        )
+        assert len(dash.budget_chart.rows) == dash.MAX_DASHBOARD_BUDGET_ROWS == 6
+        assert dash.budget_open_btn.text() == "Ver todos os orçamentos (10) →"
+        expected_h = dash.budget_chart.required_height_for_rows(6)
+        assert dash.budget_scroll.height() == expected_h
+        assert dash.budget_chart.minimumHeight() == expected_h
+
+        # With <= 6 rows, CTA reverts to default label
+        dash._refresh_budget_forecast({"month_label": "Novembro 2026", "rows": rows[:4]})
+        assert len(dash.budget_chart.rows) == 4
+        assert dash.budget_open_btn.text() == "Editar orçamentos →"
+    finally:
+        win.close()
+
+
+def test_dashboard_coverage_tone_and_goals_empty_state() -> None:
+    from PySide6.QtWidgets import QApplication
+    from main import LiquidFinanceApp
+    from ui.pages.dashboard import DashboardPage
+
+    assert DashboardPage._coverage_tone({"confidence": "high"}) == "positive"
+    assert DashboardPage._coverage_tone({"confidence": "medium"}) == "neutral"
+    assert DashboardPage._coverage_tone({"confidence": "initial"}) == "neutral"
+    assert (
+        DashboardPage._coverage_tone(
+            {"confidence": "medium", "invalid_transactions_excluded": 2}
+        )
+        == "warning"
+    )
+
+    _app = QApplication.instance() or QApplication([])
+    win = LiquidFinanceApp()
+    try:
+        dash = win.pages["dashboard"]
+        dash.refresh_goals([])
+        assert dash.goals_card.v.count() == 2
+        assert not dash.goals_card.grab().isNull()
+    finally:
+        win.close()
+
+

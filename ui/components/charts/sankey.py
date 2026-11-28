@@ -160,6 +160,9 @@ class SankeyChart(StableChart):
             return
 
         theme = self.theme_provider()
+        from ui.components.charts.utils import draw_chart_surface
+
+        draw_chart_surface(painter, self.rect(), theme=theme, radius=12.0)
         sorted_items = self.items
         total_exp = sum(x[1] for x in sorted_items if x[1] > 0)
         if total_exp <= 0:
@@ -334,6 +337,44 @@ class SankeyChart(StableChart):
             Qt.AlignLeft,
             eur(total_exp, theme.privacy),
         )
+
+        if self.hovered_label:
+            hovered_item = next(
+                (
+                    (lbl, val)
+                    for lbl, val in sorted_items
+                    if str(lbl) == self.hovered_label
+                ),
+                None,
+            )
+            hovered_box = next(
+                (rect for rect, lbl in self.hit_boxes if lbl == self.hovered_label),
+                None,
+            )
+            if hovered_item is not None and hovered_box is not None:
+                from ui.components.charts.utils import draw_chart_tooltip
+                from utils.helpers import percent
+
+                h_label, h_val = hovered_item
+                share_pct = (h_val / total_exp * 100.0) if total_exp > 0 else 0.0
+                col = QColor(category_color(h_label))
+                draw_chart_tooltip(
+                    painter,
+                    hovered_box.center(),
+                    str(h_label),
+                    [
+                        ("Valor", eur(h_val, theme.privacy), col),
+                        ("Quota nas Despesas", percent(share_pct, theme.privacy), None),
+                        (
+                            "Total do Período",
+                            eur(total_exp, theme.privacy),
+                            _flow_green_color(theme),
+                        ),
+                    ],
+                    self.rect(),
+                    theme=theme,
+                    accent_color=col,
+                )
 
     def mouseMoveEvent(self, event):  # type: ignore[override]
         hovered = None

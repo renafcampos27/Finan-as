@@ -488,6 +488,90 @@ class TransactionDialog(QDialog):
         else:
             self.subcategory.setCurrentText("")
 
+    def apply_pt_invoice(
+        self,
+        meta: Any,
+        *,
+        attachment_path: Optional[Path] = None,
+        overwrite: bool = False,
+    ) -> bool:
+        """Pre-fill empty transaction fields from a Portuguese invoice or AT QR payload."""
+        from services.pt_invoice_parser import format_invoice_audit_note
+
+        applied = False
+        if attachment_path is not None:
+            path = Path(attachment_path)
+            try:
+                DocumentService.validate_source(path)
+                if path not in self._attachment_paths:
+                    self._attachment_paths.append(path)
+                    applied = True
+            except (AttachmentValidationError, FileNotFoundError, OSError):
+                pass
+
+        if meta is None or not getattr(meta, "has_useful_data", False):
+            self._update_attachment_summary()
+            return applied
+
+        if getattr(meta, "is_credit_note", False) and (overwrite or self.row is None):
+            self.kind.setCurrentText("Receita")
+            applied = True
+
+        total = getattr(meta, "total_amount", None)
+        if total is not None and total > 0 and (overwrite or self.amount.value() <= 0.01):
+            self.amount.setValue(float(total))
+            applied = True
+
+        supplier = str(getattr(meta, "supplier", "") or "").strip()
+        if supplier:
+            if overwrite or not self.merchant.text().strip():
+                self.merchant.setText(supplier)
+                applied = True
+            if overwrite or not self.desc.text().strip():
+                self.desc.setText(supplier)
+                applied = True
+
+        suggested_cat = str(getattr(meta, "suggested_category", "") or "").strip()
+        if suggested_cat:
+            idx = self.category.findText(suggested_cat, Qt.MatchFixedString)
+            if idx >= 0:
+                self.category.setCurrentIndex(idx)
+                applied = True
+
+        inv_date_raw = str(getattr(meta, "invoice_date", "") or "").strip()
+        parsed_day = parse_flexible_date(inv_date_raw) if inv_date_raw else None
+        if parsed_day is not None and (overwrite or self.row is None):
+            qday = to_qdate(parsed_day)
+            self.purchase_date.setDate(qday)
+            self.payment_date.setDate(qday)
+            applied = True
+
+        audit_note = format_invoice_audit_note(meta)
+        if audit_note:
+            existing_notes = self.notes.toPlainText().strip()
+            if audit_note not in existing_notes:
+                combined = f"{existing_notes}\n{audit_note}".strip() if existing_notes else audit_note
+                self.notes.setPlainText(combined)
+                applied = True
+
+        self._update_attachment_summary(extracted=applied)
+        return applied
+
+    def _update_attachment_summary(self, *, extracted: bool = False) -> None:
+        if not self._attachment_paths:
+            self.attach_label.setText("Nenhum anexo novo selecionado")
+            return
+        names = ", ".join(p.name for p in self._attachment_paths[:4])
+        extra = (
+            ""
+            if len(self._attachment_paths) <= 4
+            else f" +{len(self._attachment_paths) - 4}"
+        )
+        suffix = " · dados PT extraídos" if extracted else ""
+        self.attach_label.setText(
+            f"{len(self._attachment_paths)} anexo(s): {names}{extra}{suffix}"
+        )
+
     def choose_attachments(self) -> None:
         files, _ = QFileDialog.getOpenFileNames(
             self,
@@ -498,6 +582,7 @@ class TransactionDialog(QDialog):
         if not files:
             return
         rejected: list[str] = []
+        added_paths: list[Path] = []
         for f in files:
             path = Path(f)
             try:
@@ -507,6 +592,7 @@ class TransactionDialog(QDialog):
                 continue
             if path not in self._attachment_paths:
                 self._attachment_paths.append(path)
+                added_paths.append(path)
         if rejected:
             QMessageBox.warning(
                 self,
@@ -514,15 +600,15 @@ class TransactionDialog(QDialog):
                 "Alguns ficheiros foram recusados por segurança:\n\n"
                 + "\n".join(rejected[:6]),
             )
-        names = ", ".join(p.name for p in self._attachment_paths[:4])
-        extra = (
-            ""
-            if len(self._attachment_paths) <= 4
-            else f" +{len(self._attachment_paths) - 4}"
-        )
-        self.attach_label.setText(
-            f"{len(self._attachment_paths)} anexo(s): {names}{extra}"
-        )
+        extracted_any = False
+        if self.row is None:
+            for path in added_paths:
+                if path.suffix.casefold() == ".pdf":
+                    meta = DocumentService.inspect_pt_invoice(path)
+                    if meta.has_useful_data:
+                        extracted_any = self.apply_pt_invoice(meta) or extracted_any
+                        break
+        self._update_attachment_summary(extracted=extracted_any)
 
     def _amount_value_from_editor(self) -> float:
         """Read the amount that is currently visible in the spinbox.

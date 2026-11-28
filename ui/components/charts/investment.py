@@ -155,13 +155,9 @@ class InvestmentEvolutionChart(StableChart):
 
     @staticmethod
     def _line_path(points: list[QPointF]) -> QPainterPath:
-        path = QPainterPath()
-        if not points:
-            return path
-        path.moveTo(points[0])
-        for point in points[1:]:
-            path.lineTo(point)
-        return path
+        from ui.components.charts.utils import build_smooth_bezier_path
+
+        return build_smooth_bezier_path(points, tension=0.35, clamp_monotone=True)
 
     def _draw_tooltip(
         self,
@@ -223,8 +219,10 @@ class InvestmentEvolutionChart(StableChart):
             )
 
     def render_chart(self, painter: QPainter) -> None:
+        from ui.components.charts.utils import draw_chart_surface
+
         theme = self.theme_provider()
-        painter.fillRect(self.rect(), _chart_bg(theme))
+        draw_chart_surface(painter, self.rect(), theme=theme, radius=12.0)
         if not self.rows:
             self.draw_empty(painter, "Sem investimentos registados")
             return
@@ -812,13 +810,9 @@ class InvestmentProjectionChart(StableChart):
 
     @staticmethod
     def _line_path(points: list[QPointF]) -> QPainterPath:
-        path = QPainterPath()
-        if not points:
-            return path
-        path.moveTo(points[0])
-        for point in points[1:]:
-            path.lineTo(point)
-        return path
+        from ui.components.charts.utils import build_smooth_bezier_path
+
+        return build_smooth_bezier_path(points, tension=0.35, clamp_monotone=True)
 
     def _points(
         self,
@@ -928,8 +922,10 @@ class InvestmentProjectionChart(StableChart):
             )
 
     def render_chart(self, painter: QPainter) -> None:
+        from ui.components.charts.utils import draw_chart_surface
+
         theme = self.theme_provider()
-        painter.fillRect(self.rect(), _chart_bg(theme))
+        draw_chart_surface(painter, self.rect(), theme=theme, radius=12.0)
         rows = self._display_rows()
         if (
             not rows

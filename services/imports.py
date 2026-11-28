@@ -629,6 +629,38 @@ class ImportService:
                 "transação de ações",
                 "transacao de acoes",
             ),
+            "DEGIRO": (
+                "degiro",
+                "ordem id",
+                "order id",
+                "variação",
+                "variacao",
+                "produto",
+                "fx",
+            ),
+            "XTB": (
+                "xtb",
+                "open time",
+                "close time",
+                "symbol",
+                "purchase price",
+            ),
+            "Trading 212": (
+                "trading 212",
+                "no. of shares",
+                "price / share",
+                "result (eur)",
+                "withholding tax",
+                "ticker",
+            ),
+            "Interactive Brokers (IBKR)": (
+                "ibkr",
+                "interactive brokers",
+                "ibcommission",
+                "tradeprice",
+                "t. price",
+                "comm/fee",
+            ),
         }
         best_bank = "Extrato Bancário Genérico"
         max_matches = 0
@@ -642,6 +674,17 @@ class ImportService:
         return best_bank if max_matches >= 1 else "Extrato Bancário Genérico"
 
     @staticmethod
+    def is_broker_dialect(dialect: str) -> bool:
+        """Return True when the detected CSV belongs to an investment broker."""
+        return str(dialect or "").strip() in {
+            "DEGIRO",
+            "XTB",
+            "Trading 212",
+            "Interactive Brokers (IBKR)",
+            "Trade Republic",
+        }
+
+    @staticmethod
     def suggested_mapping(headers: list[str]) -> dict[str, str]:
         aliases = {
             "date": (
@@ -652,6 +695,8 @@ class ImportService:
                 "data mov",
                 "started date",
                 "completed date",
+                "open time",
+                "time",
                 "data valor",
                 "data",
                 "date",
@@ -667,6 +712,10 @@ class ImportService:
                 "texto",
                 "opera",
                 "entidade",
+                "produto",
+                "product",
+                "comment",
+                "action",
             ),
             "amount_debit": (
                 "valor / débito",
@@ -686,7 +735,20 @@ class ImportService:
                 "receita",
                 "rendimento",
             ),
-            "amount": ("importância", "montante", "amount", "valor líquido", "valor"),
+            "amount": (
+                "total (eur)",
+                "result (eur)",
+                "variação",
+                "variacao",
+                "profit",
+                "proceeds",
+                "importância",
+                "montante",
+                "amount",
+                "valor líquido",
+                "valor",
+                "total",
+            ),
             "category": ("categoria", "category"),
             "account": ("conta", "iban", "account"),
             "method": ("forma", "método", "metodo", "pagamento", "type"),
@@ -697,6 +759,9 @@ class ImportService:
                 "merchant",
                 "beneficiário",
                 "destinatário",
+                "ticker",
+                "symbol",
+                "produto",
             ),
             "reference": (
                 "fitid",
@@ -708,6 +773,9 @@ class ImportService:
                 "trans id",
                 "txid",
                 "id movimento",
+                "ordem id",
+                "order id",
+                "isin",
             ),
         }
         mapping = {field: "" for field in MAPPING_FIELDS}

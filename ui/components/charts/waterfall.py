@@ -312,7 +312,7 @@ class CashFlowWaterfallChart(StableChart):
         entries = [
             ("Entrada", _chart_positive(theme)),
             ("Saídas por categoria", _chart_negative(theme)),
-            ("Resultado líquido", QColor("#0A84FF")),
+            ("Resultado líquido", QColor(theme.primary_color)),
         ]
         painter.setFont(QFont("Segoe UI", 8, QFont.DemiBold))
         x = plot.left()

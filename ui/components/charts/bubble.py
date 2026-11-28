@@ -25,6 +25,7 @@ class BubbleChart(StableChart):
         self.data: dict[str, float] = {}
         self.category_limit: int | None = 16
         self.hit_boxes: list[tuple[QRectF, str]] = []
+        self._hit_regions: list[tuple[QPointF, float, str, float, float]] = []
         self.hovered_label = None
 
     def set_data(self, data):
@@ -43,11 +44,17 @@ class BubbleChart(StableChart):
             self.invalidate_cache()
 
     def mouseMoveEvent(self, event):  # type: ignore[override]
+        pos = event.position()
         hovered = None
-        for rect, label in reversed(self.hit_boxes):
-            if rect.contains(event.position()):
+        for center, radius, label, _val, _pct in reversed(self._hit_regions):
+            if math.hypot(pos.x() - center.x(), pos.y() - center.y()) <= radius:
                 hovered = label
                 break
+        if hovered is None:
+            for rect, label in reversed(self.hit_boxes):
+                if rect.contains(pos):
+                    hovered = label
+                    break
         if hovered != self.hovered_label:
             self.hovered_label = hovered
             self.setCursor(Qt.PointingHandCursor if hovered else Qt.ArrowCursor)
@@ -97,6 +104,9 @@ class BubbleChart(StableChart):
             self.draw_empty(painter, "Sem despesas neste período")
             return
         theme = self.theme_provider()
+        from ui.components.charts.utils import draw_chart_surface
+
+        draw_chart_surface(painter, self.rect(), theme=theme, radius=12.0)
 
         bubbles_raw = []
         angle = 0.0
@@ -158,6 +168,7 @@ class BubbleChart(StableChart):
 
         # 3. Draw scaled bubbles
         self.hit_boxes.clear()
+        self._hit_regions.clear()
         for bx, by, r, label, val, i in bubbles_raw:
             final_x = bx * scale + off_x
             final_y = by * scale + off_y
@@ -203,6 +214,9 @@ class BubbleChart(StableChart):
             )
 
             pct = (val / total_exp) * 100
+            self._hit_regions.append(
+                (QPointF(final_x, final_y), float(final_r), str(label), float(val), float(pct))
+            )
 
             def draw_text_centered(
                 ty,
@@ -258,3 +272,27 @@ class BubbleChart(StableChart):
             draw_text_centered(
                 final_y + 20 * scale, 8, f"{pct:.1f}%", False, QColor(220, 220, 220)
             )
+
+        if self.hovered_label:
+            hit = next(
+                (item for item in self._hit_regions if item[2] == self.hovered_label),
+                None,
+            )
+            if hit is not None:
+                center, radius, h_label, h_val, h_pct = hit
+                from ui.components.charts.utils import draw_chart_tooltip
+                from utils.helpers import percent
+
+                col = QColor(category_color(h_label))
+                draw_chart_tooltip(
+                    painter,
+                    QPointF(center.x(), center.y() - radius * 0.4),
+                    h_label,
+                    [
+                        ("Despesa", eur(h_val, theme.privacy), col),
+                        ("Peso no Total", percent(h_pct, theme.privacy), None),
+                    ],
+                    self.rect(),
+                    theme=theme,
+                    accent_color=col,
+                )

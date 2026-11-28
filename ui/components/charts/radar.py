@@ -32,13 +32,48 @@ class RadarChart(StableChart):
         self.comparison_data: dict[str, float] = {}
         self.comparison_label = ""
         self.category_limit: int | None = 8
+        self.hover_index: int | None = None
+        self._hit_regions: list[tuple[int, QPointF, QRectF, str, float, float]] = []
 
     def set_data(self, data):
         if isinstance(data, list):
             self.data = {r[0]: r[1] for r in data}
         else:
             self.data = data
+        self.hover_index = None
+        self._hit_regions.clear()
         self.invalidate_cache()
+
+    def mouseMoveEvent(self, event):  # type: ignore[override]
+        pos = event.position()
+        hovered: int | None = None
+        best_dist = 28.0
+        for idx, vertex_pt, label_rect, _lbl, _val, _cmp in self._hit_regions:
+            dist = math.hypot(pos.x() - vertex_pt.x(), pos.y() - vertex_pt.y())
+            if dist <= best_dist:
+                best_dist = dist
+                hovered = idx
+            elif hovered is None and label_rect.contains(pos):
+                hovered = idx
+        if hovered != self.hover_index:
+            self.hover_index = hovered
+            self.setCursor(
+                Qt.PointingHandCursor if hovered is not None else Qt.ArrowCursor
+            )
+            if hovered is not None and 0 <= hovered < len(self._hit_regions):
+                self.category_hovered.emit(self._hit_regions[hovered][3])
+            else:
+                self.category_hovered.emit("")
+            self.invalidate_cache()
+        super().mouseMoveEvent(event)
+
+    def leaveEvent(self, event):  # type: ignore[override]
+        if self.hover_index is not None:
+            self.hover_index = None
+            self.setCursor(Qt.ArrowCursor)
+            self.category_hovered.emit("")
+            self.invalidate_cache()
+        super().leaveEvent(event)
 
     def set_comparison_data(self, data, label: str = "") -> None:
         if isinstance(data, list):
@@ -78,6 +113,9 @@ class RadarChart(StableChart):
             return
 
         theme = self.theme_provider()
+        from ui.components.charts.utils import draw_chart_surface
+
+        draw_chart_surface(painter, self.rect(), theme=theme, radius=12.0)
         sorted_items = compact_value_items(
             ((label, safe_float(value)) for label, value in self.data.items()),
             visible_limit=self.category_limit,
@@ -181,25 +219,46 @@ class RadarChart(StableChart):
             else:
                 data_poly.lineTo(x, y)
         data_poly.closeSubpath()
-        grad = QLinearGradient(0, 0, self.width(), self.height())
-        grad.setColorAt(0, QColor(14, 165, 233, 90))  # Sky Blue
-        grad.setColorAt(1, QColor(99, 102, 241, 90))  # Indigo
+        from ui.components.charts.utils import (
+            _chart_accent,
+            _chart_secondary,
+            draw_chart_tooltip,
+            draw_crosshair_and_halo,
+        )
+        from utils.helpers import percent
 
-        painter.setPen(QPen(QColor(14, 165, 233, 220), 2))  # Premium thin line
+        accent = _chart_accent(theme)
+        secondary = _chart_secondary(theme)
+        grad = QLinearGradient(0, 0, self.width(), self.height())
+        c0 = QColor(accent)
+        c0.setAlpha(90)
+        c1 = QColor(secondary)
+        c1.setAlpha(90)
+        grad.setColorAt(0, c0)
+        grad.setColorAt(1, c1)
+
+        pen_col = QColor(accent)
+        pen_col.setAlpha(225)
+        painter.setPen(QPen(pen_col, 2.2))
         painter.setBrush(QBrush(grad))
         painter.drawPath(data_poly)
 
+        self._hit_regions.clear()
+        total_val = sum(v for _, v in sorted_items) or 1.0
+
         # 4. RICH EXTERNAL LABELS WITH HIERARCHY
-        for x, y, label, val, angle, r in points:
-            focused = self.category_is_highlighted(label)
+        for idx, (x, y, label, val, angle, r) in enumerate(points):
+            hovered = idx == self.hover_index
+            focused = hovered or self.category_is_highlighted(label)
             dimmed = bool(self.highlighted_category) and not focused
-            # Clean premium vertices (White center, Blue stroke)
-            point_color = QColor(14, 165, 233)
+            point_color = QColor(accent)
             if dimmed:
                 point_color.setAlpha(64)
             painter.setPen(QPen(point_color, 4 if focused else 2))
             painter.setBrush(QColor(255, 255, 255, 90 if dimmed else 255))
-            painter.drawEllipse(QPointF(x, y), 6 if focused else 4, 6 if focused else 4)
+            painter.drawEllipse(
+                QPointF(x, y), 6.5 if focused else 4.0, 6.5 if focused else 4.0
+            )
 
             # Labels at the fixed axes perimeter so they don't jump around
             lx = cx + (radius + 25) * math.cos(angle)
@@ -222,12 +281,19 @@ class RadarChart(StableChart):
             elif math.sin(angle) < -0.1:
                 ly -= 12
 
+            rect_label = QRectF(rect_x, ly - 20, 200, 20)
+            rect_val = QRectF(rect_x, ly, 200, 20)
+            hit_box = rect_label.united(rect_val)
+            cmp_val = comparison_values[idx] if idx < len(comparison_values) else 0.0
+            self._hit_regions.append(
+                (idx, QPointF(x, y), hit_box, str(label), float(val), float(cmp_val))
+            )
+
             # Category Name - Muted and Normal weight
             painter.setFont(
                 QFont("Segoe UI", 9, QFont.Bold if focused else QFont.Normal)
             )
-            rect_label = QRectF(rect_x, ly - 20, 200, 20)
-            label_color = QColor(theme.primary_color if focused else theme.muted)
+            label_color = QColor(accent if focused else theme.muted)
             if dimmed:
                 label_color.setAlpha(82)
             painter.setPen(label_color)
@@ -235,9 +301,37 @@ class RadarChart(StableChart):
 
             # Category Value - Bold and Highlight Color
             painter.setFont(QFont("Segoe UI", 11, QFont.Bold))
-            rect_val = QRectF(rect_x, ly, 200, 20)
-            value_color = QColor(14, 165, 233, 255)
+            value_color = QColor(accent)
             if dimmed:
                 value_color.setAlpha(82)
             painter.setPen(value_color)
             painter.drawText(rect_val, align, eur(val, theme.privacy))
+
+        if self.hover_index is not None and 0 <= self.hover_index < len(
+            self._hit_regions
+        ):
+            _idx, v_pt, _hbox, h_lbl, h_val, h_cmp = self._hit_regions[self.hover_index]
+            draw_crosshair_and_halo(
+                painter, v_pt, self.rect(), accent, theme=theme, draw_vertical=False
+            )
+            rows_tt: list[tuple[str, str, QColor | None] | str] = [
+                ("Atual", eur(h_val, theme.privacy), accent),
+                ("Quota", percent(h_val / total_val * 100.0, theme.privacy), None),
+            ]
+            if h_cmp > 0:
+                rows_tt.append(
+                    (
+                        self.comparison_label or "Referência",
+                        eur(h_cmp, theme.privacy),
+                        QColor(148, 163, 184),
+                    )
+                )
+            draw_chart_tooltip(
+                painter,
+                v_pt,
+                h_lbl,
+                rows_tt,
+                self.rect(),
+                theme=theme,
+                accent_color=accent,
+            )

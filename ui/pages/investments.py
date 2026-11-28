@@ -25,6 +25,7 @@ try:
         QComboBox,
         QDialog,
         QDoubleSpinBox,
+        QFrame,
         QGridLayout,
         QHBoxLayout,
         QHeaderView,
@@ -55,7 +56,7 @@ from ui.components import (
     NetWorthChart,
     PortfolioContributionChart,
 )
-from ui.core import BasePage, EuroSpinBox, ScrollPassthroughSlider
+from ui.core import BasePage, EuroSpinBox, FlowLayout, ScrollPassthroughSlider
 from ui.core.smart_table import SmartTableWidgetItem as QTableWidgetItem
 from ui.dialogs import (
     AccountBalanceDialog,
@@ -171,12 +172,16 @@ class PortfolioPage(BasePage):
         self.table.verticalHeader().setVisible(False)
         self.table.setMinimumHeight(250)
 
-        chart_card = GlassCard("Distribuição dos investimentos", strong=True)
+        self.chart_card = chart_card = GlassCard(
+            "Distribuição dos investimentos", strong=True
+        )
         chart_card.v.addWidget(self.investment_donut)
         self.holdings_summary = QLabel()
         self.holdings_summary.setObjectName("Subtle")
         self.holdings_summary.setWordWrap(True)
-        table_card = GlassCard("Ativos · resultado líquido", strong=True)
+        self.table_card = table_card = GlassCard(
+            "Ativos · resultado líquido", strong=True
+        )
         table_card.v.addWidget(self.holdings_summary)
         table_card.v.addWidget(self.table)
 
@@ -303,7 +308,7 @@ class PortfolioPage(BasePage):
             }
         )
         self.investment_evolution.setMinimumHeight(360)
-        evolution_card = GlassCard(
+        self.evolution_card = evolution_card = GlassCard(
             "Evolução · investido face ao valor total", strong=True
         )
         evolution_hint = QLabel(
@@ -561,14 +566,40 @@ class PortfolioPage(BasePage):
         self.fire_card.v.addWidget(self.fire_lbl)
         self.fire_card.v.addWidget(self.fire_progress)
 
+        self.register_responsive_grid(
+            self.summary, max_columns=4, min_column_width=190
+        )
+
+        self.section_bar = QFrame()
+        self.section_bar.setObjectName("SegmentedFilterBar")
+        section_bar_layout = FlowLayout(
+            self.section_bar, margin=6, hspacing=6, vspacing=6
+        )
+        self.section_buttons: dict[str, QPushButton] = {}
+        for sec_key, sec_label in (
+            ("portfolio", "💼 Carteira & Património"),
+            ("projections", "🎲 Projeções & Monte Carlo"),
+            ("fire", "🔥 Independência FIRE"),
+            ("all", "📑 Tudo"),
+        ):
+            btn = QPushButton(sec_label)
+            btn.setCheckable(True)
+            btn.setCursor(Qt.PointingHandCursor)
+            btn.setObjectName("WorkspaceTab")
+            btn.clicked.connect(
+                lambda _checked=False, k=sec_key: self._set_portfolio_section(k)
+            )
+            section_bar_layout.addWidget(btn)
+            self.section_buttons[sec_key] = btn
+
         grid = QGridLayout()
         grid.setSpacing(16)
         grid.addWidget(self.net_worth_card, 0, 0, 1, 2)
         grid.addWidget(self.net_worth_bridge_card, 1, 0, 1, 2)
-        grid.addWidget(chart_card, 2, 0)
-        grid.addWidget(table_card, 2, 1)
+        grid.addWidget(self.chart_card, 2, 0)
+        grid.addWidget(self.table_card, 2, 1)
         grid.addWidget(self.portfolio_contribution_card, 3, 0, 1, 2)
-        grid.addWidget(evolution_card, 4, 0, 1, 2)
+        grid.addWidget(self.evolution_card, 4, 0, 1, 2)
         grid.addWidget(self.projection_card, 5, 0, 1, 2)
         grid.addWidget(self.monte_carlo_card, 6, 0, 1, 2)
         grid.addWidget(self.fire_card, 7, 0, 1, 2)
@@ -577,7 +608,15 @@ class PortfolioPage(BasePage):
 
         self.body.addLayout(top)
         self.body.addLayout(self.summary)
+        self.body.addWidget(self.section_bar)
         self.body.addLayout(grid)
+
+        saved_section = str(
+            self.repo.setting("portfolio_active_section", "portfolio") or "portfolio"
+        )
+        if saved_section not in self.section_buttons:
+            saved_section = "portfolio"
+        self._set_portfolio_section(saved_section, persist=False)
         self.add_btn.clicked.connect(self.add_holding)
         self.edit_btn.clicked.connect(self.edit_selected)
         self.close_position_btn.clicked.connect(self.close_selected_position)
@@ -1183,6 +1222,56 @@ class PortfolioPage(BasePage):
             "Não foi possível calcular a simulação Monte Carlo."
         )
 
+    def _portfolio_section_groups(self) -> dict[str, tuple[GlassCard, ...]]:
+        return {
+            "portfolio": (
+                self.net_worth_card,
+                self.net_worth_bridge_card,
+                self.chart_card,
+                self.table_card,
+                self.portfolio_contribution_card,
+                self.evolution_card,
+            ),
+            "projections": (
+                self.projection_card,
+                self.monte_carlo_card,
+            ),
+            "fire": (self.fire_card,),
+        }
+
+    def _apply_portfolio_section_visibility(self) -> None:
+        section_key = getattr(self, "_active_portfolio_section", "portfolio")
+        for group_key, cards in self._portfolio_section_groups().items():
+            show = section_key in ("all", group_key)
+            for card in cards:
+                if card is not None:
+                    card.setVisible(show and self.card_should_show(card))
+        self.updateGeometry()
+        sync = getattr(self.app, "sync_content_size", None)
+        if callable(sync):
+            sync()
+
+    def _set_portfolio_section(self, section_key: str, *, persist: bool = True) -> None:
+        if section_key not in self.section_buttons:
+            section_key = "portfolio"
+        self._active_portfolio_section = section_key
+        if persist:
+            try:
+                self.repo.set_setting("portfolio_active_section", section_key)
+            except Exception:
+                pass
+        for key, btn in self.section_buttons.items():
+            is_active = key == section_key
+            btn.setChecked(is_active)
+            btn.setProperty("active", "true" if is_active else "false")
+            self._repolish(btn)
+        self._apply_portfolio_section_visibility()
+
+    def apply_card_preferences(self) -> None:
+        super().apply_card_preferences()
+        if hasattr(self, "section_buttons"):
+            self._apply_portfolio_section_visibility()
+
     def refresh(self):
         rows = self.repo.holdings()
         self._holding_rows = list(rows)
@@ -1254,6 +1343,7 @@ class PortfolioPage(BasePage):
         ]
         for i, m in enumerate(cards):
             self.summary.addWidget(MetricCard(*m), 0, i)
+        self.reflow_responsive_grid(self.summary)
 
         # Financial independence uses up to 12 complete observed months. The
         # current partial month is excluded and no synthetic expense is inserted.

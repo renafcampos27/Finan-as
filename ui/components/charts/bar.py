@@ -13,7 +13,7 @@ from ui.components.charts.utils import (
     _chart_tooltip_bg,
 )
 from ui.core import Theme
-from ui.components.charts.presentation import format_axis_money, monotone_cubic_path
+from ui.components.charts.presentation import format_axis_money
 
 from utils.helpers import safe_float, eur, percent
 
@@ -82,13 +82,20 @@ class BarChart(StableChart):
         super().leaveEvent(event)
 
     def render_chart(self, p: QPainter) -> None:
+        from ui.components.charts.utils import (
+            chart_font,
+            draw_chart_surface,
+            draw_chart_tooltip,
+        )
+
         theme = self.theme_provider()
-        p.fillRect(self.rect(), _chart_bg(theme))
+        draw_chart_surface(p, self.rect(), theme=theme, radius=12.0)
         self._row_rects = []
         if not self.items:
             self.draw_empty(p, "Sem dados")
             return
-        maxv = max(v for _, v, _ in self.items) or 1
+        maxv = max(v for _, v, _ in self.items) or 1.0
+        total_v = sum(v for _, v, _ in self.items) or 1.0
         left, top, bottom_margin = 16, 20, 48
         count = len(self.items)
         bar_h = max(
@@ -97,25 +104,52 @@ class BarChart(StableChart):
 
         for i, (label, value, color) in enumerate(self.items):
             y = top + i * (bar_h + 10)
-            row_rect = QRectF(0, y - 4, self.width(), bar_h + 8)
+            row_rect = QRectF(
+                4.0, float(y - 4), float(self.width() - 8), float(bar_h + 8)
+            )
             self._row_rects.append(row_rect)
             if i == self.hover_index:
                 highlight = QColor(color)
-                highlight.setAlpha(24 if theme.dark else 18)
-                p.fillRect(row_rect, highlight)
-            p.setPen(_chart_muted(theme))
-            p.setFont(QFont("Segoe UI", 8))
-            p.drawText(left, int(y + bar_h - 2), label[:22])
+                highlight.setAlpha(28 if theme.dark else 20)
+                p.setPen(Qt.NoPen)
+                p.setBrush(highlight)
+                p.drawRoundedRect(row_rect, 8.0, 8.0)
+            p.setPen(
+                _chart_text(theme) if i == self.hover_index else _chart_muted(theme)
+            )
+            p.setFont(chart_font(11, bold=(i == self.hover_index)))
+            p.drawText(left, int(y + bar_h - 3), label[:22])
             bx = left + 132
             bw = max(40, self.width() - bx - 96)
-            path = QPainterPath()
-            path.addRoundedRect(QRectF(bx, y, bw, bar_h), 8, 8)
-            p.fillPath(path, QColor(148, 163, 184, 50))
-            path2 = QPainterPath()
-            path2.addRoundedRect(QRectF(bx, y, max(6, bw * value / maxv), bar_h), 8, 8)
-            p.fillPath(path2, QColor(color))
+            track = QPainterPath()
+            track.addRoundedRect(QRectF(bx, y, bw, bar_h), 8, 8)
+            p.fillPath(track, QColor(148, 163, 184, 42))
+            fill_w = max(6.0, bw * (value / maxv) * self.anim_progress)
+            bar_path = QPainterPath()
+            bar_path.addRoundedRect(QRectF(bx, y, fill_w, bar_h), 8, 8)
+            p.fillPath(bar_path, QColor(color))
             p.setPen(_chart_text(theme))
-            p.drawText(int(bx + bw + 10), int(y + bar_h - 3), eur(value, theme.privacy))
+            p.setFont(chart_font(11, bold=True))
+            p.drawText(
+                int(bx + bw + 10), int(y + bar_h - 3), eur(value, theme.privacy)
+            )
+
+        if self.hover_index is not None and 0 <= self.hover_index < len(self.items):
+            h_label, h_val, h_col = self.items[self.hover_index]
+            h_rect = self._row_rects[self.hover_index]
+            share = (h_val / total_v) * 100.0
+            draw_chart_tooltip(
+                p,
+                QPointF(h_rect.center().x(), h_rect.top()),
+                h_label,
+                [
+                    ("Valor", eur(h_val, theme.privacy), QColor(h_col)),
+                    ("Peso no Grupo", percent(share, theme.privacy), None),
+                ],
+                self.rect(),
+                theme=theme,
+                accent_color=QColor(h_col),
+            )
 
 
 class MonthlyEvolutionChart(StableChart):
@@ -173,7 +207,12 @@ class MonthlyEvolutionChart(StableChart):
         path = QPainterPath()
         path.addRoundedRect(rect, 16, 16)
         theme = self.theme_provider()
-        border_color = QColor(theme.border)
+        border_rgba = getattr(
+            theme,
+            "painter_border_rgba",
+            (255, 255, 255, 38) if theme.dark else (20, 32, 53, 41),
+        )
+        border_color = QColor(*border_rgba)
         p.setPen(QPen(border_color, 1))
         p.setBrush(_chart_tooltip_bg(theme))
         p.drawPath(path)
@@ -186,17 +225,28 @@ class MonthlyEvolutionChart(StableChart):
             p.drawText(int(tx + 14), int(ty + 23 + j * 20), text)
 
     def render_chart(self, p: QPainter) -> None:
+        from ui.components.charts.utils import (
+            _chart_negative,
+            _chart_positive,
+            build_smooth_bezier_path,
+            chart_font,
+            draw_area_gradient,
+            draw_chart_surface,
+            draw_chart_tooltip,
+            draw_crosshair_and_halo,
+            format_compact_eur,
+        )
+
         theme = self.theme_provider()
-        p.fillRect(self.rect(), _chart_bg(theme))
+        draw_chart_surface(p, self.rect(), theme=theme, radius=12.0)
         rows = self.rows
         if not rows:
             self.draw_empty(p, "Sem dados")
             return
         left, top, right, bottom = self.plot_rect()
-        p.setPen(QPen(_chart_grid(theme), 1))
-        for i in range(5):
-            y = top + (bottom - top) * i / 4
-            p.drawLine(left, int(y), right, int(y))
+        plot_box = QRectF(
+            float(left), float(top), float(right - left), float(bottom - top)
+        )
         vals = [
             max(
                 safe_float(r.get("income")),
@@ -205,81 +255,127 @@ class MonthlyEvolutionChart(StableChart):
             )
             for r in rows
         ]
-        mx = max(vals) if vals else 1
-        mx = max(1, mx * 1.12)
+        mx = max(1.0, (max(vals) if vals else 1.0) * 1.12)
+
+        p.setFont(chart_font(10))
+        for i in range(5):
+            y = top + (bottom - top) * i / 4.0
+            val = mx - mx * i / 4.0
+            p.setPen(QPen(_chart_grid(theme), 1.0))
+            p.drawLine(left, int(y), right, int(y))
+            p.setPen(_chart_muted(theme))
+            p.drawText(
+                QRectF(4.0, y - 10.0, float(left - 8), 20.0),
+                Qt.AlignRight | Qt.AlignVCenter,
+                format_compact_eur(val, theme.privacy),
+            )
 
         def xy(i: int, val: float) -> QPointF:
-            x = left + (right - left) * (i / max(1, len(rows) - 1))
-            y = bottom - (bottom - top) * (val / mx)
+            if len(rows) == 1:
+                x = left + (right - left) * 0.5
+            else:
+                x = left + (right - left) * (i / max(1, len(rows) - 1))
+            y = bottom - (bottom - top) * (max(0.0, val) / mx)
             return QPointF(float(x), float(y))
 
-        # y labels
-        p.setFont(QFont("Segoe UI", 8))
-        p.setPen(_chart_muted(theme))
-        for i in range(5):
-            val = mx - mx * i / 4
-            p.drawText(
-                4,
-                int(top + (bottom - top) * i / 4 + 4),
-                format_axis_money(val, theme.privacy),
-            )
-        # Draw prev_expenses first (dashed)
-        prev_points = [
-            xy(i, safe_float(rows[i].get("prev_expenses")))
-            for i in range(len(rows))
-        ]
-        path_prev = monotone_cubic_path(prev_points)
-        pen_prev = QPen(QColor(RED), 2, Qt.DashLine)
-        pen_prev.setCapStyle(Qt.RoundCap)
-        pen_prev.setJoinStyle(Qt.RoundJoin)
-        # make it semi-transparent
-        color_prev = QColor(RED)
-        color_prev.setAlpha(100)
-        pen_prev.setColor(color_prev)
-        p.setPen(pen_prev)
-        p.drawPath(path_prev)
+        pos_col = _chart_positive(theme)
+        neg_col = _chart_negative(theme)
 
-        for key, color in [("income", GREEN), ("expenses", RED)]:
-            points = [
-                xy(i, safe_float(rows[i].get(key)))
-                for i in range(len(rows))
-            ]
-            path = monotone_cubic_path(points)
-            pen = QPen(QColor(color), 3)
-            pen.setCapStyle(Qt.RoundCap)
-            pen.setJoinStyle(Qt.RoundJoin)
-            p.setPen(pen)
-            p.drawPath(path)
-            p.setBrush(QColor(color))
-            p.setPen(Qt.NoPen)
-            for i, r in enumerate(rows):
-                pt = xy(i, safe_float(r.get(key)))
-                p.drawEllipse(pt, 4, 4)
-        p.setFont(QFont("Segoe UI", 8))
+        # Previous year expenses (smooth dashed curve)
+        pts_prev = [
+            xy(i, safe_float(r.get("prev_expenses"))) for i, r in enumerate(rows)
+        ]
+        color_prev = QColor(neg_col)
+        color_prev.setAlpha(115)
+        if len(pts_prev) >= 2:
+            path_prev = build_smooth_bezier_path(pts_prev, clamp_monotone=True)
+            pen_prev = QPen(color_prev, 1.8, Qt.DashLine)
+            pen_prev.setCapStyle(Qt.RoundCap)
+            p.setPen(pen_prev)
+            p.setBrush(Qt.NoBrush)
+            p.drawPath(path_prev)
+
+        # Primary series: Income & Expenses
+        for key, _label, col in (
+            ("income", "Receitas", pos_col),
+            ("expenses", "Despesas", neg_col),
+        ):
+            pts = [xy(i, safe_float(r.get(key))) for i, r in enumerate(rows)]
+            if len(pts) == 1:
+                pt0 = pts[0]
+                ref_col = QColor(col)
+                ref_col.setAlpha(95)
+                p.setPen(QPen(ref_col, 1.2, Qt.DashLine))
+                p.drawLine(
+                    QPointF(float(left), pt0.y()), QPointF(float(right), pt0.y())
+                )
+                draw_crosshair_and_halo(
+                    p, pt0, plot_box, col, theme=theme, draw_vertical=False
+                )
+                p.setFont(chart_font(10, bold=True))
+                p.setPen(col)
+                p.drawText(
+                    QRectF(pt0.x() - 60.0, pt0.y() - 26.0, 120.0, 18.0),
+                    Qt.AlignCenter,
+                    format_compact_eur(safe_float(rows[0].get(key)), theme.privacy),
+                )
+            else:
+                curve = build_smooth_bezier_path(pts, clamp_monotone=True)
+                draw_area_gradient(
+                    p,
+                    curve,
+                    pts[0],
+                    pts[-1],
+                    float(bottom),
+                    col,
+                    top_alpha=56 if key == "income" else 42,
+                    mid_alpha=18,
+                    bottom_alpha=2,
+                )
+                pen = QPen(col, 2.6)
+                pen.setCapStyle(Qt.RoundCap)
+                pen.setJoinStyle(Qt.RoundJoin)
+                p.setPen(pen)
+                p.setBrush(Qt.NoBrush)
+                p.drawPath(curve)
+                p.setBrush(col)
+                p.setPen(Qt.NoPen)
+                for pt in pts:
+                    p.drawEllipse(pt, 3.2, 3.2)
+
+        # X-axis labels
+        p.setFont(chart_font(10))
         p.setPen(_chart_muted(theme))
         for i, r in enumerate(rows):
             if i % 2 == 0 or len(rows) <= 8:
-                pt = xy(i, 0)
-                p.drawText(int(pt.x() - 12), bottom + 22, str(r.get("label", ""))[:3])
-        # legend
-        p.setBrush(QColor(GREEN))
-        p.setPen(Qt.NoPen)
-        p.drawEllipse(right - 220, 8, 10, 10)
-        p.setPen(_chart_text(theme))
-        p.drawText(right - 205, 18, "Receitas")
+                pt = xy(i, 0.0)
+                p.drawText(int(pt.x() - 14), bottom + 22, str(r.get("label", ""))[:3])
 
-        p.setBrush(QColor(RED))
-        p.setPen(Qt.NoPen)
-        p.drawEllipse(right - 138, 8, 10, 10)
-        p.setPen(_chart_text(theme))
-        p.drawText(right - 123, 18, "Despesas")
+        # Compact legend (caps at 4 visible items)
+        legend_items = [
+            ("Receitas", pos_col, False),
+            ("Despesas", neg_col, False),
+            ("Ano Ant.", color_prev, True),
+        ]
+        visible_legend = legend_items[:4]
+        lx = max(float(left), float(right) - 230.0)
+        p.setFont(chart_font(10, bold=True))
+        for leg_label, leg_col, is_dashed in visible_legend:
+            if is_dashed:
+                p.setPen(QPen(leg_col, 2.0, Qt.DashLine))
+                p.drawLine(int(lx), 13, int(lx + 14), 13)
+            else:
+                p.setPen(Qt.NoPen)
+                p.setBrush(leg_col)
+                p.drawEllipse(QRectF(lx, 8.0, 9.0, 9.0))
+            p.setPen(_chart_text(theme))
+            p.drawText(int(lx + 16), 17, leg_label)
+            lx += 78.0
+        if len(legend_items) > 4:
+            p.setPen(_chart_muted(theme))
+            p.drawText(int(lx), 17, f"+{len(legend_items) - 4}")
 
-        pen_prev_leg = QPen(color_prev, 2, Qt.DashLine)
-        p.setPen(pen_prev_leg)
-        p.drawLine(right - 50, 13, right - 35, 13)
-        p.setPen(_chart_text(theme))
-        p.drawText(right - 30, 18, "Ano Ant.")
-
+        # Interactive Hover Crosshair + Clamped Tooltip
         if self.hover_index is not None and 0 <= self.hover_index < len(rows):
             i = self.hover_index
             row = rows[i]
@@ -287,15 +383,23 @@ class MonthlyEvolutionChart(StableChart):
             expenses = safe_float(row.get("expenses"))
             prev_expenses = safe_float(row.get("prev_expenses"))
             balance = income - expenses
-            lines = [
-                row.get("month", ""),
-                f"Receitas: {eur(income, theme.privacy)}",
-                f"Despesas: {eur(expenses, theme.privacy)}",
-                f"Despesas Ano Ant.: {eur(prev_expenses, theme.privacy)}",
-                f"Balanço: {eur(balance, theme.privacy)}",
-            ]
-            xpt = xy(i, max(income, expenses))
-            self._paint_tooltip(p, xpt.x(), xpt.y(), lines)
+            dom_col = pos_col if income >= expenses else neg_col
+            anchor = xy(i, max(income, expenses))
+            draw_crosshair_and_halo(p, anchor, plot_box, dom_col, theme=theme)
+            draw_chart_tooltip(
+                p,
+                anchor,
+                str(row.get("month") or row.get("label") or "Mês"),
+                [
+                    ("Receitas", eur(income, theme.privacy), pos_col),
+                    ("Despesas", eur(expenses, theme.privacy), neg_col),
+                    ("Ano Anterior", eur(prev_expenses, theme.privacy), color_prev),
+                    ("Saldo Líquido", eur(balance, theme.privacy), dom_col),
+                ],
+                self.rect(),
+                theme=theme,
+                accent_color=dom_col,
+            )
 
 
 class StackedExpenseChart(StableChart):
@@ -365,7 +469,12 @@ class StackedExpenseChart(StableChart):
         path = QPainterPath()
         path.addRoundedRect(rect, 16, 16)
         theme = self.theme_provider()
-        border_color = QColor(theme.border)
+        border_rgba = getattr(
+            theme,
+            "painter_border_rgba",
+            (255, 255, 255, 38) if theme.dark else (20, 32, 53, 41),
+        )
+        border_color = QColor(*border_rgba)
         p.setPen(QPen(border_color, 1))
         p.setBrush(_chart_tooltip_bg(theme))
         p.drawPath(path)
@@ -422,8 +531,10 @@ class StackedExpenseChart(StableChart):
             x = left + i * (bw + gap)
             y = bottom
             if self.hover_index == i:
+                hover_fill = QColor(theme.primary_color)
+                hover_fill.setAlpha(26)
                 p.fillRect(
-                    QRectF(x - 4, top, bw + 8, bottom - top), QColor(10, 132, 255, 26)
+                    QRectF(x - 4, top, bw + 8, bottom - top), hover_fill
                 )
             for cat, color in self.categories:
                 # BUG-CHART-STACKED-EXPENSE-NEGATIVE-002: refunds/negative
@@ -443,7 +554,9 @@ class StackedExpenseChart(StableChart):
                 p.fillRect(rect, QColor(color))
                 y -= h
             if self.hover_index == i:
-                p.setPen(QPen(QColor(10, 132, 255, 170), 2))
+                hover_outline = QColor(theme.primary_color)
+                hover_outline.setAlpha(170)
+                p.setPen(QPen(hover_outline, 2))
                 p.setBrush(Qt.NoBrush)
                 p.drawRoundedRect(QRectF(x - 2, top, bw + 4, bottom - top), 8, 8)
             p.setPen(_chart_muted(theme))

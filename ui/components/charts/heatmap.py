@@ -199,7 +199,7 @@ class HeatmapChart(StableChart):
 
             rect = QRectF(x, y, box_size, box_size)
 
-            # Color logic
+            # Color logic (semantic spending ramp: amber -> orange -> coral/red)
             if expense <= 0:
                 color = QColor("#161b22") if theme.dark else QColor("#ebedf0")
                 border = (
@@ -210,18 +210,23 @@ class HeatmapChart(StableChart):
                     1.0, max(0.0, expense) / (max(1.0, max_exp) * 0.4)
                 )  # curve to show colors even on small expenses
                 if intensity < 0.25:
-                    color = QColor("#0e4429") if theme.dark else QColor("#9be9a8")
-                elif intensity < 0.5:
-                    color = QColor("#006d32") if theme.dark else QColor("#40c463")
+                    color = QColor("#452715") if theme.dark else QColor("#FDE68A")
+                elif intensity < 0.50:
+                    color = QColor("#9A3412") if theme.dark else QColor("#F59E0B")
                 elif intensity < 0.75:
-                    color = QColor("#26a641") if theme.dark else QColor("#30a14e")
+                    color = QColor("#EA580C") if theme.dark else QColor("#EA580C")
                 else:
-                    color = QColor("#39d353") if theme.dark else QColor("#216e39")
+                    color = QColor("#FF453A") if theme.dark else QColor("#DC2626")
                 border = color
 
             if self.hover_index == i:
-                color = color.lighter(130)
-                painter.setPen(QPen(QColor(theme.text), 1.5))
+                color = color.lighter(125)
+                from ui.components.charts.utils import adaptive_text_color
+
+                hover_frame = adaptive_text_color(
+                    QColor("#0F172A") if theme.dark else QColor("#F8FAFC")
+                )
+                painter.setPen(QPen(hover_frame, 1.8))
             else:
                 painter.setPen(QPen(border, 1))
 
@@ -254,7 +259,12 @@ class HeatmapChart(StableChart):
                 tt_x = w - tt_w - 10
             tt_y = max(8, min(tt_y, h - tt_h - 8))
 
-            painter.setPen(QPen(QColor(theme.border), 1))
+            border_rgba = getattr(
+                theme,
+                "painter_border_rgba",
+                (255, 255, 255, 38) if theme.dark else (20, 32, 53, 41),
+            )
+            painter.setPen(QPen(QColor(*border_rgba), 1))
             painter.setBrush(_chart_tooltip_bg(theme))
             painter.drawRoundedRect(QRectF(tt_x, tt_y, tt_w, tt_h), 6, 6)
 
@@ -276,9 +286,9 @@ class HeatmapChart(StableChart):
             painter.setPen(QColor(theme.muted))
             painter.drawText(int(start_x), int(legend_y + 8), "Menos")
             legend_colors = (
-                ["#0e4429", "#006d32", "#26a641", "#39d353"]
+                ["#452715", "#9A3412", "#EA580C", "#FF453A"]
                 if theme.dark
-                else ["#9be9a8", "#40c463", "#30a14e", "#216e39"]
+                else ["#FDE68A", "#F59E0B", "#EA580C", "#DC2626"]
             )
             lx = start_x + 34
             for color in legend_colors:

@@ -138,7 +138,8 @@ class MonthlyReviewPage(BasePage):
         self.register_responsive_grid(self.cards)
         self.text = QTextEdit()
         self.text.setReadOnly(True)
-        self.text.setMinimumHeight(520)
+        self.text.setMinimumHeight(300)
+        self.text.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
         card = GlassCard("Relatório inteligente do mês", strong=True)
         card.v.addWidget(self.text)
         self.body.addLayout(top)
@@ -692,7 +693,8 @@ class PdfReportsPage(BasePage):
         top.addWidget(self.export)
         self.preview = QTextEdit()
         self.preview.setReadOnly(True)
-        self.preview.setMinimumHeight(620)
+        self.preview.setMinimumHeight(320)
+        self.preview.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
         card = GlassCard("Pré-visualização", strong=True)
         card.v.addWidget(self.preview)
         self.body.addLayout(top)
@@ -1484,8 +1486,8 @@ class ReportsPage(BasePage):
             Qt.ScrollBarAlwaysOff
         )
         self.period_comparison_scroll.setVerticalScrollBarPolicy(Qt.ScrollBarAsNeeded)
-        self.period_comparison_scroll.setMinimumHeight(430)
-        self.period_comparison_scroll.setMaximumHeight(510)
+        self.period_comparison_scroll.setMinimumHeight(300)
+        self.period_comparison_scroll.setMaximumHeight(460)
         self.period_comparison_scroll.setSizePolicy(
             QSizePolicy.Expanding,
             QSizePolicy.Fixed,
@@ -1689,26 +1691,57 @@ class ReportsPage(BasePage):
         self.table.horizontalHeader().setSectionResizeMode(0, QHeaderView.Stretch)
         self.table.setAlternatingRowColors(True)
         self.table.verticalHeader().setVisible(False)
-        self.table.setMinimumHeight(450)
+        self.table.setMinimumHeight(280)
         self.table.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
         self.history_card = GlassCard("📅 Histórico do período por mês", strong=True)
         self.history_card.setProperty("pageCardKey", "history_period")
         self.history_card.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
         self.history_card.v.addWidget(self.table)
+
+        self.section_bar = QFrame()
+        self.section_bar.setObjectName("SegmentedFilterBar")
+        section_bar_layout = FlowLayout(
+            self.section_bar, margin=6, hspacing=6, vspacing=6
+        )
+        self.section_buttons: dict[str, QPushButton] = {}
+        for sec_key, sec_label in (
+            ("overview", "📊 Visão Geral & Comparação"),
+            ("forecast", "🎯 Previsões & Anomalias"),
+            ("seasonality", "🗓️ Sazonalidade & Comerciantes"),
+            ("all", "📑 Tudo"),
+        ):
+            btn = QPushButton(sec_label)
+            btn.setCheckable(True)
+            btn.setCursor(Qt.PointingHandCursor)
+            btn.setObjectName("WorkspaceTab")
+            btn.clicked.connect(
+                lambda _checked=False, k=sec_key: self._set_reports_section(k)
+            )
+            section_bar_layout.addWidget(btn)
+            self.section_buttons[sec_key] = btn
+
         self.body.addLayout(top)
         self.body.addLayout(self.summary)
+        self.body.addWidget(self.section_bar)
         self.register_filter_panel(self.comparison_card)
+        self.body.addWidget(self.balance_card)
+        self.body.addWidget(self.category_card)
         self.body.addWidget(self.comparison_card)
         self.body.addWidget(self.comparison_explanations_card)
+        self.body.addWidget(self.history_card)
         self.body.addWidget(self.anomaly_card)
         self.body.addWidget(self.forecast_accuracy_card)
         self.body.addWidget(self.forecast_causes_card)
         self.body.addWidget(self.category_accuracy_card)
         self.body.addWidget(self.seasonality_card)
         self.body.addWidget(self.merchant_pareto_card)
-        self.body.addWidget(self.balance_card)
-        self.body.addWidget(self.category_card)
-        self.body.addWidget(self.history_card)
+
+        saved_section = str(
+            self.repo.setting("reports_active_section", "overview") or "overview"
+        )
+        if saved_section not in self.section_buttons:
+            saved_section = "overview"
+        self._set_reports_section(saved_section, persist=False)
 
         self.range.currentIndexChanged.connect(self._on_report_range_changed)
         self.export_btn.clicked.connect(self.export_txt)
@@ -1731,6 +1764,60 @@ class ReportsPage(BasePage):
             item = self.summary.takeAt(0)
             if item.widget():
                 item.widget().deleteLater()
+
+    def _reports_section_groups(self) -> dict[str, tuple[GlassCard, ...]]:
+        return {
+            "overview": (
+                self.balance_card,
+                self.category_card,
+                self.comparison_card,
+                self.comparison_explanations_card,
+                self.history_card,
+            ),
+            "forecast": (
+                self.anomaly_card,
+                self.forecast_accuracy_card,
+                self.forecast_causes_card,
+                self.category_accuracy_card,
+            ),
+            "seasonality": (
+                self.seasonality_card,
+                self.merchant_pareto_card,
+            ),
+        }
+
+    def _apply_reports_section_visibility(self) -> None:
+        section_key = getattr(self, "_active_reports_section", "overview")
+        for group_key, cards in self._reports_section_groups().items():
+            show = section_key in ("all", group_key)
+            for card in cards:
+                if card is not None:
+                    card.setVisible(show and self.card_should_show(card))
+        self.updateGeometry()
+        sync = getattr(self.app, "sync_content_size", None)
+        if callable(sync):
+            sync()
+
+    def _set_reports_section(self, section_key: str, *, persist: bool = True) -> None:
+        if section_key not in self.section_buttons:
+            section_key = "overview"
+        self._active_reports_section = section_key
+        if persist:
+            try:
+                self.repo.set_setting("reports_active_section", section_key)
+            except Exception:
+                pass
+        for key, btn in self.section_buttons.items():
+            is_active = key == section_key
+            btn.setChecked(is_active)
+            btn.setProperty("active", "true" if is_active else "false")
+            self._repolish(btn)
+        self._apply_reports_section_visibility()
+
+    def apply_card_preferences(self) -> None:
+        super().apply_card_preferences()
+        if hasattr(self, "section_buttons"):
+            self._apply_reports_section_visibility()
 
     @staticmethod
     def _clear_metric_layout(layout: QGridLayout) -> None:
@@ -1851,39 +1938,54 @@ class ReportsPage(BasePage):
                 item = self.comparison_explanations_card.v.takeAt(1)
                 if item.widget():
                     item.widget().deleteLater()
+            theme = self.app.theme
             tone_colors = {
-                "positive": GREEN,
-                "negative": RED,
-                "warning": ORANGE,
-                "neutral": BLUE,
+                "positive": theme.positive,
+                "negative": theme.negative,
+                "warning": theme.warning,
+                "neutral": theme.primary_color,
             }
             explanations = self.analytics_service.explain_period_variation(comparison)
             for explanation in explanations:
-                color = QColor(tone_colors.get(str(explanation.get("tone")), BLUE))
-                background = f"rgba({color.red()},{color.green()},{color.blue()},28)"
-                border = f"rgba({color.red()},{color.green()},{color.blue()},82)"
                 delta = safe_float(explanation.get("delta"))
-                delta_text = ("+" if delta > 0 else "") + eur(
-                    delta, self.app.theme.privacy
+                is_material = abs(delta) >= 25.0
+                raw_tone = str(explanation.get("tone") or "neutral")
+                accent_hex = (
+                    tone_colors.get(raw_tone, theme.primary_color)
+                    if is_material
+                    else theme.surface_subtle_border
+                )
+                delta_color = (
+                    tone_colors.get(raw_tone, theme.primary_color)
+                    if is_material
+                    else theme.text
+                )
+                delta_text = (
+                    ("+" if delta > 0 and not theme.privacy else "")
+                    + eur(delta, theme.privacy)
                 )
                 variation = format_period_variation(
                     safe_float(explanation.get("current")),
                     safe_float(explanation.get("reference")),
-                    privacy=self.app.theme.privacy,
+                    privacy=theme.privacy,
                 )
                 change_text = str(variation["display"])
                 context_text = f" · {variation['context']}" if variation["huge"] else ""
                 label = QLabel(
-                    f"<b>{html_text(_private_text(explanation.get('title'), self.app.theme.privacy))}</b> · {delta_text} "
-                    f"({change_text}){context_text}<br>"
-                    f"<span style='color:{self.app.theme.text}'>"
-                    f"{html_text(_private_text(explanation.get('message'), self.app.theme.privacy))} "
+                    f"<b>{html_text(_private_text(explanation.get('title'), theme.privacy))}</b> "
+                    f"<span style='color:{delta_color}; font-weight:600;'>· {delta_text} ({change_text})</span>"
+                    f"{context_text}<br>"
+                    f"<span style='color:{theme.muted}'>"
+                    f"{html_text(_private_text(explanation.get('message'), theme.privacy))} "
                     f"{variation['explanation'] if variation['huge'] else ''}</span>"
                 )
                 label.setWordWrap(True)
                 label.setStyleSheet(
-                    f"color: {self.app.theme.text}; background: {background}; "
-                    f"border: 1px solid {border}; border-radius: 12px; padding: 10px;"
+                    f"color: {theme.text}; "
+                    f"background: {theme.surface_subtle}; "
+                    f"border: 1px solid {theme.surface_subtle_border}; "
+                    f"border-left: 3px solid {accent_hex}; "
+                    f"border-radius: 10px; padding: 10px 12px;"
                 )
                 self.comparison_explanations_card.v.addWidget(label)
 

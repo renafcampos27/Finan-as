@@ -29,7 +29,7 @@ _TOKENS = re.compile(
 def normalized_sql(sql: str | None) -> tuple[str, ...]:
     """Remove comments/formatting, preserving every quoted literal and operator."""
     return tuple(
-        token.casefold() if re.fullmatch(r"[A-Za-z_][A-Za-z_0-9]*", token) else token
+        token.casefold() if (token.isascii() and token.isidentifier()) else token
         for token in _TOKENS.findall(str(sql or ""))
         if not token.startswith(("--", "/*"))
     )
@@ -224,6 +224,38 @@ def _build_schema_contracts(
     return contracts
 
 
+@lru_cache(maxsize=2)
+def _current_schema_contract(*, historical_baseline: bool = False) -> dict[str, Any]:
+    """Build only the current schema version contract (1 capture instead of 33)."""
+    from database.engine import FinanceDB
+
+    reference = FinanceDB.__new__(FinanceDB)
+    reference.conn = sqlite3.connect(":memory:")
+    reference.conn.row_factory = sqlite3.Row
+    reference.path = Path(":memory:")
+    reference.attachments_directory = Path("__empty_schema_reference_attachments__")
+    reference._closed = False
+    reference._read_only = False
+    reference._startup_progress = None
+    try:
+        if historical_baseline:
+            reference.conn.executescript(
+                "CREATE TABLE settings(key TEXT PRIMARY KEY,value TEXT);"
+                "CREATE TABLE categories(name TEXT PRIMARY KEY,kind TEXT NOT NULL,colour TEXT NOT NULL,budget REAL NOT NULL DEFAULT 0);"
+                "CREATE TABLE transactions(id INTEGER PRIMARY KEY,date TEXT NOT NULL,description TEXT NOT NULL,amount REAL NOT NULL,category TEXT NOT NULL,account TEXT NOT NULL,kind TEXT NOT NULL,notes TEXT NOT NULL DEFAULT '',created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP);"
+            )
+        reference.init_schema()
+        reference._ensure_migrations()
+        reference.ensure_analytics_tables()
+        reference.seed_if_empty()
+        reference._ensure_stable_financial_entity_identity()
+        reference.ensure_reference_data()
+        reference._ensure_stable_financial_entity_identity()
+        return _capture(reference.conn)
+    finally:
+        reference.conn.close()
+
+
 @lru_cache(maxsize=1)
 def trusted_schema_contracts() -> dict[int, dict[str, Any]]:
     """Canonical fresh-profile reference versions, built once per process."""
@@ -265,9 +297,6 @@ def inspect_schema_contract(
     """Inspect a financial profile without migrations, repairs, writes or commits."""
     from database.engine import FinanceDB
 
-    contracts = trusted_schema_contracts()
-    current = contracts[FinanceDB.CURRENT_SCHEMA_VERSION]
-    historical = _historical_schema_contracts()
     actual = _capture(connection)
     versions = []
     problems: list[str] = []
@@ -289,7 +318,15 @@ def inspect_schema_contract(
     if version > FinanceDB.CURRENT_SCHEMA_VERSION:
         problems.append("Versão de esquema não suportada")
     legacy = allow_legacy and version < FinanceDB.CURRENT_SCHEMA_VERSION
-    expected = contracts.get(version, current)
+
+    if legacy:
+        contracts = trusted_schema_contracts()
+        current = contracts[FinanceDB.CURRENT_SCHEMA_VERSION]
+        historical = _historical_schema_contracts()
+        expected = contracts.get(version, current)
+    else:
+        current = _current_schema_contract(historical_baseline=False)
+        expected = current
     # A migration ledger is a capability claim, including on legacy sources.
     # Share the historical minimum contract with restore preflight without
     # calling its validator recursively.
@@ -314,17 +351,6 @@ def inspect_schema_contract(
         problems.append(
             "Capacidades declaradas em falta: " + ", ".join(missing_capabilities)
         )
-    # Historical helpers may have installed an already-known later capability.
-    allowed = (
-        [
-            family[v]
-            for family in (contracts, historical)
-            for v in family
-            if v >= version
-        ]
-        if legacy
-        else [current, historical[FinanceDB.CURRENT_SCHEMA_VERSION]]
-    )
     retained = {}
     if 30 <= version <= FinanceDB.CURRENT_SCHEMA_VERSION:
         # Retained data declarations survive additive migrations. Obsolete
@@ -334,60 +360,85 @@ def inspect_schema_contract(
             name: item for name, item in _retained_profile_contract().items()
             if item["kind"] != "trigger" or (legacy and allow_legacy)
         }
-    unexpected = []
-    drift = []
-    for name, item in actual.items():
-        candidates = [contract[name] for contract in allowed if name in contract]
-        if name in retained:
-            candidates.append(retained[name])
-        if not candidates:
-            unexpected.append(name)
-            continue
-        if item["kind"] != "table":
-            if not any(item == candidate for candidate in candidates):
-                drift.append(name)
-            continue
-        if not any(candidate["kind"] == "table" for candidate in candidates):
-            drift.append(name)
-            continue
-        actual_shape = item["shape"]
-        candidates = [
-            candidate["shape"]
-            for candidate in candidates
-            if candidate["kind"] == "table"
+
+    def _evaluate_objects(
+        allowed_contracts: list[dict[str, Any]],
+    ) -> tuple[list[str], list[str]]:
+        unexp: list[str] = []
+        drifted: list[str] = []
+        for name, item in actual.items():
+            candidates = [
+                contract[name] for contract in allowed_contracts if name in contract
+            ]
+            if name in retained:
+                candidates.append(retained[name])
+            if not candidates:
+                unexp.append(name)
+                continue
+            if item["kind"] != "table":
+                if not any(item == candidate for candidate in candidates):
+                    drifted.append(name)
+                continue
+            if not any(candidate["kind"] == "table" for candidate in candidates):
+                drifted.append(name)
+                continue
+            actual_shape = item["shape"]
+            shape_candidates = [
+                candidate["shape"]
+                for candidate in candidates
+                if candidate["kind"] == "table"
+            ]
+            # Supported old columns are compared by declaration, not physical order.
+            matching = any(actual_shape == candidate for candidate in shape_candidates)
+            if legacy and not matching:
+                matching = any(
+                    all(
+                        column in candidate["columns"]
+                        and signature == candidate["columns"][column]
+                        for column, signature in actual_shape["columns"].items()
+                    )
+                    and actual_shape["checks"] == candidate["checks"]
+                    and actual_shape["options"] == candidate["options"]
+                    and actual_shape["constraint_policies"]
+                    == candidate["constraint_policies"]
+                    and actual_shape["virtual_sql"] == candidate["virtual_sql"]
+                    and all(
+                        candidate["collations"].get(column) == collation
+                        for column, collation in actual_shape["collations"].items()
+                    )
+                    and all(
+                        fk in candidate["foreign_keys"]
+                        for fk in actual_shape["foreign_keys"]
+                    )
+                    and actual_shape["automatic_unique"] == candidate["automatic_unique"]
+                    # Reviewed retained declarations require an exact shape; they
+                    # do not expand the older additive-column subset policy.
+                    for candidate in (
+                        contract[name]["shape"]
+                        for contract in allowed_contracts
+                        if name in contract and contract[name]["kind"] == "table"
+                    )
+                )
+            if not matching:
+                drifted.append(name)
+        return unexp, drifted
+
+    # Historical helpers may have installed an already-known later capability.
+    if legacy:
+        allowed = [
+            family[v]
+            for family in (contracts, historical)
+            for v in family
+            if v >= version
         ]
-        # Supported old columns are compared by declaration, not physical order.
-        matching = any(actual_shape == candidate for candidate in candidates)
-        if legacy and not matching:
-            matching = any(
-                all(
-                    column in candidate["columns"]
-                    and signature == candidate["columns"][column]
-                    for column, signature in actual_shape["columns"].items()
-                )
-                and actual_shape["checks"] == candidate["checks"]
-                and actual_shape["options"] == candidate["options"]
-                and actual_shape["constraint_policies"]
-                == candidate["constraint_policies"]
-                and actual_shape["virtual_sql"] == candidate["virtual_sql"]
-                and all(
-                    candidate["collations"].get(column) == collation
-                    for column, collation in actual_shape["collations"].items()
-                )
-                and all(
-                    fk in candidate["foreign_keys"]
-                    for fk in actual_shape["foreign_keys"]
-                )
-                and actual_shape["automatic_unique"] == candidate["automatic_unique"]
-                # Reviewed retained declarations require an exact shape; they
-                # do not expand the older additive-column subset policy.
-                for candidate in (
-                    contract[name]["shape"] for contract in allowed
-                    if name in contract and contract[name]["kind"] == "table"
-                )
-            )
-        if not matching:
-            drift.append(name)
+        unexpected, drift = _evaluate_objects(allowed)
+    else:
+        unexpected, drift = _evaluate_objects([current])
+        if unexpected or drift:
+            # Lazy A03 historical baseline fallback: only built if a current-version
+            # profile does not match the canonical fresh-profile contract.
+            hist_current = _current_schema_contract(historical_baseline=True)
+            unexpected, drift = _evaluate_objects([current, hist_current])
     missing = (
         sorted(name for name in expected if name not in actual) if not legacy else []
     )
@@ -425,10 +476,8 @@ def assert_schema_contract(
 
 def is_trusted_derived_table(connection: sqlite3.Connection, table: str) -> bool:
     """Only the exact source-owned search root and its exact shadows are derived."""
-    from database.engine import FinanceDB
-
     root = "transaction_search_fts"
-    trusted = trusted_schema_contracts()[FinanceDB.CURRENT_SCHEMA_VERSION]
+    trusted = _current_schema_contract(historical_baseline=False)
     names = {name for name in trusted if name == root or name.startswith(root + "_")}
     if table not in names:
         return False
@@ -714,7 +763,7 @@ def migration_dry_run(connection: sqlite3.Connection) -> dict[str, Any]:
         for version, name, _ in registry
         if version not in applied
     ]
-    target = trusted_schema_contracts()[FinanceDB.CURRENT_SCHEMA_VERSION]
+    target = _current_schema_contract(historical_baseline=False)
     data_effects = {
         31: "Criar evidência de revisões de subscrições vazia; não alterar preços nem movimentos existentes.",
         32: "Criar pedidos e ligações de reembolsos vazios; não criar receitas nem alterar movimentos existentes.",

@@ -8,6 +8,7 @@ from PySide6.QtCore import (
     Property,
     QEvent,
     QEasingCurve,
+    QPointF,
     QPropertyAnimation,
     QRectF,
     QSize,
@@ -15,7 +16,7 @@ from PySide6.QtCore import (
     Qt,
     QTimer,
 )
-from PySide6.QtGui import QColor, QCloseEvent, QFont, QPainter, QPixmap
+from PySide6.QtGui import QColor, QCloseEvent, QFont, QPainter, QPen, QPixmap
 from PySide6.QtWidgets import (
     QBoxLayout,
     QDialog,
@@ -1554,31 +1555,76 @@ class StableChart(QWidget):
     def render_chart(self, painter: QPainter):
         """Subclasses override this method to perform their drawing."""
 
-    def draw_empty(self, painter: QPainter, message: str) -> None:
+    def draw_empty(
+        self,
+        painter: QPainter,
+        message: str = "Sem dados",
+        hint: str = "Os dados aparecerão aqui assim que estiverem disponíveis.",
+    ) -> None:
+        from ui.components.charts.utils import chart_font, draw_chart_surface
+
         theme = self.theme_provider()
-        painter.fillRect(self.rect(), _chart_bg(theme))
-        center = self.rect().center()
-        badge = QRectF(center.x() - 18, center.y() - 46, 36, 36)
-        painter.setPen(Qt.NoPen)
-        painter.setBrush(_chart_grid(theme))
+        draw_chart_surface(painter, self.rect(), theme=theme, radius=12.0)
+
+        w = float(self.width())
+        h = float(self.height())
+        pad_x = 36.0
+        pad_top = 24.0
+        pad_bottom = 48.0
+        plot_w = max(32.0, w - pad_x * 2.0)
+        plot_h = max(32.0, h - pad_top - pad_bottom)
+
+        painter.save()
+        painter.setRenderHint(QPainter.Antialiasing, True)
+
+        # Ghost horizontal dashed gridlines
+        ghost_grid_col = QColor(_chart_grid(theme))
+        ghost_grid_col.setAlpha(32 if theme.dark else 36)
+        ghost_pen = QPen(ghost_grid_col, 1.0, Qt.DashLine)
+        ghost_pen.setDashPattern([4.0, 5.0])
+        painter.setPen(ghost_pen)
+        for idx in range(3):
+            gy = pad_top + plot_h * (idx / 3.0)
+            painter.drawLine(QPointF(pad_x, gy), QPointF(pad_x + plot_w, gy))
+
+        # Subtle baseline at bottom of plot area
+        baseline_y = pad_top + plot_h
+        base_col = QColor(_chart_grid(theme))
+        base_col.setAlpha(58 if theme.dark else 64)
+        painter.setPen(QPen(base_col, 1.2, Qt.SolidLine))
+        painter.drawLine(QPointF(pad_x, baseline_y), QPointF(pad_x + plot_w, baseline_y))
+
+        # Translucent central glass badge
+        center = QRectF(self.rect()).center()
+        badge = QRectF(center.x() - 20.0, center.y() - 48.0, 40.0, 40.0)
+        badge_bg = (
+            QColor(30, 41, 59, 145) if theme.dark else QColor(226, 232, 240, 175)
+        )
+        badge_border = (
+            QColor(255, 255, 255, 28) if theme.dark else QColor(15, 23, 42, 22)
+        )
+        painter.setPen(QPen(badge_border, 1.0))
+        painter.setBrush(badge_bg)
         painter.drawEllipse(badge)
+
         painter.setPen(_chart_muted(theme))
-        painter.setFont(QFont("Segoe UI", 17, QFont.Bold))
+        painter.setFont(chart_font(15, bold=True))
         painter.drawText(badge, Qt.AlignCenter, "—")
 
-        title_rect = QRectF(12, center.y() - 3, max(1, self.width() - 24), 24)
+        title_rect = QRectF(14.0, center.y() - 2.0, max(1.0, w - 28.0), 24.0)
         painter.setPen(_chart_text(theme))
-        painter.setFont(QFont("Segoe UI", 10, QFont.Bold))
-        painter.drawText(title_rect, Qt.AlignHCenter | Qt.AlignTop, message)
+        painter.setFont(chart_font(13, bold=True))
+        painter.drawText(title_rect, Qt.AlignHCenter | Qt.AlignTop, str(message))
 
-        detail_rect = QRectF(18, center.y() + 23, max(1, self.width() - 36), 34)
+        detail_rect = QRectF(22.0, center.y() + 22.0, max(1.0, w - 44.0), 36.0)
         painter.setPen(_chart_muted(theme))
-        painter.setFont(QFont("Segoe UI", 8))
+        painter.setFont(chart_font(11, bold=False))
         painter.drawText(
             detail_rect,
             Qt.AlignHCenter | Qt.AlignTop | Qt.TextWordWrap,
-            "Os dados aparecerão aqui assim que estiverem disponíveis.",
+            str(getattr(self, "empty_hint", "") or hint),
         )
+        painter.restore()
 
     def draw_error(self, painter: QPainter, exc: Exception) -> None:
         theme = self.theme_provider()

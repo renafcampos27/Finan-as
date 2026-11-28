@@ -16,10 +16,8 @@ from ui.components.charts.utils import (
     _chart_positive,
     _chart_secondary,
     _chart_text,
-    _chart_tooltip_bg,
 )
 from ui.core.theme import Theme
-from ui.components.charts.presentation import format_axis_money
 from utils.helpers import eur, format_period_variation, percent, safe_float
 
 
@@ -47,8 +45,9 @@ class MonteCarloChart(StableChart):
         self.setAccessibleName("Distribuição da simulação Monte Carlo")
 
     def set_data(self, data: dict[str, Any]) -> None:
-        self.rows = [
-            {
+        cleaned_rows: list[dict[str, float]] = []
+        for row in data.get("rows", []) or []:
+            item: dict[str, float] = {
                 "year": float(row.get("year", 0)),
                 "invested": safe_float(row.get("invested")),
                 "p10": safe_float(row.get("p10")),
@@ -57,8 +56,12 @@ class MonteCarloChart(StableChart):
                 "probability_target": safe_float(row.get("probability_target")),
                 "probability_loss_real": safe_float(row.get("probability_loss_real")),
             }
-            for row in data.get("rows", []) or []
-        ]
+            if "p25" in row:
+                item["p25"] = safe_float(row.get("p25"))
+            if "p75" in row:
+                item["p75"] = safe_float(row.get("p75"))
+            cleaned_rows.append(item)
+        self.rows = cleaned_rows
         self.target = safe_float(data.get("target"))
         self.hover_index = None
         theme = self.theme_provider()
@@ -73,6 +76,7 @@ class MonteCarloChart(StableChart):
 
     def mouseMoveEvent(self, event):  # type: ignore[override]
         if not self.rows:
+            super().mouseMoveEvent(event)
             return
         plot = QRectF(72, 42, max(100, self.width() - 94), max(100, self.height() - 92))
         if plot.contains(event.position()):
@@ -83,6 +87,7 @@ class MonteCarloChart(StableChart):
         else:
             self.hover_index = None
         self.invalidate_cache()
+        super().mouseMoveEvent(event)
 
     def leaveEvent(self, event):  # type: ignore[override]
         self.hover_index = None
@@ -90,116 +95,229 @@ class MonteCarloChart(StableChart):
         super().leaveEvent(event)
 
     def render_chart(self, painter: QPainter) -> None:
+        from ui.components.charts.utils import (
+            build_smooth_bezier_path,
+            chart_font,
+            draw_chart_surface,
+            draw_chart_tooltip,
+            draw_crosshair_and_halo,
+            format_compact_eur,
+        )
+
         theme = self.theme_provider()
-        painter.fillRect(self.rect(), _chart_bg(theme))
+        draw_chart_surface(painter, self.rect(), theme=theme, radius=12.0)
         if not self.rows:
             self.draw_empty(painter, "Sem simulações disponíveis")
             return
-        plot = QRectF(72, 42, max(100, self.width() - 94), max(100, self.height() - 92))
-        high = (
-            max(
-                1.0,
-                self.target,
-                *(max(row["p90"], row["invested"]) for row in self.rows),
-            )
-            * 1.10
+        plot = QRectF(
+            72.0,
+            42.0,
+            max(100.0, self.width() - 94.0),
+            max(100.0, self.height() - 92.0),
         )
+        min_sim = min(
+            0.0,
+            *(min(row["p10"], row["p50"], row["invested"]) for row in self.rows),
+        )
+        low = min_sim * 1.10 if min_sim < 0.0 else 0.0
+        max_sim = max(
+            (max(row["p90"], row["invested"]) for row in self.rows),
+            default=1.0,
+        )
+        target_in_scale = 0.0 < self.target <= max_sim * 1.35
+        high = max(
+            low + 1.0,
+            max(1.0, max_sim, self.target if target_in_scale else 0.0) * 1.10,
+        )
+        span = max(1.0, high - low)
 
-        def point(index: int, key: str) -> QPointF:
-            x = plot.left() + index / max(1, len(self.rows) - 1) * plot.width()
-            y = plot.bottom() - safe_float(self.rows[index][key]) / high * plot.height()
+        def point(index: int, val: float) -> QPointF:
+            if len(self.rows) == 1:
+                x = plot.center().x()
+            else:
+                x = plot.left() + (index / max(1, len(self.rows) - 1)) * plot.width()
+            y = plot.bottom() - ((val - low) / span) * plot.height()
             return QPointF(x, y)
 
-        painter.setFont(QFont("Segoe UI", 8))
+        # 1. Grid + compact Y-axis
+        painter.setFont(chart_font(10))
         for index in range(5):
-            y = plot.top() + plot.height() * index / 4
-            value = high * (1 - index / 4)
-            painter.setPen(QPen(_chart_grid(theme), 1))
+            y = plot.top() + plot.height() * index / 4.0
+            value = high - span * index / 4.0
+            painter.setPen(QPen(_chart_grid(theme), 1.0))
             painter.drawLine(int(plot.left()), int(y), int(plot.right()), int(y))
             painter.setPen(_chart_muted(theme))
             painter.drawText(
-                QRectF(2, y - 10, 64, 20),
+                QRectF(2.0, y - 10.0, 64.0, 20.0),
                 Qt.AlignRight | Qt.AlignVCenter,
-                format_axis_money(value, theme.privacy),
+                format_compact_eur(value, theme.privacy),
             )
 
-        upper = [point(index, "p90") for index in range(len(self.rows))]
-        lower = [point(index, "p10") for index in range(len(self.rows))]
-        band = QPainterPath(upper[0])
-        for item in upper[1:]:
-            band.lineTo(item)
-        for item in reversed(lower):
-            band.lineTo(item)
-        band.closeSubpath()
-        band_color = QColor(_chart_secondary(theme))
-        band_color.setAlpha(52 if theme.dark else 38)
-        painter.setPen(Qt.NoPen)
-        painter.setBrush(band_color)
-        painter.drawPath(band)
-
-        for key, color, style, width in (
-            ("p50", _chart_accent(theme), Qt.SolidLine, 2.7),
-            ("invested", _chart_positive(theme), Qt.DashLine, 1.8),
-        ):
-            path = QPainterPath(point(0, key))
-            for index in range(1, len(self.rows)):
-                path.lineTo(point(index, key))
-            painter.setPen(QPen(color, width, style))
-            painter.setBrush(Qt.NoBrush)
-            painter.drawPath(path)
-
-        if self.target > 0:
-            target_y = plot.bottom() - min(high, self.target) / high * plot.height()
-            painter.setPen(QPen(_chart_negative(theme), 1.4, Qt.DotLine))
+        if low < 0.0 < high:
+            zero_y = plot.bottom() - ((0.0 - low) / span) * plot.height()
+            painter.setPen(QPen(_chart_muted(theme), 1.1, Qt.DashLine))
             painter.drawLine(
-                int(plot.left()), int(target_y), int(plot.right()), int(target_y)
+                int(plot.left()), int(zero_y), int(plot.right()), int(zero_y)
             )
-            painter.setPen(_chart_negative(theme))
-            painter.drawText(
-                QRectF(plot.left() + 5, target_y - 20, 160, 18),
-                Qt.AlignLeft | Qt.AlignVCenter,
-                f"Objetivo · {eur(self.target, theme.privacy)}",
+
+        pts_p90 = [point(i, r["p90"]) for i, r in enumerate(self.rows)]
+        pts_p10 = [point(i, r["p10"]) for i, r in enumerate(self.rows)]
+        pts_p75 = [
+            point(
+                i,
+                safe_float(r["p75"])
+                if "p75" in r
+                else (0.55 * r["p90"] + 0.45 * r["p50"]),
             )
+            for i, r in enumerate(self.rows)
+        ]
+        pts_p25 = [
+            point(
+                i,
+                safe_float(r["p25"])
+                if "p25" in r
+                else (0.55 * r["p10"] + 0.45 * r["p50"]),
+            )
+            for i, r in enumerate(self.rows)
+        ]
+        pts_p50 = [point(i, r["p50"]) for i, r in enumerate(self.rows)]
+        pts_inv = [point(i, r["invested"]) for i, r in enumerate(self.rows)]
+
+        sec_col = _chart_secondary(theme)
+        acc_col = _chart_accent(theme)
+        pos_col = _chart_positive(theme)
+
+        if len(self.rows) == 1:
+            painter.setPen(QPen(sec_col, 2.0, Qt.DotLine))
+            painter.drawLine(pts_p90[0], pts_p10[0])
+            painter.setPen(Qt.NoPen)
+            painter.setBrush(pos_col)
+            painter.drawEllipse(pts_inv[0], 4.0, 4.0)
+            draw_crosshair_and_halo(
+                painter, pts_p50[0], plot, acc_col, theme=theme, draw_vertical=False
+            )
+        else:
+            # 2. Outer Band P10–P90 (alpha=32 + dotted boundary)
+            outer_band = QPainterPath(pts_p90[0])
+            for pt in pts_p90[1:]:
+                outer_band.lineTo(pt)
+            for pt in reversed(pts_p10):
+                outer_band.lineTo(pt)
+            outer_band.closeSubpath()
+
+            c_outer = QColor(sec_col)
+            c_outer.setAlpha(32)
+            painter.setPen(Qt.NoPen)
+            painter.setBrush(c_outer)
+            painter.drawPath(outer_band)
+
+            border_outer = QColor(sec_col)
+            border_outer.setAlpha(95)
+            painter.setPen(QPen(border_outer, 1.1, Qt.DotLine))
+            painter.setBrush(Qt.NoBrush)
+            painter.drawPath(build_smooth_bezier_path(pts_p90, clamp_monotone=True))
+            painter.drawPath(build_smooth_bezier_path(pts_p10, clamp_monotone=True))
+
+            # 3. Inner Interquartile Band P25–P75 (alpha=68)
+            inner_band = QPainterPath(pts_p75[0])
+            for pt in pts_p75[1:]:
+                inner_band.lineTo(pt)
+            for pt in reversed(pts_p25):
+                inner_band.lineTo(pt)
+            inner_band.closeSubpath()
+
+            c_inner = QColor(acc_col)
+            c_inner.setAlpha(68)
+            painter.setPen(Qt.NoPen)
+            painter.setBrush(c_inner)
+            painter.drawPath(inner_band)
+
+            # 4. Invested capital (dashed) & Median P50 (2.6px smooth curve)
+            painter.setPen(QPen(pos_col, 1.8, Qt.DashLine))
+            painter.setBrush(Qt.NoBrush)
+            painter.drawPath(build_smooth_bezier_path(pts_inv, clamp_monotone=True))
+
+            painter.setPen(
+                QPen(acc_col, 2.6, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin)
+            )
+            painter.drawPath(build_smooth_bezier_path(pts_p50, clamp_monotone=True))
+
+        # 5. Target line or out-of-scale badge
+        if self.target > 0:
+            neg_col = _chart_negative(theme)
+            if target_in_scale:
+                target_y = plot.bottom() - ((self.target - low) / span) * plot.height()
+                painter.setPen(QPen(neg_col, 1.4, Qt.DotLine))
+                painter.drawLine(
+                    int(plot.left()), int(target_y), int(plot.right()), int(target_y)
+                )
+                painter.setFont(chart_font(10, bold=True))
+                painter.setPen(neg_col)
+                painter.drawText(
+                    QRectF(plot.left() + 6.0, target_y - 20.0, 220.0, 18.0),
+                    Qt.AlignLeft | Qt.AlignVCenter,
+                    f"Objetivo · {eur(self.target, theme.privacy)}",
+                )
+            else:
+                painter.setFont(chart_font(10, bold=True))
+                painter.setPen(neg_col)
+                painter.drawText(
+                    QRectF(plot.right() - 250.0, 8.0, 250.0, 22.0),
+                    Qt.AlignRight | Qt.AlignVCenter,
+                    f"🎯 Objetivo: {format_compact_eur(self.target, theme.privacy)} (acima da escala)",
+                )
 
         painter.setPen(_chart_text(theme))
-        painter.setFont(QFont("Segoe UI", 8, QFont.Bold))
+        painter.setFont(chart_font(10, bold=True))
         painter.drawText(
-            QRectF(plot.left(), 8, 190, 24),
-            Qt.AlignLeft,
-            "Euros de hoje · P10–P90  ·  P50  ·  Contribuições reais",
+            QRectF(plot.left(), 8.0, 320.0, 22.0),
+            Qt.AlignLeft | Qt.AlignVCenter,
+            "Euros de hoje · P10–P90 · P25–P75 · Mediana P50",
         )
+
+        painter.setFont(chart_font(10))
         for index, row in enumerate(self.rows):
             if index == 0 or index == len(self.rows) - 1 or int(row["year"]) % 5 == 0:
-                x = point(index, "p50").x()
+                x = pts_p50[index].x()
                 painter.setPen(_chart_muted(theme))
                 painter.drawText(
-                    QRectF(x - 28, plot.bottom() + 8, 56, 20),
+                    QRectF(x - 28.0, plot.bottom() + 8.0, 56.0, 20.0),
                     Qt.AlignHCenter,
                     f"{int(row['year'])}a",
                 )
 
-        if self.hover_index is not None:
-            row = self.rows[self.hover_index]
-            anchor = point(self.hover_index, "p50")
-            box = QRectF(
-                min(max(8.0, anchor.x() + 12), self.width() - 238.0),
-                max(36.0, min(anchor.y() - 106, self.height() - 134.0)),
-                238,
-                126,
-            )
-            painter.setPen(QPen(_chart_grid(theme), 1))
-            painter.setBrush(_chart_tooltip_bg(theme))
-            painter.drawRoundedRect(box, 12, 12)
-            painter.setPen(_chart_text(theme))
-            painter.drawText(
-                box.adjusted(12, 8, -12, -8),
-                Qt.AlignLeft | Qt.AlignTop,
-                f"Ano {int(row['year'])}\n"
-                f"P10  {eur(row['p10'], theme.privacy)}\n"
-                f"P50  {eur(row['p50'], theme.privacy)}\n"
-                f"P90  {eur(row['p90'], theme.privacy)}\n"
-                f"Objetivo  {percent(row['probability_target'])}\n"
-                f"Risco de perda real  {percent(row['probability_loss_real'])}",
+        if self.hover_index is not None and 0 <= self.hover_index < len(self.rows):
+            idx = self.hover_index
+            row = self.rows[idx]
+            anchor = pts_p50[idx]
+            draw_crosshair_and_halo(painter, anchor, plot, acc_col, theme=theme)
+            draw_chart_tooltip(
+                painter,
+                anchor,
+                f"Ano {int(row['year'])}",
+                [
+                    ("P90 (Otimista)", eur(row["p90"], theme.privacy), sec_col),
+                    ("Mediana P50", eur(row["p50"], theme.privacy), acc_col),
+                    (
+                        "P10 (Conservador)",
+                        eur(row["p10"], theme.privacy),
+                        _chart_muted(theme),
+                    ),
+                    ("Capital Investido", eur(row["invested"], theme.privacy), pos_col),
+                    (
+                        "Prob. Objetivo",
+                        percent(row["probability_target"], theme.privacy),
+                        None,
+                    ),
+                    (
+                        "Risco Perda Real",
+                        percent(row["probability_loss_real"], theme.privacy),
+                        _chart_negative(theme),
+                    ),
+                ],
+                self.rect(),
+                theme=theme,
+                accent_color=acc_col,
             )
 
 

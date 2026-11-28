@@ -56,6 +56,7 @@ from ui.components import (
     MetricCard,
     ProgressPill,
     SavingsEfficiencyChart,
+    SubtleSectionPanel,
 )
 from ui.core import (
     BasePage,
@@ -102,6 +103,7 @@ class DashboardPage(BasePage):
     _refresh_completes_asynchronously = True
 
     STARTUP_LOAD_DELAY_MS = 1000
+    MAX_DASHBOARD_BUDGET_ROWS = 6
 
     def __init__(self, app: "LiquidFinanceApp"):
         super().__init__(app, "🏠 Dashboard", "Visão geral das tuas finanças pessoais")
@@ -309,11 +311,11 @@ class DashboardPage(BasePage):
         self._update_filter_group_widths()
         self._update_filter_summary()
         self.cards_grid = QGridLayout()
-        self.cards_grid.setSpacing(14)
+        self.cards_grid.setSpacing(10)
         self.cards_grid.setAlignment(Qt.AlignTop)
         self.metric_widgets: list[QWidget] = []
         self.chart = BalanceChart(lambda: self.app.theme)
-        self.chart.setMinimumHeight(450)
+        self.chart.setMinimumHeight(300)
         self.donut = DonutChart(lambda: self.app.theme)
         self.goals_card = GlassCard("🎯 Objetivos em destaque")
         self.goals_card.set_compact_header(
@@ -348,7 +350,7 @@ class DashboardPage(BasePage):
             spacing=5,
             fit_context_header=True,
         )
-        self.chart_card.set_confidence_badge("Confiança · a calcular", "warning")
+        self.chart_card.set_confidence_badge("Confiança · a calcular", "neutral")
         self.chart.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
         self.chart_card.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
         self.chart_data_badge = self._add_data_coverage_badge(self.chart_card)
@@ -438,7 +440,7 @@ class DashboardPage(BasePage):
         self.budget_card = GlassCard(
             "🎯 Orçamento vs. realizado · mês atual", strong=True
         )
-        self.budget_card.set_confidence_badge("Confiança · a calcular", "warning")
+        self.budget_card.set_confidence_badge("Confiança · a calcular", "neutral")
         self.budget_card.setMinimumHeight(390)
         self.budget_card.v.setSpacing(4)
         if self.budget_card.title_label is not None and self._qt_object_is_valid(
@@ -521,13 +523,13 @@ class DashboardPage(BasePage):
         self.budget_scroll.setFrameShape(QFrame.NoFrame)
         self.budget_scroll.setWidgetResizable(True)
         self.budget_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
-        self.budget_scroll.setVerticalScrollBarPolicy(Qt.ScrollBarAsNeeded)
+        self.budget_scroll.setVerticalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         self.budget_scroll.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
         self.budget_scroll.setAccessibleName(
             "Categorias de orçamento e valores realizados"
         )
         self.budget_scroll.setWidget(self.budget_chart)
-        self.budget_scroll.setFixedHeight(360)
+        self.budget_scroll.setFixedHeight(220)
         self.budget_card.v.addWidget(self.budget_scroll)
 
         self.cashflow_chart = CashflowTimelineChart(lambda: self.app.theme)
@@ -540,7 +542,7 @@ class DashboardPage(BasePage):
             spacing=5,
             fit_context_header=True,
         )
-        self.cashflow_card.set_confidence_badge("Confiança · a calcular", "warning")
+        self.cashflow_card.set_confidence_badge("Confiança · a calcular", "neutral")
         self.cashflow_card.setMinimumHeight(535)
         self.cashflow_status_label = QLabel("A calcular compromissos futuros…")
         self.cashflow_status_label.setAccessibleName("Estado da tesouraria futura")
@@ -912,10 +914,13 @@ class DashboardPage(BasePage):
 
     @staticmethod
     def _coverage_tone(context: dict[str, Any] | None) -> str:
-        confidence = str((context or {}).get("confidence") or "initial")
+        snapshot = dict(context or {})
+        if int(snapshot.get("invalid_transactions_excluded", 0) or 0) > 0:
+            return "warning"
+        confidence = str(snapshot.get("confidence") or "initial")
         return {
             "high": "positive",
-            "medium": "warning",
+            "medium": "neutral",
             "initial": "neutral",
         }.get(confidence, "neutral")
 
@@ -1050,7 +1055,7 @@ class DashboardPage(BasePage):
                 ),
                 "neutral",
             ),
-            "Projeção do mês": ("Mês atual", "warning"),
+            "Projeção do mês": ("Mês atual", "neutral"),
             "Património": ("Estado atual", "positive"),
         }
         for card in self.metric_widgets:
@@ -1434,8 +1439,21 @@ class DashboardPage(BasePage):
             self.filters_card.setMinimumHeight(0)
             self.filters_card.setMaximumHeight(16_777_215)
         else:
+            self.filters_card.setMinimumHeight(0)
+            self.filters_card.setMaximumHeight(16_777_215)
+            self.filters_card.ensurePolished()
+            if self.filters_card.title_label is not None:
+                self.filters_card.title_label.ensurePolished()
+            self.filters_card._sync_compact_label_heights()
+            self.filters_card.v.invalidate()
             self.filters_card.v.activate()
-            self.filters_card.setFixedHeight(self.filters_card.sizeHint().height())
+            target_h = self.filters_card.sizeHint().height()
+            if self.filters_card.width() > 0:
+                target_h = max(
+                    target_h,
+                    self.filters_card.heightForWidth(self.filters_card.width()),
+                )
+            self.filters_card.setFixedHeight(target_h)
         self.filters_card.v.activate()
         self.filters_card.updateGeometry()
         self.body.activate()
@@ -1582,11 +1600,14 @@ class DashboardPage(BasePage):
 
     def _apply_dashboard_density(self) -> None:
         compact = self.dashboard_density == "compact"
-        self.chart.setMinimumHeight(330 if compact else 450)
-        self.chart_card.setMinimumHeight(370 if compact else 490)
+        self.chart.setMinimumHeight(290 if compact else 400)
+        self.chart_card.setMinimumHeight(336 if compact else 446)
         self.budget_card.setMaximumHeight(16_777_215)
-        self.budget_card.setMinimumHeight(350 if compact else 390)
-        self.budget_scroll.setFixedHeight(360 if compact else 420)
+        self.budget_card.setMinimumHeight(320 if compact else 360)
+        budget_h = self.budget_chart.required_height_for_rows(
+            len(self.budget_chart.rows)
+        )
+        self.budget_scroll.setFixedHeight(max(220, min(332, budget_h)))
         self.filters_card.setProperty("compactDashboard", compact)
         self.filters_card.style().unpolish(self.filters_card)
         self.filters_card.style().polish(self.filters_card)
@@ -1963,11 +1984,28 @@ class DashboardPage(BasePage):
             )
 
     def primary_metric_column_count(self) -> int:
+        def _safe_int(val: object, default: int = 0) -> int:
+            return val if isinstance(val, int) and not isinstance(val, bool) else default
+
+        own_width = _safe_int(self.width(), 0)
         try:
-            viewport_width = self.app.content_scroll.viewport().width()
-        except (AttributeError, RuntimeError):
-            viewport_width = self.width()
-        return primary_metric_columns(viewport_width)
+            viewport_width = _safe_int(
+                self.app.content_scroll.viewport().width(),
+                own_width,
+            )
+        except (AttributeError, RuntimeError, TypeError):
+            viewport_width = own_width
+        try:
+            window_width = _safe_int(self.app.width(), viewport_width)
+        except (AttributeError, RuntimeError, TypeError):
+            window_width = viewport_width
+        effective_width = max(viewport_width, window_width)
+        cols = primary_metric_columns(effective_width)
+        # Never force more columns than can comfortably fit the live viewport without horizontal overflow.
+        if viewport_width > 0:
+            max_fit = max(1, viewport_width // 200)
+            cols = min(cols, max_fit)
+        return cols
 
     def toggle_secondary_metrics(self) -> None:
         self._secondary_metrics_expanded = not self._secondary_metrics_expanded
@@ -2049,6 +2087,10 @@ class DashboardPage(BasePage):
                 )
                 toggle_btn.setObjectName("Secondary")
                 toggle_btn.setCursor(Qt.PointingHandCursor)
+                toggle_btn.setFixedHeight(28)
+                toggle_btn.setToolTip(
+                    "Reserva de emergência · Valor do teu tempo · Projeção do mês · Património"
+                )
                 toggle_btn.setAccessibleName(
                     "Mostrar ou ocultar indicadores adicionais do Dashboard"
                 )
@@ -2061,7 +2103,7 @@ class DashboardPage(BasePage):
                 container.setObjectName("SecondaryMetricsContainer")
                 container_grid = QGridLayout(container)
                 container_grid.setContentsMargins(0, 0, 0, 0)
-                container_grid.setSpacing(14)
+                container_grid.setSpacing(10)
 
                 container.setVisible(self._secondary_metrics_expanded)
                 self.secondary_metrics_container = container
@@ -2450,9 +2492,39 @@ class DashboardPage(BasePage):
         )
 
     def _refresh_budget_forecast(self, forecast: dict[str, Any]) -> None:
-        rows = forecast.get("rows", []) or []
+        all_rows = list(forecast.get("rows", []) or [])
+        total_categories = len(all_rows)
+        if total_categories > self.MAX_DASHBOARD_BUDGET_ROWS:
+            def _budget_pressure_key(row: dict[str, Any]) -> tuple[int, float, float]:
+                budget_val = safe_float(row.get("budget") or row.get("limit"))
+                spent_val = max(0.0, safe_float(row.get("spent") or row.get("actual")))
+                proj_val = max(spent_val, safe_float(row.get("projected")))
+                if budget_val > 0.0:
+                    ratio = proj_val / budget_val
+                    is_critical = (
+                        1 if (proj_val > budget_val or spent_val >= 0.85 * budget_val) else 0
+                    )
+                else:
+                    ratio = 0.0
+                    is_critical = 0
+                return (is_critical, ratio, spent_val)
+
+            rows = sorted(all_rows, key=_budget_pressure_key, reverse=True)[
+                : self.MAX_DASHBOARD_BUDGET_ROWS
+            ]
+            self.budget_open_btn.setText(
+                f"Ver todos os orçamentos ({total_categories}) →"
+            )
+        else:
+            rows = all_rows
+            self.budget_open_btn.setText("Editar orçamentos →")
+
         month_label = str(forecast.get("month_label") or "Mês atual")
         self.budget_chart.set_rows(rows, month_label)
+        intrinsic_h = self.budget_chart.required_height_for_rows(
+            len(self.budget_chart.rows)
+        )
+        self.budget_scroll.setFixedHeight(max(220, min(332, intrinsic_h)))
         self.budget_card.set_context_badge("Mês atual")
         if hasattr(self.budget_card, "set_card_title"):
             self.budget_card.set_card_title(
@@ -2597,7 +2669,7 @@ class DashboardPage(BasePage):
         """Fit the budget card to its real width without distributing blank space."""
         if not hasattr(self, "budget_card"):
             return
-        base_height = 350 if self.dashboard_density == "compact" else 390
+        base_height = 320 if self.dashboard_density == "compact" else 360
         margins = self.budget_card.v.contentsMargins()
         content_width = max(
             1,
@@ -2800,9 +2872,10 @@ class DashboardPage(BasePage):
         from ui.components.animations import SkeletonWidget
 
         skels = []
-        for _ in range(8):
+        for idx in range(8):
             skel = SkeletonWidget()
-            skel.setMinimumSize(220, 110)
+            skel.variant = "primary" if idx < 4 else "context"
+            skel.setMinimumSize(180, 108)
             skels.append(skel)
         self.metric_widgets = skels
         self.layout_metric_cards()
@@ -3524,7 +3597,20 @@ class DashboardPage(BasePage):
                 item.widget().deleteLater()
         rows = list(rows)[:4] if rows is not None else self.repo.goals(limit=4)
         if not rows:
-            self.goals_card.v.addWidget(QLabel("🎯 Ainda não tens objetivos."))
+            empty_panel = SubtleSectionPanel("🎯 Ainda não tens objetivos", tone="accent")
+            empty_hint = QLabel(
+                "Define uma reserva de emergência ou meta de poupança para acompanhar o progresso aqui."
+            )
+            empty_hint.setObjectName("Subtle")
+            empty_hint.setWordWrap(True)
+            empty_panel.v.addWidget(empty_hint)
+            cta_btn = QPushButton("Criar objetivo →")
+            cta_btn.setObjectName("Secondary")
+            cta_btn.setCursor(Qt.PointingHandCursor)
+            cta_btn.setSizePolicy(QSizePolicy.Maximum, QSizePolicy.Fixed)
+            cta_btn.clicked.connect(lambda: self.app.goto("objetivos"))
+            empty_panel.v.addWidget(cta_btn, 0, Qt.AlignLeft)
+            self.goals_card.v.addWidget(empty_panel)
             return
         for r in rows:
             target = safe_float(r["target_amount"])

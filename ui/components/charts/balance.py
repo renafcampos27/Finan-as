@@ -470,9 +470,11 @@ class BalanceChart(StableChart):
             painter.setFont(QFont("Segoe UI", 8))
 
     def render_chart(self, painter: QPainter) -> None:
+        from ui.components.charts.utils import draw_chart_surface
+
         self.update_accessible_description()
         theme = self.theme_provider()
-        painter.fillRect(self.rect(), _chart_bg(theme))
+        draw_chart_surface(painter, self.rect(), theme=theme, radius=12.0)
         if not self.points:
             self.draw_empty(painter, "Ainda sem evolução do saldo")
             return

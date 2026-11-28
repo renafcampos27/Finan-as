@@ -5,6 +5,17 @@ Resumo simples das novidades de cada versão.
 > A versão mais recente é acrescentada no topo. Todas as versões anteriores
 > permanecem neste ficheiro.
 
+## V4.0 — v4.0.0 — Nova geração visual, arranque muito mais rápido e faturas PT
+
+A versão **v4.0.0** traz uma renovação completa da experiência visual, de desempenho e de produtividade diária, mantendo 100% dos teus dados locais em segurança:
+
+- **Arranque 63% mais rápido:** a aplicação abre em cerca de metade do tempo anterior e mantém a interface fluida.
+- **Dashboard executivo e gráficos 2.0:** cartões mais limpos e compactos que mostram logo o gráfico principal no ecrã, orçamentos ordenados por prioridade sem barras de scroll duplicadas e gráficos interativos com curvas suaves e tooltips legíveis em modo Claro e Escuro.
+- **Páginas mais leves e organizadas:** separadores temáticos em Análises e Carteira (reduzindo o scroll vertical em mais de 50%), barra de ações simplificada em Movimentos e cartões executivos nos simuladores.
+- **Livre para Gastar e fila Por Rever:** o painel de prioridades mostra quanto podes gastar até ao fim do mês (já descontando compromissos a 30 dias) e agrupa itens pendentes de revisão com proteção total no Modo Privacidade.
+- **Leitura de faturas portuguesas e QR AT:** ao anexar ou arrastar uma fatura PDF — ou colar um código QR AT (Portaria 195/2020) — a app preenche automaticamente montante, data, emitente, ATCUD, NIF, IVA e categoria e-Fatura.
+- **Arrastar e largar global + Corretoras:** arrasta extratos bancários/corretoras (agora também DEGIRO, XTB, Trading 212 e Interactive Brokers) ou faturas PDF diretamente para a janela da app.
+
 ## V3.51 — v3.51.3 — dependências atuais e verificação de publicação
 
 Inclui PySide6/Qt 6.12, as bibliotecas de criptografia e cálculo atualizadas

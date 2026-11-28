@@ -18,7 +18,7 @@
             min-height: 42px;
         }
         QCalendarWidget#FinanceCalendar QToolButton {
-            background-color: rgba(10,132,255,0.12);
+            background-color: rgba(@primary_rgb@,0.12);
             color: @text_css@;
             border: 1px solid @border@;
             border-radius: 10px;
@@ -27,7 +27,7 @@
             min-height: 26px;
         }
         QCalendarWidget#FinanceCalendar QToolButton:hover {
-            background-color: rgba(10,132,255,0.20);
+            background-color: rgba(@primary_rgb@,0.20);
         }
         QCalendarWidget#FinanceCalendar QToolButton::menu-indicator { image: none; width: 0px; }
         QCalendarWidget#FinanceCalendar QTableView,

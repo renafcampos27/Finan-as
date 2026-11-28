@@ -8,6 +8,19 @@ Liquid Glass.
 > reescritas. Correções da mesma série usam versões semânticas, por exemplo
 > `v3.0.1`, `v3.1.0` e `v3.2.0`.
 
+## V4.0 — v4.0.0 — Liquid Glass 2.0, arranque 63% mais rápido, gráficos 2.0, faturas PT/QR AT, Livre para Gastar e Drag & Drop
+
+- **Fundação Visual & Design System (Fase 1):** unificação de tokens semânticos e tipográficos (`@fs_*@`, `@primary_rgb@`, `@surface_subtle@`), suporte integral à escala de fonte (90%–125%), novos componentes recuados (`SubtleSectionPanel`, `CompactMetricRow`, `EmptyStateWidget`), correção do *ratchet* de altura mínima em `GlassCard` (com respeito estrito a `maximumHeight()`) e proteção dos popups nativos Windows.
+- **Otimização de Arranque (`P1` + `P3`):** validação *fast-path* do contrato de esquema em `database/schema_contract.py` com cache `@lru_cache` e exportação *lazy* PEP 562 em `ui/components/__init__.py` e `ui/components/charts/__init__.py`, reduzindo o arranque a frio em **~63%** (`6.49s` → `2.39s`, `max_event_loop_gap < 60ms`).
+- **Motor Partilhado de Gráficos `QPainter` 2.0 (Fase 2):** curvas Bézier monótonas, preenchimentos em gradiente, mira/halo interativos, *tooltips* adaptativos ao contraste e *empty states* homogéneos em toda a biblioteca de gráficos (`BalanceChart`, `BarChart`, `MonthlyEvolutionChart`, `MonteCarloChart` com leque duplo P10–P90/P25–P75, `ScoreGauge` cónico 270°, `RadarChart`, `BubbleChart`, `SankeyChart`, `HeatmapChart`).
+- **Dashboard Executivo & Densidade Acima da Dobra (Fase 3):** `MetricCard` compacto, correção da grelha de 4 colunas em `1600×1000`/`1920×1080` e 2 colunas em `960×640`, eliminação de *scroll* duplo no cartão de orçamentos (Top-6 por pressão com CTA direto), remoção da fadiga de badges laranja e novo *empty state* em Objetivos.
+- **Páginas Secundárias & Polimento Global (Fase 4):** separadores temáticos persistidos em `ReportsPage` (-52% a -72% de altura) e `PortfolioPage` (-42% a -88% de altura), eliminação das muralhas vermelhas nas explicações de variação, achatamento do aninhamento FIRE em `HabitSimulationsPage` (`SubtleSectionPanel`), consolidação da *toolbar* de `MovementsPage` (16 botões → 5 primários + 2 dropdowns sincronizados com privacidade), registo de 7 grelhas KPI responsivas, limpeza do cabeçalho duplicado de `WorkspaceSwitcher` e KPIs executivos em `SimulatorPage` e `CompoundInterestPage`.
+- **Inovações Fintech PT (`F1`, `U5`, `F2`):**
+  - `services/pt_invoice_parser.py`: parser oficial de **QR Code AT (Portaria n.º 195/2020)**, validação de NIF português (Módulo 11) e extração nativa de texto PDF via `PySide6.QtPdf.QPdfDocument` (sem dependências externas nem bloqueio de ficheiros), integrado em `DocumentService`, `TransactionDialog` e `MovementsPage` (`🧾 Ler Fatura PT / QR AT…`).
+  - **Livre para Gastar (*Safe-to-Spend*) + Fila Única *Por Rever*** integrados no `DecisionBriefingCard` com máscara total em Modo Privacidade.
+  - **Drag & Drop Global** na janela principal (`.csv`/`.ofx`/`.qfx`/`.qif` → Importação inteligente; `.pdf`/imagem → Novo movimento pré-preenchido) e deteção de corretoras (**DEGIRO**, **XTB**, **Trading 212**, **Interactive Brokers**) com salvaguarda fiscal IRS explícita.
+- **Validação Completa:** suite de `3 086` testes auditada, `154` testes de regressão conjunta aprovados, `10` novos testes `F1/U5/F2`, zero erros `ruff` e matriz visual real Windows de 16 estados (`test_visual_rendering_windows.py`) aprovada a 100%.
+
 ## V3.51 — v3.51.3 — diagnóstico e limites dos processos Windows
 
 - Mantém Qt 6.12 e as atualizações de dependências e fecho de diálogos da série.
