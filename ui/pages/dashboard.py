@@ -19,7 +19,7 @@ from utils.qt_runtime import configure_qt_runtime
 configure_qt_runtime()
 
 try:
-    from PySide6.QtCore import QPoint, Qt, QTimer
+    from PySide6.QtCore import QPoint, QRect, Qt, QTimer
     from PySide6.QtGui import QColor
     from PySide6.QtWidgets import (
         QButtonGroup,
@@ -443,6 +443,7 @@ class DashboardPage(BasePage):
         self.budget_card.set_confidence_badge("Confiança · a calcular", "neutral")
         self.budget_card.setMinimumHeight(390)
         self.budget_card.v.setSpacing(4)
+        self.budget_card.v.setAlignment(Qt.AlignTop)
         if self.budget_card.title_label is not None and self._qt_object_is_valid(
             self.budget_card.title_label
         ):
@@ -2676,23 +2677,73 @@ class DashboardPage(BasePage):
             self.budget_card.width() - margins.left() - margins.right(),
         )
 
-        def required_widget_height(widget: QWidget) -> int:
-            height = widget.heightForWidth(content_width)
-            if height < 0:
-                height = widget.sizeHint().height()
-            return max(1, widget.minimumSizeHint().height(), int(height))
+        def required_label_height(label: QLabel, available_width: int) -> int:
+            prev_min = label.minimumHeight()
+            prev_max = label.maximumHeight()
+            if prev_min != 0 or prev_max != 16_777_215:
+                label.setMinimumHeight(0)
+                label.setMaximumHeight(16_777_215)
+            try:
+                width = max(1, int(available_width))
+                height = label.heightForWidth(width)
+                if height < 0:
+                    height = label.sizeHint().height()
+                return max(1, label.fontMetrics().height(), int(height))
+            finally:
+                if prev_min != 0 or prev_max != 16_777_215:
+                    label.setMinimumHeight(prev_min)
+                    label.setMaximumHeight(prev_max)
 
         title_lbl = getattr(self.budget_card, "title_label", None)
         title_lbl_valid = title_lbl is not None and self._qt_object_is_valid(title_lbl)
-        try:
-            title_height = (
-                required_widget_height(title_lbl)
-                if title_lbl_valid
-                else 0
+        context_header = getattr(self.budget_card, "_context_header", None)
+        context_header_valid = (
+            context_header is not None and self._qt_object_is_valid(context_header)
+        )
+        context_badge = getattr(self.budget_card, "context_badge", None)
+        badge_height = 0
+        title_width = content_width
+        if (
+            context_header_valid
+            and context_badge is not None
+            and self._qt_object_is_valid(context_badge)
+            and context_badge.isVisible()
+        ):
+            badge_hint = context_badge.sizeHint()
+            badge_height = max(0, badge_hint.height())
+            header_layout = context_header.layout()
+            header_spacing = header_layout.spacing() if header_layout is not None else 8
+            title_width = max(
+                1,
+                content_width - badge_hint.width() - max(0, header_spacing),
             )
+
+        try:
+            if title_lbl_valid:
+                metrics = title_lbl.fontMetrics()
+                lbl_margins = title_lbl.contentsMargins()
+                h_pad = (
+                    lbl_margins.left() + lbl_margins.right() + title_lbl.margin() * 2
+                )
+                v_pad = (
+                    lbl_margins.top() + lbl_margins.bottom() + title_lbl.margin() * 2
+                )
+                fitted = metrics.boundingRect(
+                    QRect(0, 0, max(1, title_width - h_pad), 1_000_000),
+                    Qt.TextWordWrap | Qt.AlignLeft | Qt.AlignTop,
+                    title_lbl.text(),
+                ).height()
+                title_height = max(
+                    metrics.height() + v_pad,
+                    int(fitted) + v_pad,
+                )
+            else:
+                title_height = 0
         except RuntimeError:
             title_height = 0
             title_lbl_valid = False
+
+        header_row_height = max(title_height, badge_height) if title_lbl_valid else 0
         header_height = max(
             self.budget_header_flow.minimumSize().height(),
             self.budget_header_flow.heightForWidth(content_width),
@@ -2701,26 +2752,33 @@ class DashboardPage(BasePage):
             self.budget_summary_flow.minimumSize().height(),
             self.budget_summary_flow.heightForWidth(content_width),
         )
-        hint_height = required_widget_height(self.budget_hint)
+        hint_height = required_label_height(self.budget_hint, content_width)
 
         if title_lbl_valid:
             try:
                 title_lbl.setFixedHeight(title_height)
+                if context_header_valid:
+                    context_header.setFixedHeight(header_row_height)
             except RuntimeError:
                 title_lbl_valid = False
         self.budget_header_wrap.setFixedHeight(header_height)
         self.budget_summary_wrap.setFixedHeight(summary_height)
         self.budget_hint.setFixedHeight(hint_height)
 
+        scroll_height = (
+            self.budget_scroll.minimumHeight()
+            if self.budget_scroll.minimumHeight() > 0
+            else self.budget_scroll.height()
+        )
         visible_sections = 5 if title_lbl_valid else 4
         required = (
             margins.top()
             + margins.bottom()
-            + title_height
+            + header_row_height
             + header_height
             + summary_height
             + hint_height
-            + self.budget_scroll.height()
+            + scroll_height
             + max(0, visible_sections - 1) * self.budget_card.v.spacing()
         )
         required = max(base_height, required)
@@ -2730,6 +2788,8 @@ class DashboardPage(BasePage):
         )
         if height_changed:
             self.budget_card.setFixedHeight(required)
+        self.budget_card.v.invalidate()
+        self.budget_card.v.activate()
         self.budget_card.updateGeometry()
         row_minimums_changed = self._sync_dashboard_row_minimums()
         if (height_changed or row_minimums_changed) and hasattr(

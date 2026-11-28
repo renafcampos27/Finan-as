@@ -203,6 +203,7 @@ class GlassCard(QFrame):
         self._compact_height_labels: list[tuple[QLabel, bool]] = []
         self._compact_height_widgets: list[QWidget] = []
         self._compact_height_sync_pending = False
+        self._syncing_compact_heights = False
         self._fit_compact_context_header = False
         self.context_badge: Optional[QLabel] = None
         self._context_header: Optional[QWidget] = None
@@ -691,102 +692,137 @@ class GlassCard(QFrame):
         QTimer.singleShot(0, self._sync_compact_label_heights)
 
     def _sync_compact_label_heights(self) -> None:
-        if not _is_qt_valid(self):
+        if not _is_qt_valid(self) or getattr(self, "_syncing_compact_heights", False):
             return
+        self._syncing_compact_heights = True
         self._compact_height_sync_pending = False
-        changed = False
-        live_labels: list[tuple[QLabel, bool]] = []
-        for label, wraps in self._compact_height_labels:
-            try:
-                if not _is_qt_valid(label):
+        try:
+            changed = False
+            live_labels: list[tuple[QLabel, bool]] = []
+            for label, wraps in self._compact_height_labels:
+                try:
+                    if not _is_qt_valid(label):
+                        continue
+                    target = self._fitted_label_height(label, wraps)
+                    live_labels.append((label, wraps))
+                    if label.minimumHeight() == target and label.maximumHeight() == target:
+                        continue
+                    label.setMinimumHeight(target)
+                    label.setMaximumHeight(target)
+                    label.updateGeometry()
+                    changed = True
+                except RuntimeError:
                     continue
-                target = self._fitted_label_height(label, wraps)
-                live_labels.append((label, wraps))
-                if label.minimumHeight() == target and label.maximumHeight() == target:
+            self._compact_height_labels = live_labels
+            live_widgets: list[QWidget] = []
+            for widget in self._compact_height_widgets:
+                try:
+                    if not _is_qt_valid(widget):
+                        continue
+                    if widget is self._context_header and self._fit_compact_context_header:
+                        layout = widget.layout()
+                        layout_margins = (
+                            layout.contentsMargins() if layout is not None else None
+                        )
+                        vertical_margins = (
+                            layout_margins.top() + layout_margins.bottom()
+                            if layout_margins is not None
+                            else 0
+                        )
+                        if self.title_label is not None and _is_qt_valid(self.title_label):
+                            if (
+                                self.title_label.minimumHeight() > 0
+                                and self.title_label.minimumHeight()
+                                == self.title_label.maximumHeight()
+                            ):
+                                title_height = self.title_label.minimumHeight()
+                            else:
+                                title_height = self.title_label.height()
+                        else:
+                            title_height = 0
+                        badge_height = (
+                            self.context_badge.sizeHint().height()
+                            if self.context_badge is not None
+                            and _is_qt_valid(self.context_badge)
+                            else 0
+                        )
+                        target = max(title_height, badge_height) + vertical_margins
+                    else:
+                        target = (
+                            widget.heightForWidth(max(1, widget.width()))
+                            if widget.hasHeightForWidth()
+                            else widget.sizeHint().height()
+                        )
+                    target = max(1, int(target))
+                    live_widgets.append(widget)
+                    if (
+                        widget.minimumHeight() == target
+                        and widget.maximumHeight() == target
+                    ):
+                        continue
+                    widget.setMinimumHeight(target)
+                    widget.setMaximumHeight(target)
+                    widget.updateGeometry()
+                    changed = True
+                except RuntimeError:
                     continue
-                label.setMinimumHeight(target)
-                label.setMaximumHeight(target)
-                label.updateGeometry()
-                changed = True
-            except RuntimeError:
-                continue
-        self._compact_height_labels = live_labels
-        live_widgets: list[QWidget] = []
-        for widget in self._compact_height_widgets:
-            try:
-                if not _is_qt_valid(widget):
-                    continue
-                if widget is self._context_header and self._fit_compact_context_header:
-                    layout = widget.layout()
-                    layout_margins = (
-                        layout.contentsMargins() if layout is not None else None
-                    )
-                    vertical_margins = (
-                        layout_margins.top() + layout_margins.bottom()
-                        if layout_margins is not None
-                        else 0
-                    )
-                    title_height = (
-                        self.title_label.height()
-                        if self.title_label is not None and _is_qt_valid(self.title_label)
-                        else 0
-                    )
-                    badge_height = (
-                        self.context_badge.sizeHint().height()
-                        if self.context_badge is not None and _is_qt_valid(self.context_badge)
-                        else 0
-                    )
-                    target = max(title_height, badge_height) + vertical_margins
-                else:
-                    target = (
-                        widget.heightForWidth(max(1, widget.width()))
-                        if widget.hasHeightForWidth()
-                        else widget.sizeHint().height()
-                    )
-                target = max(1, int(target))
-                live_widgets.append(widget)
-                if (
-                    widget.minimumHeight() == target
-                    and widget.maximumHeight() == target
-                ):
-                    continue
-                widget.setMinimumHeight(target)
-                widget.setMaximumHeight(target)
-                widget.updateGeometry()
-                changed = True
-            except RuntimeError:
-                continue
-        self._compact_height_widgets = live_widgets
-        if changed:
-            try:
-                if getattr(self, "v", None) is not None and _is_qt_valid(self.v):
-                    self.v.invalidate()
-                    if getattr(self, "height_floor_managed", False):
-                        self.setMinimumHeight(
-                            max(
+            self._compact_height_widgets = live_widgets
+            if changed:
+                try:
+                    if self._context_header is not None and _is_qt_valid(
+                        self._context_header
+                    ):
+                        header_layout = self._context_header.layout()
+                        if header_layout is not None:
+                            header_layout.invalidate()
+                            if self.isVisible():
+                                header_layout.activate()
+                    if getattr(self, "v", None) is not None and _is_qt_valid(self.v):
+                        self.v.invalidate()
+                        if getattr(self, "height_floor_managed", False):
+                            max_h = self.maximumHeight()
+                            floor_target = max(
                                 int(getattr(self, "height_floor", 0)),
                                 self.v.minimumSize().height(),
                             )
-                        )
-                self.updateGeometry()
-            except RuntimeError:
-                pass
+                            if 0 < max_h < 16_777_215:
+                                floor_target = min(floor_target, max_h)
+                            self.setMinimumHeight(floor_target)
+                        if self.isVisible():
+                            self.v.activate()
+                    self.updateGeometry()
+                except RuntimeError:
+                    pass
+        finally:
+            self._syncing_compact_heights = False
 
     def refresh_compact_heights(self) -> None:
         """Recalculate fitted labels after their text changes."""
-        self._queue_compact_height_sync()
+        if self.isVisible() and not getattr(self, "_syncing_compact_heights", False):
+            self._sync_compact_label_heights()
+        else:
+            self._queue_compact_height_sync()
 
     def event(self, event):  # type: ignore[override]
         result = super().event(event)
         if (
-            getattr(self, "_compact_height_labels", ())
-            or getattr(self, "_compact_height_widgets", ())
-        ) and event.type() in {
-            QEvent.LayoutRequest,
-            QEvent.FontChange,
-            QEvent.StyleChange,
-        }:
-            self._queue_compact_height_sync()
+            not getattr(self, "_syncing_compact_heights", False)
+            and (
+                getattr(self, "_compact_height_labels", ())
+                or getattr(self, "_compact_height_widgets", ())
+            )
+            and event.type()
+            in {
+                QEvent.LayoutRequest,
+                QEvent.FontChange,
+                QEvent.StyleChange,
+                QEvent.Show,
+            }
+        ):
+            if event.type() in {QEvent.LayoutRequest, QEvent.Show} and self.isVisible():
+                self._sync_compact_label_heights()
+            else:
+                self._queue_compact_height_sync()
         return result
 
     def manage_height_floor(self, floor: int = 0) -> None:
@@ -816,10 +852,22 @@ class GlassCard(QFrame):
                     self.setMinimumHeight(min_h)
         except RuntimeError:
             pass
-        if getattr(self, "_compact_height_labels", ()) or getattr(
-            self, "_compact_height_widgets", ()
+        if (
+            not getattr(self, "_syncing_compact_heights", False)
+            and (
+                getattr(self, "_compact_height_labels", ())
+                or getattr(self, "_compact_height_widgets", ())
+            )
         ):
-            self._queue_compact_height_sync()
+            if self.isVisible():
+                try:
+                    if getattr(self, "v", None) is not None and _is_qt_valid(self.v):
+                        self.v.activate()
+                except RuntimeError:
+                    pass
+                self._sync_compact_label_heights()
+            else:
+                self._queue_compact_height_sync()
 
     @Property(float)
     def hoverProgress(self) -> float:
