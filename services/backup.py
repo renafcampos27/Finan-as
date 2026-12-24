@@ -340,9 +340,6 @@ class BackupService:
                 "Não foi possível ler a palavra-passe de backup do Gestor de Credenciais."
             ) from exc
 
-    def has_backup_password(self) -> bool:
-        return bool(self.stored_backup_password())
-
     def save_backup_password(self, password: str) -> None:
         value = str(password or "")
         if len(value) < 8:
@@ -1287,38 +1284,6 @@ class BackupService:
     def _encrypted_backups_enabled(self) -> bool:
         return bool(self.preferences().get("backup_encryption_enabled", False))
 
-    def _encrypt_as_lgbk2(
-        self,
-        source_zip: Path,
-        target: Path,
-        payload_kind: str = "Z",
-    ) -> bool:
-        """Encrypt via the unlocked session's master key (LGBK2).
-
-        Returns False only when no security session is available (the caller
-        may then use the explicitly named LGBK1 legacy operation).  With a
-        live session, any failure propagates: fail closed, never silently
-        downgrade.  Never rewrites LGBK1 backups.
-        """
-
-        from services.backup_crypto import BackupCryptoCodec
-        from services.startup_security import get_active_session
-
-        session = get_active_session()
-        if session is None:
-            return False
-        envelope = self._load_security_envelope_for_session(session)
-        if envelope is None:
-            return False
-        BackupCryptoCodec.encrypt_v2(
-            source_zip,
-            target,
-            master_key=session.backup_master_key,
-            envelope=envelope,
-            payload_kind=payload_kind,
-        )
-        return True
-
     def _load_security_envelope_for_session(self, session: Any) -> Any:
         from services.backup_crypto import read_envelope
 
@@ -1786,13 +1751,6 @@ class BackupService:
             log_exception("Failed to resync the security tombstone after restore")
             if strict:
                 raise
-
-    @classmethod
-    def _remove_database_sidecars(cls, database_file: Path) -> None:
-        for suffix in ("-wal", "-shm"):
-            sidecar = Path(f"{database_file}{suffix}")
-            cls._ensure_writable(sidecar)
-            sidecar.unlink(missing_ok=True)
 
     @staticmethod
     def _normalise_installed_attachment_paths(

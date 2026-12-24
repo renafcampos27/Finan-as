@@ -27,25 +27,31 @@ class BarChart(StableChart):
     ):
         super().__init__(theme_provider, parent)
         self.items: list[tuple[str, float, str]] = []
+        self.other_members: tuple[str, ...] = ()
         self.hover_index: Optional[int] = None
         self._row_rects: list[QRectF] = []
         self.setMinimumHeight(240)
         self.setAccessibleName("Valores por grupo")
 
-    def set_items(self, items: list[tuple[str, float, str]]) -> None:
+    def set_items(self, items: list[tuple[str, float, str]], *, signed: bool = False) -> None:
         clean: list[tuple[str, float, str]] = []
         for label, value, color in items or []:
             v = abs(safe_float(value))
             if v > 0:
                 clean.append(
-                    (str(label or "Sem categoria"), v, str(color or "#94A3B8"))
+                    (str(label or "Sem categoria"), safe_float(value) if signed else v, str(color or "#94A3B8"))
                 )
-        ordered = sorted(clean, key=lambda item: item[1], reverse=True)
+        self.other_members = ()
+        ordered = sorted(clean, key=lambda item: abs(item[1]), reverse=True)
         if len(ordered) > 8:
             remainder = ordered[8:]
+            self.other_members = tuple(entry[0] for entry in remainder)
+            other = f"Outros ({len(remainder)})"
+            while any(entry[0] == other for entry in clean):
+                other += " ·"
             ordered = ordered[:8] + [
                 (
-                    f"Outros ({len(remainder)})",
+                    other,
                     sum(value for _label, value, _color in remainder),
                     "#94A3B8",
                 )
@@ -94,8 +100,8 @@ class BarChart(StableChart):
         if not self.items:
             self.draw_empty(p, "Sem dados")
             return
-        maxv = max(v for _, v, _ in self.items) or 1.0
-        total_v = sum(v for _, v, _ in self.items) or 1.0
+        maxv = max(abs(v) for _, v, _ in self.items) or 1.0
+        total_v = sum(abs(v) for _, v, _ in self.items) or 1.0
         left, top, bottom_margin = 16, 20, 48
         count = len(self.items)
         bar_h = max(
@@ -124,7 +130,7 @@ class BarChart(StableChart):
             track = QPainterPath()
             track.addRoundedRect(QRectF(bx, y, bw, bar_h), 8, 8)
             p.fillPath(track, QColor(148, 163, 184, 42))
-            fill_w = max(6.0, bw * (value / maxv) * self.anim_progress)
+            fill_w = max(6.0, bw * (abs(value) / maxv) * self.anim_progress)
             bar_path = QPainterPath()
             bar_path.addRoundedRect(QRectF(bx, y, fill_w, bar_h), 8, 8)
             p.fillPath(bar_path, QColor(color))
@@ -137,7 +143,7 @@ class BarChart(StableChart):
         if self.hover_index is not None and 0 <= self.hover_index < len(self.items):
             h_label, h_val, h_col = self.items[self.hover_index]
             h_rect = self._row_rects[self.hover_index]
-            share = (h_val / total_v) * 100.0
+            share = (abs(h_val) / total_v) * 100.0
             draw_chart_tooltip(
                 p,
                 QPointF(h_rect.center().x(), h_rect.top()),

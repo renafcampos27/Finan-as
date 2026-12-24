@@ -237,11 +237,18 @@ def test_fire_ui_converts_real_to_nominal_once_and_uses_actual_anchor(
             8
         )  # Target SWR is deliberately not the actual 4% anchor.
         page._update_fire_calculations()
-        assert observed[-1]["annual_returns"][0] == pytest.approx(7.1)
-        assert "initial_swr_pct" not in observed[-1]
+        # The first run is the user's plan; the later ones feed the SWR heatmap,
+        # which states its own rate for every cell.
+        plan = next(
+            call for call in reversed(observed) if "initial_swr_pct" not in call
+        )
+        assert plan["initial_capital"] == 500_000
+        assert plan["initial_annual_withdrawal"] == 20_000
+        assert plan["annual_returns"][0] == pytest.approx(7.1)
         assert "nominal" in page.fire_gk_label.text()
-        assert "-10%, -12%, -22%" in page.fire_srr_label.text()
-        assert "reais ilustrativos" in page.fire_srr_label.text()
+        # Historical sequences are real, the Guyton-Klinger curve is nominal.
+        assert "poder de compra constante" in page.fire_srr_label.text()
+        assert "saldo nominal" in page.fire_srr_label.text()
     finally:
         page._fire_recalc_timer.stop()
         page.close()

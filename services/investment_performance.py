@@ -9,8 +9,10 @@ from __future__ import annotations
 
 import math
 from collections.abc import Iterable
+from datetime import date
 from typing import Any
 
+from services.historical_benchmark import HistoricalBenchmark, load_historical_benchmark_csv
 from utils.helpers import row_get, safe_float
 
 
@@ -354,8 +356,327 @@ def calculate_portfolio_xirr(
     return xirr_pct(flows)
 
 
+def build_portfolio_quant_metrics(
+    holdings: Iterable[Any],
+    evolution_rows: Iterable[dict[str, Any]],
+    *,
+    benchmark_annual_pct: float = 7.0,
+    benchmark_label: str = "MSCI World (7,0%/ano)",
+    historical_benchmark: HistoricalBenchmark | None = None,
+    inflation_annual_pct: float = 2.5,
+    risk_free_rate_annual_pct: float = 2.5,
+    as_of: Any = None,
+) -> dict[str, Any]:
+    """Compute institutional quantitative portfolio metrics from genuine holdings and snapshots.
+
+    Uses ``services.finance_math`` primitives (XIRR, TWRR, CAGR, Sharpe, Sortino,
+    Calmar, Max Drawdown, Cornish-Fisher VaR 95% and Expected Shortfall CVaR 95%)
+    together with a synchronized Base-100 portfolio vs. benchmark & underwater
+    drawdown series. Never fabricates returns when historical snapshots are flat
+    or sparse.
+    """
+    from services.finance_math import (
+        _coerce_date,
+        cagr,
+        calmar_ratio,
+        cornish_fisher_var,
+        expected_shortfall_cvar,
+        max_drawdown,
+        sharpe_ratio,
+        sortino_ratio,
+        twrr,
+    )
+
+    reference_date = _coerce_date(as_of) or date.today()
+    holding_list = list(holdings or [])
+    attribution = portfolio_performance_attribution(holding_list)
+    total_current_value = safe_float(attribution.get("total_value"))
+
+    # 1. Deduplicate and sort snapshot history chronologically.
+    clean_by_day: dict[str, dict[str, Any]] = {}
+    for row in evolution_rows or []:
+        raw_day = str(row_get(row, "date", row_get(row, "day", "")) or "")[:10]
+        parsed_day = _coerce_date(raw_day)
+        if parsed_day is None:
+            continue
+        invested = max(0.0, safe_float(row_get(row, "invested")))
+        total = max(0.0, safe_float(row_get(row, "total")))
+        clean_by_day[parsed_day.isoformat()] = {
+            "date": parsed_day.isoformat(),
+            "parsed_date": parsed_day,
+            "invested": invested,
+            "total": total,
+        }
+    snapshots = [clean_by_day[key] for key in sorted(clean_by_day)]
+
+    # 2. Compute flow-adjusted sub-period returns, Base-100 TWR index, benchmark & drawdown.
+    sub_returns_pct: list[float] = []
+    interval_days: list[int] = []
+    series: list[dict[str, Any]] = []
+    twr_index = 100.0
+    running_peak = 100.0
+    bench_rate = max(-0.99, safe_float(benchmark_annual_pct, 7.0) / 100.0)
+    infl_rate = max(-0.99, safe_float(inflation_annual_pct, 2.5) / 100.0)
+    historical_points = (
+        historical_benchmark.align([snap["parsed_date"] for snap in snapshots])
+        if historical_benchmark is not None
+        else []
+    )
+    initial_quote = historical_points[0] if historical_points else None
+
+    if snapshots:
+        first_date = snapshots[0]["parsed_date"]
+        for idx, snap in enumerate(snapshots):
+            if idx > 0:
+                prev = snapshots[idx - 1]
+                prev_tot = safe_float(prev["total"])
+                prev_inv = safe_float(prev["invested"])
+                curr_tot = safe_float(snap["total"])
+                curr_inv = safe_float(snap["invested"])
+                net_flow = curr_inv - prev_inv
+                denom = prev_tot + (0.5 * net_flow if abs(net_flow) > 1e-9 else 0.0)
+                if denom <= 1e-6:
+                    denom = max(prev_tot, curr_inv)
+                if denom > 1e-6:
+                    period_ret = max(-100.0, ((curr_tot - prev_tot - net_flow) / denom) * 100.0)
+                else:
+                    period_ret = 0.0
+                sub_returns_pct.append(period_ret)
+                days_delta = max(1, (snap["parsed_date"] - prev["parsed_date"]).days)
+                interval_days.append(days_delta)
+                twr_index = max(0.0, twr_index * (1.0 + period_ret / 100.0))
+
+            running_peak = max(running_peak, twr_index)
+            drawdown_pct = (
+                (twr_index - running_peak) / running_peak * 100.0
+                if running_peak > 1e-9
+                else 0.0
+            )
+            elapsed_years = max(0.0, (snap["parsed_date"] - first_date).days / 365.0)
+            quote = None
+            if historical_benchmark is None:
+                benchmark_index = 100.0 * math.pow(1.0 + bench_rate, elapsed_years)
+            else:
+                quote = historical_points[idx]
+                benchmark_index = quote[1] / initial_quote[1] * 100.0 if quote and initial_quote else None
+            inflation_index = 100.0 * math.pow(1.0 + infl_rate, elapsed_years)
+            series.append(
+                {
+                    "date": snap["date"],
+                    "portfolio_index": round(twr_index, 4),
+                    "benchmark_index": round(benchmark_index, 4) if benchmark_index is not None else None,
+                    "benchmark_observation_date": quote[0].isoformat() if quote else None,
+                    "inflation_index": round(inflation_index, 4),
+                    "drawdown_pct": round(min(0.0, drawdown_pct), 4),
+                    "alpha_pp": round(twr_index - benchmark_index, 4) if benchmark_index is not None else None,
+                    "total": snap["total"],
+                    "invested": snap["invested"],
+                }
+            )
+
+    # 3. Compute XIRR from real acquisition dates (preferred) or snapshot cash flows.
+    xirr_value: float | None = None
+    xirr_source = "unavailable"
+    acquisition_flows: list[tuple[Any, float]] = []
+    for row in holding_list:
+        raw_acq = row_get(row, "acquisition_date", None)
+        acq_date = _coerce_date(raw_acq)
+        if acq_date is None or acq_date > reference_date:
+            continue
+        cost_native = max(0.0, safe_float(row_get(row, "cost_basis")))
+        fees_native = max(0.0, safe_float(row_get(row, "fees")))
+        if cost_native <= 0.0:
+            continue
+        currency = str(row_get(row, "currency", "EUR") or "EUR").upper()
+        hist_rate = 1.0 if currency == "EUR" else safe_float(
+            row_get(row, "historical_exchange_rate", row_get(row, "exchange_rate", 1.0)),
+            1.0,
+        )
+        if hist_rate <= 0:
+            hist_rate = 1.0
+        acquisition_flows.append((acq_date, -((cost_native + fees_native) * hist_rate)))
+
+    if acquisition_flows and total_current_value >= 0.0:
+        xirr_value = calculate_portfolio_xirr(
+            acquisition_flows,
+            reference_date,
+            total_current_value,
+        )
+        if xirr_value is not None:
+            xirr_source = "datas_aquisicao"
+    elif len(snapshots) >= 2:
+        snap_flows: list[tuple[Any, float]] = []
+        first_inv = safe_float(snapshots[0]["invested"])
+        if first_inv > 0.0:
+            snap_flows.append((snapshots[0]["parsed_date"], -first_inv))
+        for idx in range(1, len(snapshots)):
+            delta_inv = safe_float(snapshots[idx]["invested"]) - safe_float(
+                snapshots[idx - 1]["invested"]
+            )
+            if abs(delta_inv) >= 0.01:
+                snap_flows.append((snapshots[idx]["parsed_date"], -delta_inv))
+        if snap_flows:
+            terminal_val = (
+                total_current_value
+                if total_current_value > 0.0
+                else safe_float(snapshots[-1]["total"])
+            )
+            xirr_value = calculate_portfolio_xirr(
+                snap_flows,
+                snapshots[-1]["parsed_date"],
+                terminal_val,
+            )
+            if xirr_value is not None:
+                xirr_source = "snapshots"
+
+    # 4. Compute TWRR, CAGR, Max Drawdown, Sharpe, Sortino, Calmar, VaR, CVaR honestly.
+    has_history = len(snapshots) >= 2
+    has_price_variation = any(abs(r) > 1e-6 for r in sub_returns_pct)
+    span_days = (
+        (snapshots[-1]["parsed_date"] - snapshots[0]["parsed_date"]).days
+        if has_history
+        else 0
+    )
+    span_years = span_days / 365.0 if span_days > 0 else 0.0
+
+    twrr_pct: float | None = twrr(sub_returns_pct) if has_history else None
+    cagr_pct: float | None = (
+        cagr(100.0, series[-1]["portfolio_index"], span_years)
+        if has_history and span_days >= 30
+        else None
+    )
+    twr_indices = [float(item["portfolio_index"]) for item in series]
+    max_dd_pct, dd_peak_idx, dd_trough_idx = (
+        max_drawdown(twr_indices) if has_history else (0.0, 0, 0)
+    )
+    current_drawdown_pct = abs(float(series[-1]["drawdown_pct"])) if series else 0.0
+
+    avg_step_days = (
+        sum(interval_days) / len(interval_days) if interval_days else 30.0
+    )
+    periods_per_year = max(1, min(365, int(round(365.0 / max(1.0, avg_step_days)))))
+
+    sharpe_val: float | None = None
+    sortino_val: float | None = None
+    calmar_val: float | None = None
+    var_95_val: float | None = None
+    cvar_95_val: float | None = None
+
+    if len(sub_returns_pct) >= 2 and has_price_variation:
+        sharpe_val = round(
+            sharpe_ratio(
+                sub_returns_pct,
+                risk_free_rate_annual_pct=risk_free_rate_annual_pct,
+                periods_per_year=periods_per_year,
+            ),
+            2,
+        )
+        sortino_val = round(
+            sortino_ratio(
+                sub_returns_pct,
+                risk_free_rate_annual_pct=risk_free_rate_annual_pct,
+                periods_per_year=periods_per_year,
+            ),
+            2,
+        )
+        if cagr_pct is not None:
+            calmar_val = round(calmar_ratio(cagr_pct, max_dd_pct), 2)
+    if len(sub_returns_pct) >= 4 and has_price_variation:
+        var_95_val = cornish_fisher_var(sub_returns_pct, confidence=0.95)
+        cvar_95_val = expected_shortfall_cvar(sub_returns_pct, confidence=0.95)
+
+    benchmark_status = ""
+    complete_benchmark = True
+    status_reference_label = benchmark_label
+    if historical_benchmark is not None:
+        benchmark_label = f"Histórico · {historical_benchmark.name}"
+        status_reference_label = "histórico CSV"
+        distinct_quotes = {quote[0] for quote in historical_points if quote is not None}
+        covered = sum(quote is not None for quote in historical_points)
+        prior_matches = sum(
+            quote is not None and quote[0] < snap["parsed_date"]
+            for snap, quote in zip(snapshots, historical_points)
+        )
+        complete_benchmark = covered == len(series) and len(distinct_quotes) >= 2
+        benchmark_status = f"Histórico em EUR · índice de preços · {covered}/{len(series)} datas cobertas."
+        if prior_matches:
+            benchmark_status += f" Em {prior_matches} datas foi usada a observação anterior (até 4 dias)."
+        if not initial_quote and snapshots:
+            benchmark_status += " Falta a observação inicial para a base 100."
+        if not complete_benchmark:
+            benchmark_status += " Rentabilidade comparada e diferença indisponíveis."
+    benchmark_return_pct = (
+        series[-1]["benchmark_index"] - 100.0
+        if len(series) >= 2 and complete_benchmark
+        else None
+    )
+    alpha_vs_benchmark_pp = (
+        round(twrr_pct - benchmark_return_pct, 2)
+        if twrr_pct is not None and benchmark_return_pct is not None
+        else None
+    )
+
+    if not has_history:
+        status_note = (
+            "São necessários pelo menos 2 registos históricos da carteira para calcular "
+            "TWR, Drawdown e rácios ajustados ao risco."
+        )
+    elif not has_price_variation:
+        status_note = (
+            f"Existem {len(snapshots)} snapshots, mas o valor de mercado não variou entre datas. "
+            "Atualiza periodicamente o valor dos ativos para ativar Sharpe, Sortino, VaR e Drawdown reais."
+        )
+    elif len(sub_returns_pct) < 4:
+        status_note = (
+            f"Histórico com {len(snapshots)} pontos ({span_days} dias). "
+            "VaR e CVaR (95%) ficam disponíveis a partir de 5 snapshots com variação."
+        )
+    else:
+        status_note = (
+            f"Base real: {len(snapshots)} snapshots ({span_days} dias, ~{periods_per_year} períodos/ano) · "
+            f"taxa sem risco {risk_free_rate_annual_pct:.1f}% · benchmark {status_reference_label}."
+        )
+
+    return {
+        "xirr_pct": round(xirr_value, 2) if xirr_value is not None else None,
+        "xirr_source": xirr_source,
+        "twrr_pct": round(twrr_pct, 2) if twrr_pct is not None else None,
+        "cagr_pct": round(cagr_pct, 2) if cagr_pct is not None else None,
+        "net_return_pct": attribution.get("net_return_pct"),
+        "sharpe_ratio": sharpe_val,
+        "sortino_ratio": sortino_val,
+        "calmar_ratio": calmar_val,
+        "max_drawdown_pct": round(max_dd_pct, 2),
+        "current_drawdown_pct": round(current_drawdown_pct, 2),
+        "drawdown_peak_date": series[dd_peak_idx]["date"] if series else "",
+        "drawdown_trough_date": series[dd_trough_idx]["date"] if series else "",
+        "var_95_pct": var_95_val,
+        "cvar_95_pct": cvar_95_val,
+        "benchmark_label": benchmark_label,
+        "benchmark_kind": "historical" if historical_benchmark is not None else "simulated",
+        "benchmark_source": historical_benchmark.source if historical_benchmark is not None else "",
+        "benchmark_status": benchmark_status,
+        "benchmark_annual_pct": safe_float(benchmark_annual_pct, 7.0) if historical_benchmark is None else None,
+        "benchmark_return_pct": (
+            round(benchmark_return_pct, 2) if benchmark_return_pct is not None else None
+        ),
+        "inflation_annual_pct": safe_float(inflation_annual_pct, 2.5),
+        "alpha_vs_benchmark_pp": alpha_vs_benchmark_pp,
+        "periods_per_year": periods_per_year,
+        "snapshot_count": len(snapshots),
+        "span_days": span_days,
+        "has_history": has_history,
+        "has_price_variation": has_price_variation,
+        "status_note": status_note,
+        "series": series,
+    }
+
+
 __all__ = [
+    "HistoricalBenchmark",
+    "build_portfolio_quant_metrics",
     "calculate_holding_xirr",
     "calculate_portfolio_xirr",
+    "load_historical_benchmark_csv",
     "portfolio_performance_attribution",
 ]

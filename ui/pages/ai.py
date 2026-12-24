@@ -482,6 +482,7 @@ class AIAssistantPage(BasePage):
         row_count: int,
         fields: list[str],
         anonymized: bool,
+        rule_count: int = 0,
     ) -> bool:
         action = self._action_label(mode)
         field_text = ", ".join(fields) if fields else "dados do movimento"
@@ -490,12 +491,19 @@ class AIAssistantPage(BasePage):
             if anonymized
             else "As descrições serão enviadas sem anonimização adicional."
         )
+        rules_text = (
+            f"Também serão enviadas {rule_count} regra(s) de categorias tuas "
+            "(palavra-chave e categoria).\n\n"
+            if rule_count
+            else ""
+        )
         box = QMessageBox(self)
         box.setWindowTitle("Confirmar dados enviados à IA")
         box.setIcon(QMessageBox.Information)
         box.setText(f"{action} precisa de dados detalhados.")
         box.setInformativeText(
             f"Serão enviados {row_count} movimento(s), com: {field_text}.\n\n"
+            f"{rules_text}"
             f"{privacy_text}\n\nQueres continuar?"
         )
         box.setStandardButtons(QMessageBox.Yes | QMessageBox.Cancel)
@@ -627,6 +635,7 @@ class AIAssistantPage(BasePage):
         prompt = ""
         question = ""
         detailed_rows: list[dict[str, Any]] = []
+        rule_count = 0
         history_summary = "Pedido preparado apenas com dados agregados."
         if mode == "month":
             prompt += "Analisa este mês e cria um resumo financeiro com pontos positivos, riscos, gastos fora do normal e 5 ações recomendadas.\n"
@@ -661,14 +670,14 @@ class AIAssistantPage(BasePage):
 
             # 🤖 AI Classificator 2.0: Feed user's learned rules!
             try:
-                user_rules = self.ai_service.repo.query(
-                    "SELECT keyword, category FROM category_rules LIMIT 50"
-                )
+                user_rules = self.ai_service.repo.category_rules()[:50]
+                rule_count = len(user_rules)
                 if user_rules:
                     prompt += "As tuas regras de classificação manuais aprendidas (usa-as como prioridade):\n"
                     for r in user_rules:
                         keyword = self.ai_service.sanitize_text(r["keyword"])
-                        prompt += f"- Se a descrição contiver '{keyword}', a categoria é '{r['category']}'\n"
+                        category = self.ai_service.sanitize_text(r["category"])
+                        prompt += f"- Se a descrição contiver '{keyword}', a categoria é '{category}'\n"
                     prompt += "\n"
             except Exception as exc:
                 log_exception("Failed to load learned AI category rules", exc)
@@ -772,6 +781,7 @@ class AIAssistantPage(BasePage):
                 row_count=len(detailed_rows),
                 fields=fields,
                 anonymized=effective_anonymize,
+                rule_count=rule_count,
             ):
                 self.output.setPlainText(
                     "Envio cancelado. Nenhum dado detalhado foi enviado à IA."

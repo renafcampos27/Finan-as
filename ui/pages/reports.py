@@ -47,6 +47,7 @@ except (
     print(exc)
     sys.exit(1)
 
+from ui.components.buttons import WrappedTextButton
 from ui.components import (
     BalanceChart,
     CategoryForecastAccuracyChart,
@@ -581,7 +582,7 @@ class ScoreDetailsPage(BasePage):
         actions_layout.setSpacing(9)
         for index, action in enumerate(data.get("actions", [])):
             impact = safe_float(action.get("impact_points"))
-            button = QPushButton(
+            button = WrappedTextButton(
                 f"{action.get('priority', index + 1)}. {action.get('icon', '')}  "
                 f"{action.get('title', '')}\n"
                 f"{action.get('message', '')}\n"
@@ -589,8 +590,6 @@ class ScoreDetailsPage(BasePage):
             )
             button.setObjectName("Secondary")
             button.setMinimumHeight(88)
-            button.setCursor(Qt.PointingHandCursor)
-            button.setStyleSheet("text-align:left; padding:10px 12px;")
             target_page = str(action.get("page") or "dashboard")
             button.clicked.connect(
                 lambda _checked=False, page=target_page: self.app.goto(page)
@@ -1710,7 +1709,7 @@ class ReportsPage(BasePage):
             ("seasonality", "🗓️ Sazonalidade & Comerciantes"),
             ("all", "📑 Tudo"),
         ):
-            btn = QPushButton(sec_label)
+            btn = QPushButton(sec_label.replace("&", "&&"))
             btn.setCheckable(True)
             btn.setCursor(Qt.PointingHandCursor)
             btn.setObjectName("WorkspaceTab")
@@ -1723,7 +1722,12 @@ class ReportsPage(BasePage):
         self.body.addLayout(top)
         self.body.addLayout(self.summary)
         self.body.addWidget(self.section_bar)
-        self.register_filter_panel(self.comparison_card)
+        self.register_filter_panel(
+            self.comparison_card,
+            expander=lambda expanded: (
+                self._set_reports_section("overview") if expanded else None
+            ),
+        )
         self.body.addWidget(self.balance_card)
         self.body.addWidget(self.category_card)
         self.body.addWidget(self.comparison_card)
@@ -1909,25 +1913,31 @@ class ReportsPage(BasePage):
                 reference,
                 privacy=self.app.theme.privacy,
             )
+            private = self.app.theme.privacy
             good = delta >= 0 if increase_is_good else delta <= 0
+            if abs(delta) < 0.005:
+                status, tone = "Estável", "neutral"
+            else:
+                if key == "savings":
+                    direction = "Aumentou" if delta > 0 else "Diminuiu"
+                else:
+                    direction = "Aumentaram" if delta > 0 else "Diminuíram"
+                status = direction + (" · Melhorou" if good else " · Piorou")
+                tone = "positive" if good else "negative"
             self.comparison_summary.addWidget(
                 MetricCard(
                     title,
                     eur(current, self.app.theme.privacy),
                     (
-                        ("+" if delta > 0 else "")
-                        + eur(delta, self.app.theme.privacy)
+                        ("+" if delta >= 0.005 and not private else "")
+                        + eur(delta, private)
                         + f" · {variation['display']}"
-                        + (f" ({variation['context']})" if variation["huge"] else "")
+                        + (f" ({variation['context']})" if variation["huge"] and not private else "")
                     ),
                     color,
                     icon,
-                    status=("Melhorou" if good else "Piorou") if delta else "Estável",
-                    tone="positive"
-                    if good and delta
-                    else "negative"
-                    if delta
-                    else "neutral",
+                    status="" if private else status,
+                    tone="neutral" if private else tone,
                 ),
                 0,
                 index,
@@ -2031,6 +2041,8 @@ class ReportsPage(BasePage):
         movements = self.app.pages.get("movimentos")
         if movements is None:
             return
+        if hasattr(movements, "set_analysis_scope"):
+            movements.set_analysis_scope(None)
         day = QDate.fromString(str(anomaly.get("date") or "")[:10], "yyyy-MM-dd")
         movements.search.setText(str(anomaly.get("search") or ""))
         if day.isValid():

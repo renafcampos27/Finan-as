@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from utils.app_logging import log_exception
+from database.broker_evidence import BROKERS, LATEST_SQL, PREFIX, statement_rows, verified_rows
 from utils.helpers import require_eur_cent_precision
 from utils.import_dates import detect_import_date_format, parse_import_date
 from services.bank_parsers import OFXParser, QIFParser
@@ -50,6 +51,7 @@ AMOUNT_LOCALES = {
 MAX_CSV_BYTES = 64 * 1024 * 1024
 MAX_CSV_ROWS = 500_000
 MAX_CSV_COLUMNS = 256
+_STATEMENT_NOTE_PREFIX = PREFIX
 
 _DEFAULT_CATEGORY_TERMS = [
     ('mercadona', 'Supermercado'),
@@ -294,31 +296,30 @@ class ImportService:
         self.repo = repo
         self.change_journal = change_journal
 
+    @staticmethod
+    def _read_statement(path: Path, label: str) -> tuple[str, str, str]:
+        """Parse and fingerprint the same bounded byte snapshot."""
+        with path.open("rb") as stream:
+            raw = stream.read(MAX_CSV_BYTES + 1)
+        if len(raw) > MAX_CSV_BYTES:
+            raise ValueError(f"O {label} excede o limite seguro de 64 MB.")
+        if b"\x00" in raw:
+            raise ValueError(
+                f"O {label} contém bytes nulos e não é um ficheiro de texto válido."
+            )
+        for encoding in ("utf-8-sig", "cp1252", "iso-8859-1"):
+            try:
+                text = raw.decode(encoding, errors="strict")
+            except UnicodeDecodeError:
+                continue
+            return text, encoding, hashlib.sha256(raw).hexdigest()
+        raise ValueError("Não foi possível determinar a codificação do ficheiro.")  # pragma: no cover
+
     @classmethod
     def read_file(cls, path: Path) -> CsvImportData:
         """Read CSV, OFX, QFX or QIF statement and return normalized tabular preview data."""
         path = Path(path)
-        raw = path.read_bytes()
-        if len(raw) > MAX_CSV_BYTES:
-            raise ValueError("O ficheiro excede o limite seguro de 64 MB.")
-        if b"\x00" in raw:
-            raise ValueError(
-                "O ficheiro contém bytes nulos e não é um ficheiro de texto válido."
-            )
-
-        text = ""
-        encoding = ""
-        for candidate in ("utf-8-sig", "cp1252", "iso-8859-1"):
-            try:
-                text = raw.decode(candidate, errors="strict")
-                encoding = candidate
-                break
-            except UnicodeDecodeError:
-                continue
-        if not text:
-            text = raw.decode("iso-8859-1", errors="replace")
-            encoding = "iso-8859-1"
-
+        text, encoding, fingerprint = cls._read_statement(path, "ficheiro")
         suffix = path.suffix.casefold()
         upper_text = text.upper()
         if (
@@ -333,7 +334,7 @@ class ImportService:
                 encoding=encoding,
                 warnings=parsed.warnings,
                 is_credit_card=parsed.is_credit_card,
-                source_sha256=hashlib.sha256(raw).hexdigest(),
+                source_sha256=fingerprint,
             )
         if suffix == ".qif" or upper_text.startswith("!TYPE:"):
             parsed = QIFParser.parse(text)
@@ -343,32 +344,19 @@ class ImportService:
                 encoding=encoding,
                 warnings=parsed.warnings,
                 date_format=detect_date_format_globally(parsed.rows, "Data"),
-                source_sha256=hashlib.sha256(raw).hexdigest(),
+                source_sha256=fingerprint,
             )
 
-        return cls.read_csv(path)
+        del upper_text
+        return cls._parse_csv(text, encoding, fingerprint)
+
+    @classmethod
+    def read_csv(cls, path: Path) -> CsvImportData:
+        """Force CSV parsing even if the filename suggests another format."""
+        return cls._parse_csv(*cls._read_statement(Path(path), "CSV"))
 
     @staticmethod
-    def read_csv(path: Path) -> CsvImportData:
-        path = Path(path)
-        raw = path.read_bytes()
-        if len(raw) > MAX_CSV_BYTES:
-            raise ValueError("O CSV excede o limite seguro de 64 MB.")
-        if b"\x00" in raw:
-            raise ValueError(
-                "O CSV contém bytes nulos e não é um ficheiro de texto válido."
-            )
-        text = ""
-        encoding = ""
-        for candidate in ("utf-8-sig", "cp1252", "iso-8859-1"):
-            try:
-                text = raw.decode(candidate, errors="strict")
-                encoding = candidate
-                break
-            except UnicodeDecodeError:
-                continue
-        if not encoding:  # pragma: no cover - latin-1 accepts every byte sequence.
-            raise ValueError("Não foi possível determinar a codificação do ficheiro.")
+    def _parse_csv(text: str, encoding: str, fingerprint: str) -> CsvImportData:
         warnings: list[str] = []
         if encoding != "utf-8-sig":
             label = "Windows-1252" if encoding == "cp1252" else "ISO-8859-1"
@@ -532,7 +520,7 @@ class ImportService:
             warnings=tuple(warnings),
             is_credit_card=is_cc,
             date_format=detected_date_format,
-            source_sha256=hashlib.sha256(raw).hexdigest(),
+            source_sha256=fingerprint,
         )
 
     @staticmethod
@@ -676,13 +664,7 @@ class ImportService:
     @staticmethod
     def is_broker_dialect(dialect: str) -> bool:
         """Return True when the detected CSV belongs to an investment broker."""
-        return str(dialect or "").strip() in {
-            "DEGIRO",
-            "XTB",
-            "Trading 212",
-            "Interactive Brokers (IBKR)",
-            "Trade Republic",
-        }
+        return str(dialect or "").strip() in BROKERS
 
     @staticmethod
     def suggested_mapping(headers: list[str]) -> dict[str, str]:
@@ -1622,10 +1604,18 @@ class ImportService:
         if accepted_capture is not None:
             accepted_capture.extend(accepted)
 
+        broker = ""
+        if accepted and re.fullmatch(r"[0-9a-f]{64}", source_sha256):
+            broker = self.detect_bank_dialect([key for key, _value in accepted[0].source_values])
+            if not self.is_broker_dialect(broker):
+                broker = ""
         normalized_rows = [
             {
                 **asdict(transaction),
-                "notes": "Importado por extrato · " + json.dumps({
+                "bind_import_provenance": bool(broker),
+                "notes": _STATEMENT_NOTE_PREFIX + json.dumps({
+                    "broker_dialect": broker,
+                    **({"movement_date": transaction.date} if broker else {}),
                     "source_sha256": source_sha256,
                     "source_row": transaction.source_row,
                     "original": dict(transaction.source_values),
@@ -1662,6 +1652,21 @@ class ImportService:
             skipped_duplicates=skipped_duplicates,
         )
 
+    def latest_broker_import_dates(self) -> list[tuple[str, str, str]]:
+        """Latest confirmed statement dates. Never infer continuity from a maximum."""
+        db = self.repo.db
+        if getattr(db, "_read_only", False) and db.schema_version() < 34:
+            names = dict(db.conn.execute("SELECT stable_id,name FROM financial_accounts"))
+            latest: dict[tuple[str, str], tuple[str, str, str]] = {}
+            for _, broker, identity, name, day, _ in verified_rows(db.conn, statement_rows(db.conn)):
+                key = broker, identity
+                if key not in latest or day > latest[key][2]:
+                    latest[key] = (broker, names.get(identity) or name, day)
+            rows = list(latest.values())
+        else:
+            rows = [(broker, account, day) for broker, account, day in self.repo.q_iter(LATEST_SQL)]
+        return sorted(rows, key=lambda entry: (entry[0].casefold(), entry[1].casefold()))
+
     def file_history_warning(self, source_sha256: str, accounts: Sequence[str] = ()) -> str:
         """Profile-local context only: a repeated file never blocks another import."""
         if not re.fullmatch(r"[0-9a-f]{64}", source_sha256):
@@ -1692,39 +1697,3 @@ class ImportService:
             # Imported rows are already committed; a warning-cache failure must
             # not present the operation as rolled back or encourage a duplicate retry.
             log_exception("Failed to retain contextual import file warning", exc)
-
-    def assess_duplicates(
-        self,
-        transactions: Sequence[NormalizedImportRow],
-    ) -> list[Any]:
-        """Assess duplicate evidence for a sequence of normalized rows without importing."""
-        duplicate_index = self._build_duplicate_index(
-            [t for t in transactions if getattr(t, "is_valid", True)]
-        )
-        claimed_stored_ids: set[int] = set()
-        seen_exact: set[tuple[Any, ...]] = set()
-        seen_loose: set[tuple[Any, ...]] = set()
-        results = []
-        for t in transactions:
-            batch = self._batch_duplicate_evidence(t, seen_exact, seen_loose)
-            stored = self._stored_duplicate_evidence_indexed(
-                t, duplicate_index, claimed_stored_ids=claimed_stored_ids
-            )
-            evidence = self._stronger_duplicate(batch, stored)
-            seen_exact.add(t.signature)
-            seen_loose.add(
-                (
-                    t.date[:10],
-                    round(float(t.amount), 2),
-                    account_identity_key(t.account),
-                )
-            )
-
-            class DuplicateAssessment:
-                def __init__(self, ev: dict[str, Any]) -> None:
-                    self.duplicate_level = str(ev.get("level") or "none")
-                    self.duplicate_reason = str(ev.get("reason") or "")
-                    self.duplicate_ids = list(ev.get("ids") or [])
-
-            results.append(DuplicateAssessment(evidence))
-        return results

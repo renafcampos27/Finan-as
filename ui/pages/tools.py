@@ -56,6 +56,7 @@ from utils.helpers import (
     RED,
     add_months,
     eur,
+    format_iso_date,
     row_get,
     safe_float,
 )
@@ -64,7 +65,11 @@ from ui.core.form_accessibility import bind_field
 from ui.core.smart_table import SmartTableWidgetItem as QTableWidgetItem
 from ui.core.widgets import EuroSpinBox
 from ui.components.cards import GlassCard, MetricCard
-from ui.components.charts import DonutChart
+from ui.components.charts import CompoundInterestChart, DonutChart
+from services.finance_math import (
+    effective_annual_to_periodic_rate,
+    periodic_discount_factor,
+)
 from services.imports import (
     AMOUNT_LOCALE_AUTO,
     AMOUNT_LOCALE_INTERNATIONAL,
@@ -610,7 +615,7 @@ class SmartImportPage(BasePage):
         super().__init__(
             app,
             "Importação inteligente",
-            "Importar CSV/Excel simples, mapear colunas, ignorar duplicados e aplicar regras",
+            "Importar extratos CSV, OFX ou QIF, mapear colunas, ignorar duplicados e aplicar regras",
         )
         self.rows = []
         self.headers = []
@@ -622,7 +627,7 @@ class SmartImportPage(BasePage):
         self._review_dialog = None
         self.account_nature = "bank"
         top = QGridLayout()
-        self.open_btn = QPushButton("Abrir CSV")
+        self.open_btn = QPushButton("Abrir extrato")
         self.open_btn.setObjectName("Primary")
         self.import_btn = QPushButton("Importar movimentos")
         self.import_btn.setEnabled(False)
@@ -726,7 +731,18 @@ class SmartImportPage(BasePage):
         card = GlassCard("Pré-visualização", strong=True)
         card.v.addWidget(self.preview)
         card.v.addWidget(self.import_status)
+        self.broker_import_status = QLabel()
+        self.broker_import_status.setObjectName("Subtle")
+        self.broker_import_status.setTextFormat(Qt.PlainText)
+        self.broker_import_status.setWordWrap(True)
+        self.broker_import_status.setMinimumWidth(0)
+        self.broker_import_status.setAccessibleName("Último movimento importado por corretora e conta")
+        self.broker_import_status.setToolTip(
+            "✓ Confirmado · Data original do último movimento de extrato ainda registado "
+            "por corretora e conta. Podem existir intervalos por importar."
+        )
         self.body.addLayout(top)
+        self.body.addWidget(self.broker_import_status)
         self.body.addWidget(map_card)
         self.body.addWidget(card)
         self.open_btn.clicked.connect(self.open_csv)
@@ -754,6 +770,21 @@ class SmartImportPage(BasePage):
                       self.apply_rules, self.is_credit_card, self.preview, self.review_btn, self.import_btn]
         for previous, following in zip(tab_fields, tab_fields[1:]):
             QWidget.setTabOrder(previous, following)
+
+    def refresh(self) -> None:
+        if self.app.theme.privacy:
+            self.broker_import_status.setText("Histórico de importação oculto")
+            return
+        # Older injected preview providers do not implement broker history.
+        method = getattr(type(self.import_service), "latest_broker_import_dates", None)
+        history = method(self.import_service) if callable(method) else ()
+        lines: list[str] = []
+        for broker, account, movement_date in history:
+            title = broker if not account or broker.casefold() == account.casefold() else f"{broker} / {account}"
+            lines.append(f"{title} · Último movimento importado · {format_iso_date(movement_date)}")
+        self.broker_import_status.setText(
+            "\n".join(lines) or "Corretoras · sem movimentos importados confirmados"
+        )
 
     def open_csv(self):
         path, _ = QFileDialog.getOpenFileName(
@@ -927,6 +958,8 @@ class SmartImportPage(BasePage):
 
     def update_export_privacy_labels(self):
         super().update_export_privacy_labels()
+        if hasattr(self, "broker_import_status"):
+            self.refresh()
         dialog = getattr(self, "_review_dialog", None)
         if dialog is not None:
             dialog.sync_privacy()
@@ -1228,8 +1261,11 @@ class SimulatorPage(BasePage):
 
         while self.kpi_summary.count():
             item = self.kpi_summary.takeAt(0)
-            if item.widget():
-                item.widget().deleteLater()
+            widget = item.widget() if item is not None else None
+            if widget is not None:
+                widget.hide()
+                widget.setParent(None)
+                widget.deleteLater()
 
         gain_prefix = "+" if gain > 0 and not privacy else ""
         kpis = [
@@ -1299,7 +1335,7 @@ class CompoundInterestPage(BasePage):
         super().__init__(
             app,
             "Juros Compostos",
-            "Calculadora para simular o crescimento de investimentos a longo prazo.",
+            "Simulador de capitalização composta (taxa efetiva) com inflação e impacto fiscal IRS 28%",
         )
         form_card = GlassCard("Parâmetros do Investimento", strong=True)
         form = QGridLayout()
@@ -1327,16 +1363,30 @@ class CompoundInterestPage(BasePage):
         self.years.setDecimals(0)
         self.years.setValue(10)
 
+        self.inflation = QDoubleSpinBox()
+        self.inflation.setRange(0.0, 20.0)
+        self.inflation.setSuffix(" %")
+        self.inflation.setDecimals(2)
+        self.inflation.setSingleStep(0.25)
+        self.inflation.setValue(2.0)
+
+        self.apply_irs = QCheckBox("Aplicar IRS sobre mais-valias (28%)")
+        self.apply_irs.setChecked(True)
+
         widgets = [
             ("Capital Inicial", self.initial),
             ("Reforço Mensal", self.monthly),
-            ("Taxa de Juro Anual", self.rate),
+            ("Taxa Efetiva Anual", self.rate),
             ("Prazo", self.years),
+            ("Inflação Anual Estimada", self.inflation),
         ]
         for i, (label, w) in enumerate(widgets):
-            form.addWidget(QLabel(label), i // 2 * 2, i % 2)
-            form.addWidget(w, i // 2 * 2 + 1, i % 2)
+            form.addWidget(QLabel(label), i // 3 * 2, i % 3)
+            form.addWidget(w, i // 3 * 2 + 1, i % 3)
             w.valueChanged.connect(self.calculate)
+        form.addWidget(QLabel("Enquadramento Fiscal"), 2, 2)
+        form.addWidget(self.apply_irs, 3, 2)
+        self.apply_irs.stateChanged.connect(self.calculate)
 
         self.kpi_summary = QGridLayout()
         self.kpi_summary.setSpacing(12)
@@ -1344,12 +1394,15 @@ class CompoundInterestPage(BasePage):
             self.kpi_summary, max_columns=3, min_column_width=190
         )
 
+        self.compound_chart = CompoundInterestChart(lambda: self.app.theme)
+
         self.result = QTextEdit()
         self.out = self.result
         self.result.setReadOnly(True)
         self.result.setMinimumHeight(160)
         result_card = GlassCard("Projeção", strong=True)
         result_card.v.addLayout(self.kpi_summary)
+        result_card.v.addWidget(self.compound_chart)
         result_card.v.addWidget(self.result)
 
         self.body.addWidget(form_card)
@@ -1362,39 +1415,77 @@ class CompoundInterestPage(BasePage):
     def calculate(self):
         p = self.initial.value()
         pmt = self.monthly.value()
-        r = self.rate.value() / 100.0
-        t = int(self.years.value())
+        annual_rate_pct = self.rate.value()
+        inflation_pct = self.inflation.value()
+        apply_irs = self.apply_irs.isChecked()
+        tax_rate = 0.28 if apply_irs else 0.0
+        t = max(1, int(self.years.value()))
         privacy = bool(getattr(self.app.theme, "privacy", False))
 
-        # Cálculo composto mensal
+        # Exact effective annual-to-monthly compounding (services.finance_math)
         n = 12
-        r_periodic = r / n
-        growth = (1.0 + r_periodic) ** (n * t)
-        total = p * growth
+        r_periodic = effective_annual_to_periodic_rate(annual_rate_pct, n)
 
-        # Valor futuro de uma série (PMT)
-        if abs(r_periodic) > 1e-12:
-            total += pmt * ((growth - 1.0) / r_periodic)
-        else:
-            total += pmt * n * t
+        chart_rows: list[dict[str, float]] = [
+            {
+                "year": 0.0,
+                "invested": p,
+                "nominal": p,
+                "net_after_tax": p,
+                "real_after_tax": p,
+            }
+        ]
+        for year in range(1, t + 1):
+            months = year * n
+            growth = (1.0 + r_periodic) ** months
+            nom_total = p * growth
+            if abs(r_periodic) > 1e-12:
+                nom_total += pmt * ((growth - 1.0) / r_periodic)
+            else:
+                nom_total += pmt * months
+            inv_y = p + pmt * months
+            gain_y = max(0.0, nom_total - inv_y)
+            net_y = nom_total - gain_y * tax_rate
+            infl_factor = max(1e-12, periodic_discount_factor(inflation_pct, months))
+            real_y = net_y / infl_factor
+            chart_rows.append(
+                {
+                    "year": float(year),
+                    "invested": inv_y,
+                    "nominal": nom_total,
+                    "net_after_tax": net_y,
+                    "real_after_tax": real_y,
+                }
+            )
 
-        invested = p + (pmt * 12 * t)
-        interest = total - invested
-        interest_share = (interest / total * 100.0) if total > 0 else 0.0
+        last = chart_rows[-1]
+        total = last["nominal"]
+        invested = last["invested"]
+        gross_interest = total - invested
+        irs_tax = max(0.0, gross_interest) * tax_rate
+        net_total = last["net_after_tax"]
+        real_total = last["real_after_tax"]
+        net_interest = net_total - invested
+        interest_share = (net_interest / net_total * 100.0) if net_total > 0 else 0.0
+
+        self.compound_chart.set_data(chart_rows, apply_irs=apply_irs)
 
         while self.kpi_summary.count():
             item = self.kpi_summary.takeAt(0)
-            if item.widget():
-                item.widget().deleteLater()
+            widget = item.widget() if item is not None else None
+            if widget is not None:
+                widget.hide()
+                widget.setParent(None)
+                widget.deleteLater()
 
         kpis = [
             MetricCard(
-                "Capital final acumulado",
-                eur(total, privacy),
-                f"Horizonte: {t} anos a {self.rate.value():.2f}%/ano",
+                "Capital final líquido" if apply_irs else "Capital final acumulado",
+                eur(net_total, privacy),
+                f"Poder de compra real: {eur(real_total, privacy)} (inflação {inflation_pct:.1f}%)",
                 GREEN,
                 "🏛️",
-                status="Projeção",
+                status="Pós-IRS 28%" if apply_irs else "Bruto",
                 tone="positive",
             ),
             MetricCard(
@@ -1407,13 +1498,18 @@ class CompoundInterestPage(BasePage):
                 tone="neutral",
             ),
             MetricCard(
-                "Juros compostos ganhos",
-                eur(interest, privacy),
-                f"{interest_share:.1f}% do valor final acumulado",
-                GREEN if interest > 0 else BLUE,
+                "Juros líquidos ganhos" if apply_irs else "Juros compostos ganhos",
+                eur(net_interest, privacy),
+                (
+                    f"{'•••%' if privacy else f'{interest_share:.1f}%'} do valor final · "
+                    f"IRS estimado {eur(irs_tax, privacy)}"
+                    if apply_irs
+                    else f"{'•••%' if privacy else f'{interest_share:.1f}%'} do valor final acumulado"
+                ),
+                GREEN if net_interest > 0 else BLUE,
                 "✨",
-                status="Efeito composto" if interest > 0 else "Sem juro",
-                tone="positive" if interest > 0 else "neutral",
+                status="Efeito composto" if net_interest > 0 else "Sem juro",
+                tone="positive" if net_interest > 0 else "neutral",
             ),
         ]
         for idx, card in enumerate(kpis):
@@ -1424,10 +1520,15 @@ class CompoundInterestPage(BasePage):
             "RESULTADOS DA SIMULAÇÃO",
             "",
             f"Capital Inicial: {eur(p, privacy)}",
-            f"Total de Reforços: {eur(pmt * 12 * t, privacy)}",
+            f"Total de Reforços ({t} anos): {eur(pmt * 12 * t, privacy)}",
             f"Total Investido: {eur(invested, privacy)}",
-            f"Juros Ganhos: {eur(interest, privacy)}",
+            f"Juros Brutos (taxa efetiva {annual_rate_pct:.2f}%/ano): {eur(gross_interest, privacy)}",
+            f"Imposto IRS estimado (28% sobre mais-valias): {eur(irs_tax, privacy)}"
+            if apply_irs
+            else "Imposto IRS: não aplicado (simulação bruta)",
             "",
-            f"VALOR FINAL ESTIMADO: {eur(total, privacy)}",
+            f"VALOR FINAL NOMINAL BRUTO: {eur(total, privacy)}",
+            f"VALOR FINAL LÍQUIDO: {eur(net_total, privacy)}",
+            f"PODER DE COMPRA REAL (euros de hoje, inflação {inflation_pct:.2f}%/ano): {eur(real_total, privacy)}",
         ]
         self.result.setPlainText("\n".join(lines))

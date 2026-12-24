@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import csv
 from datetime import date
+from math import fsum
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -18,9 +19,9 @@ from PySide6.QtWidgets import (
     QTableWidget,
 )
 
+from database.repo.analysis_scope import AnalysisScope
 from ui.components import BarChart, GlassCard, MetricCard
 from ui.chart_detail_support import (
-    movement_detail_payload,
     open_movements_view,
     period_for_chart_item,
 )
@@ -38,6 +39,7 @@ from utils.helpers import (
     TEAL,
     YELLOW,
     eur,
+    format_iso_date,
     percent,
     safe_float,
     to_qdate,
@@ -111,6 +113,7 @@ class DynamicAnalysisPage(BasePage):
         self.results_card.set_compact_header()
         self.results_card.v.addWidget(self.chart)
         self.table = QTableWidget(0, 4)
+        self.table.cellDoubleClicked.connect(self._open_table_group)
         self.table.setProperty("columnPersistenceId", "dynamic_analysis.results")
         self.table.setHorizontalHeaderLabels(["Grupo", "Total", "Movimentos", "Peso"])
         self.table.horizontalHeader().setSectionResizeMode(0, QHeaderView.Stretch)
@@ -148,68 +151,66 @@ class DynamicAnalysisPage(BasePage):
             self.kind.currentText(),
         )
 
-    def _group_detail_scope(
-        self,
-        item: dict[str, Any],
-    ) -> tuple[str, str, dict[str, Any]]:
+    def _open_table_group(self, row: int, _column: int) -> None:
+        cell = self.table.item(row, 0)
+        if cell:
+            self._open_group_movements({"label": cell.text(), "table": True})
+
+    def _group_detail_scope(self, item: dict[str, Any]) -> AnalysisScope:
+        label = str(item.get("label") or "")
+        keys = self._group_keys.get(label)
+        if not item.get("table") and label == self._other_label:
+            keys = self._other_keys
+        if not keys:
+            raise ValueError("O grupo já não está disponível. Atualiza a análise.")
         start = self.start.date().toPython().isoformat()
         end = self.end.date().toPython().isoformat()
-        label = str(item.get("label") or "")
         group = self.group.currentText()
-        aggregate = label.startswith("Outros (")
-        options: dict[str, Any] = {
-            "kind": self.kind.currentText(),
-            "basis": self.basis.currentText(),
-        }
-        if group == "Mês" and not aggregate:
-            start, end = period_for_chart_item(
-                {"month": label, "resolution": "monthly"},
-                fallback_start=start,
-                fallback_end=end,
+        if group == "Mês" and len(keys) == 1:
+            first, last = period_for_chart_item(
+                {"month": keys[0], "resolution": "monthly"},
+                fallback_start=start, fallback_end=end,
             )
-        elif group == "Categoria" and not aggregate:
-            options["category"] = label
-        elif group == "Subcategoria" and not aggregate and label != "Sem subcategoria":
-            options["subcategory"] = label
-        elif group == "Comerciante" and not aggregate and label != "Não definido":
-            options["search_text"] = label
-        elif (
-            group == "Forma de pagamento" and not aggregate and label != "Não definido"
-        ):
-            options["payment_method"] = label
-        elif group == "Conta" and not aggregate:
-            options["account"] = label
-        return start, end, options
+            start, end = max(start, first), min(end, last)
+        return AnalysisScope(start, end, self.basis.currentText(), self.kind.currentText(),
+                             group, keys, label)
 
     def _group_detail_payload(self, item: dict[str, Any]) -> dict[str, Any]:
-        start, end, options = self._group_detail_scope(item)
-        label = str(item.get("label") or "Grupo")
-        return movement_detail_payload(
-            self.repo,
-            self.app.theme,
-            title="Detalhe da análise dinâmica",
-            item=item,
-            start=start,
-            end=end,
-            subtitle=f"{self.group.currentText()} · {label}",
-            explanation=(
-                "A lista usa os mesmos filtros, datas e base temporal da "
-                "análise, incluindo divisões por categoria quando aplicável."
-            ),
-            **options,
-        )
+        scope = self._group_detail_scope(item)
+        private = self.app.theme.privacy
+        data = self.repo.transactions_filtered_payload_operation(
+            scope=scope, limit=10, include_summary=False
+        )()
+        rows = []
+        for row in data["rows"]:
+            subtitle = f"{row['category']} · {row['account']}"
+            if row["split_contribution"]:
+                subtitle += " · original " + eur(row["original_amount"], private)
+            rows.append({
+                "date": format_iso_date(row["financial_date"]),
+                "title": "Movimento" if private else row["description"],
+                "subtitle": "•••" if private else subtitle,
+                "value": eur(row["amount"], private),
+                "tone": "positive" if row["amount"] > 0 else "negative",
+            })
+        return {
+            "title": "Detalhe da análise dinâmica",
+            "subtitle": f"{scope.group} · " + ("•••" if private else scope.label),
+            "explanation": f"Data de {scope.basis.lower()} · {scope.kind}. "
+                           "Nas categorias, o valor corresponde à parte selecionada da divisão.",
+            "rows_title": "Movimentos mais recentes (até 10)",
+            "rows": rows, "show_empty_rows": True,
+            "empty_rows_text": "Sem movimentos nesta seleção.",
+        }
 
     def _open_group_movements(self, item: dict[str, Any]) -> None:
-        start, end, options = self._group_detail_scope(item)
-        kind = str(options.get("kind") or "")
-        open_movements_view(
-            self.app,
-            start=start,
-            end=end,
-            kind=kind,
-            category=str(options.get("category") or ""),
-            search_text=str(options.get("search_text") or ""),
-        )
+        try:
+            scope = self._group_detail_scope(item)
+        except ValueError:
+            self.refresh()
+            return
+        open_movements_view(self.app, start=scope.start, end=scope.end,
+                            kind=scope.kind, scope=scope)
 
     def _reset_page_filters(self) -> None:
         controls = [self.basis, self.group, self.kind, self.start, self.end]
@@ -229,14 +230,19 @@ class DynamicAnalysisPage(BasePage):
 
     def refresh(self) -> None:
         rows = self.rows()
-        total = sum(abs(safe_float(r["total"])) for r in rows)
-        movements = sum(int(r["movements"]) for r in rows)
+        kind = self.kind.currentText()
+        amounts = [safe_float(row["total"]) for row in rows]
+        total_magnitude = sum(abs(amount) for amount in amounts)
+        total = fsum(amounts) if kind == "Saldo" else total_magnitude
+        movements = (rows[0]["unique_count"] if rows and "unique_count" in rows[0]
+                     else sum(int(r["movements"]) for r in rows))
+        self._group_keys = {r["label"]: (r.get("key", r["label"]),) for r in rows}
         self.clear_summary()
         metrics = [
             (
                 "Total",
                 eur(total, self.app.theme.privacy),
-                self.kind.currentText(),
+                kind,
                 BLUE,
                 "Σ",
             ),
@@ -249,14 +255,17 @@ class DynamicAnalysisPage(BasePage):
         colors = [GREEN, BLUE, PURPLE, ORANGE, PINK, TEAL, YELLOW]
         self.chart.set_items(
             [
-                (r["label"], abs(safe_float(r["total"])), colors[i % len(colors)])
+                (r["label"], safe_float(r["total"]), colors[i % len(colors)])
                 for i, r in enumerate(rows[:10])
-            ]
+            ],
+            signed=kind == "Saldo",
         )
+        self._other_label = self.chart.items[-1][0] if self.chart.other_members else None
+        self._other_keys = tuple(self._group_keys[name][0] for name in self.chart.other_members)
         self.table.clearContents()
         self.table.setRowCount(len(rows))
         for row, r in enumerate(rows):
-            weight = abs(safe_float(r["total"])) / total * 100 if total else 0
+            weight = abs(amounts[row]) / total_magnitude * 100 if total_magnitude else 0
             vals = [
                 r["label"],
                 eur(r["total"], self.app.theme.privacy),

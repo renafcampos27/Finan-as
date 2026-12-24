@@ -119,7 +119,7 @@
         QLabel#MetricStatus[tone="negative"] { background: rgba(@negative_rgb@,34); border-color: rgba(@negative_rgb@,70); }
         QLabel#MetricStatus[tone="neutral"] { background: rgba(@primary_rgb@,32); border-color: rgba(@primary_rgb@,66); }
         QFrame#DecisionSummary {
-            background: @input@;
+            background: @button_surface@;
             border: 1px solid @input_border@;
             border-left: 4px solid @primary@;
             border-radius: 15px;
@@ -232,7 +232,7 @@
         }
         QPushButton#DecisionAction {
             color: @primary@;
-            background: @input@;
+            background: @button_surface@;
             border: 1px solid @input_border@;
             border-radius: 10px;
             padding: 6px 9px;
@@ -253,7 +253,7 @@
         QWidget#DecisionRows { background: transparent; }
         QLabel#DashboardFilterSummary {
             color: @text@;
-            background: @input@;
+            background: @button_surface@;
             border: 1px solid @input_border@;
             border-left: 3px solid @primary@;
             border-radius: 10px;
@@ -305,7 +305,7 @@
         QPushButton#Chip {
             min-height: 28px;
             color: @text@;
-            background: @input@;
+            background: @button_surface@;
             border: 1px solid @input_border@;
             border-radius: 12px;
             padding: 5px 8px;
@@ -453,7 +453,7 @@
             border: 1px solid @border@;
             border-radius: 15px;
             padding: 10px 14px;
-            background: @input@;
+            background: @button_surface@;
             font-weight: 650;
         }
         QPushButton:hover {
@@ -474,7 +474,7 @@
             text-align: left;
             padding: 8px 11px;
             border-radius: 14px;
-            background: @input@;
+            background: @button_surface@;
             color: @text@;
             border: 1px solid @input_border@;
             font-size: 12px;
@@ -527,12 +527,70 @@
         }
         QPushButton#Primary {
             background: qlineargradient(x1:0,y1:0,x2:1,y2:1, stop:0 @secondary@, stop:1 @primary@);
-            color: white;
-            border: none;
+            color: #FFFFFF;
+            border: 1px solid rgba(255,255,255,0.18);
+            border-radius: 15px;
+            padding: 10px 14px;
+            font-weight: 700;
         }
         QPushButton#Primary:hover {
             background: qlineargradient(x1:0,y1:0,x2:1,y2:1, stop:0 @primary@, stop:1 @secondary@);
+            color: #FFFFFF;
             border: 1px solid rgba(255,255,255,0.34);
+        }
+        QPushButton#Primary:disabled {
+            background: rgba(148,163,184,0.32);
+            color: @muted@;
+            border: 1px solid rgba(148,163,184,0.28);
+        }
+        QPushButton#TopbarAlertBtn {
+            background: @card@;
+            color: @text@;
+            border: 1.2px solid @border@;
+            border-radius: 15px;
+            padding: 6px 10px;
+            font-weight: 750;
+        }
+        QPushButton#TopbarAlertBtn:hover {
+            background: @card_strong@;
+            border-color: rgba(@primary_rgb@,0.38);
+        }
+        QPushButton#TopbarAlertBtn[hasAlerts="true"] {
+            background: rgba(@warning_rgb@,0.18);
+            color: @text@;
+            border: 1.4px solid rgba(@warning_rgb@,0.58);
+        }
+        QDialog#CommandPaletteDialog {
+            background: @message_surface@;
+            border: 1.5px solid rgba(@primary_rgb@,0.35);
+            border-radius: 18px;
+        }
+        QLineEdit#CommandPaletteInput {
+            background: @input@;
+            color: @input_text@;
+            border: 1.5px solid rgba(@primary_rgb@,0.42);
+            border-radius: 12px;
+            padding: 10px 14px;
+            font-size: 14px;
+            font-weight: 650;
+        }
+        QListWidget#CommandPaletteList {
+            background: @card@;
+            color: @text@;
+            border: 1px solid @border@;
+            border-radius: 12px;
+            padding: 4px;
+            outline: none;
+        }
+        QListWidget#CommandPaletteList::item {
+            padding: 9px 12px;
+            border-radius: 9px;
+            margin: 1px 0;
+        }
+        QListWidget#CommandPaletteList::item:selected {
+            background: rgba(@primary_rgb@,0.18);
+            color: @text@;
+            font-weight: 700;
         }
         QPushButton#Secondary, QToolButton#Secondary {
             background: @card@;
@@ -834,6 +892,10 @@
         QTableWidget::viewport, QTableView::viewport { background: transparent; }
         QTableWidget::item, QTableView::item { padding: 8px; border-radius: 8px; }
         QTableWidget::item:selected, QTableView::item:selected { background: @table_item_selected@; }
+        QTableView[columnPersistenceId="movements.list"]::item:selected,
+        QTableWidget[columnPersistenceId="portfolio.holdings"]::item:selected,
+        QTableWidget[columnPersistenceId="portfolio.holdings.compact"]::item:selected,
+        QTableView[anchoredAsset="true"]::item:selected { color: @text@; }
         QHeaderView::section {
             background: @header_bg@;
             border: none;
@@ -897,18 +959,14 @@
         }
         QStatusBar#AppStatusBar QLabel { color: @status_text@; background: transparent; }
         QStatusBar#AppStatusBar::item { border: none; }
-        QFrame#PageToolsBar {
-            background: @combo_surface@;
-            border: 1px solid @combo_border@;
-            border-radius: 15px;
-        }
+        QFrame#PageToolsBar { background: transparent; border: none; }
         QPushButton#PageToolButton {
             background: transparent;
             color: @combo_text@;
             border: none;
-            border-radius: 10px;
-            padding: 7px 9px;
-            min-height: 24px;
+            border-radius: 8px;
+            padding: 2px 9px;
+            min-height: 22px;
             font-size: 11px;
             font-weight: 800;
         }

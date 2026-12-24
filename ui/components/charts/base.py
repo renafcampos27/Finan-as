@@ -445,6 +445,7 @@ class StableChart(QWidget):
             Callable[[dict[str, Any], dict[str, Any]], dict[str, Any]] | None
         ) = None
         self._detail_action_handler: Callable[[dict[str, Any]], None] | None = None
+        self._detail_section_provider: Callable[[dict[str, Any]], QWidget | None] | None = None
         self._detail_action_label = ""
         self._detail_field_types = dict(self._DEFAULT_DETAIL_FIELD_TYPES)
         self._last_detail_payload: dict[str, Any] = {}
@@ -578,12 +579,14 @@ class StableChart(QWidget):
         *,
         action_label: str = "",
         action_handler: Callable[[dict[str, Any]], None] | None = None,
+        section_provider: Callable[[dict[str, Any]], QWidget | None] | None = None,
     ) -> None:
         """Configure optional evidence enrichment and a related action."""
 
         self._detail_provider = provider
         self._detail_action_label = str(action_label or "").strip()
         self._detail_action_handler = action_handler
+        self._detail_section_provider = section_provider
 
     def configure_calculation_context(
         self,
@@ -1202,9 +1205,18 @@ class StableChart(QWidget):
                 else "Fixar para comparar"
             ),
             parent=self.window(),
+            section=(
+                self._detail_section_provider(normalised)
+                if self._detail_section_provider is not None
+                else None
+            ),
         )
-        accepted = dialog.exec() == QDialog.Accepted
-        if dialog.pin_requested:
+        try:
+            accepted = dialog.exec() == QDialog.Accepted
+            pin_requested = dialog.pin_requested
+        finally:
+            dialog.deleteLater()
+        if pin_requested:
             if self._same_detail_item(normalised, self._pinned_detail_item):
                 self.clear_pinned_detail()
             else:

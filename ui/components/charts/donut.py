@@ -68,27 +68,6 @@ class DonutChart(StableChart):
         color = QColor(str(value or "#94A3B8"))
         return color if color.isValid() else QColor("#94A3B8")
 
-    def _compact_data(
-        self,
-        rows: list[tuple[str, float, str]],
-    ) -> list[tuple[str, float, str]]:
-        ordered = sorted(rows, key=lambda item: item[1], reverse=True)
-        if self.category_limit is None or len(ordered) <= self.category_limit:
-            self._synthetic_label = None
-            return ordered
-        visible = ordered[: self.category_limit]
-        remainder = ordered[self.category_limit :]
-        other_total = sum(value for _label, value, _color in remainder)
-        if other_total > 0:
-            synth = f"Outros ({len(remainder)})"
-            self._synthetic_label = synth
-            visible.append(
-                (synth, other_total, DonutChart.OTHER_COLOR)
-            )
-        else:
-            self._synthetic_label = None
-        return visible
-
     def _with_distinct_colors(
         self,
         rows: list[tuple[str, float, str]],

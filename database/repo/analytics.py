@@ -16,6 +16,7 @@ from database.validation import (
     sql_external_financial_flow,
     sql_finite_number,
     sql_iso_date,
+    sql_transactions_dated_between,
 )
 from utils.output_security import safe_hex_colour
 from utils.helpers import row_get, safe_float
@@ -29,15 +30,55 @@ _EXTERNAL_FLOW_SQL = sql_external_financial_flow("t.category")
 
 class AnalyticsRepoMixin:
     def account_balances(self, as_of: date | str | None = None) -> list[dict[str, Any]]:
-        return self.db.account_balances(as_of)
+        day = self.db.balance_day(as_of)
+        rows = self.cached_read(
+            ("account_balances", day), lambda: self.db.account_balances(day)
+        )
+        return [dict(row) for row in rows]
+
+    def prefetch_account_balances(self, dates: list[date | str | None]) -> None:
+        """Load several balance dates at once for the reads that follow."""
+        days = list(dict.fromkeys(self.db.balance_day(value) for value in dates))
+        for day, rows in zip(days, self.db.account_balances_on(days)):
+            self.cached_read(("account_balances", day), lambda rows=rows: rows)
 
     def cash_balance(self, as_of: date | str | None = None) -> float:
-        return self.db.cash_balance(as_of)
+        return sum(float(row["balance"] or 0) for row in self.account_balances(as_of))
+
+    # Past this span a full scan costs about the same as the index lookups.
+    _DATE_INDEX_MAX_DAYS = 200
+
+    @classmethod
+    def _date_index_filter(
+        cls, start: str, end: str, end_operator: str
+    ) -> tuple[str, tuple[str, ...]]:
+        """Return an optional index condition and its parameters for a period."""
+        try:
+            span = (
+                date.fromisoformat(str(end)[:10]) - date.fromisoformat(str(start)[:10])
+            ).days
+        except (TypeError, ValueError):
+            return "", ()
+        if span > cls._DATE_INDEX_MAX_DAYS:
+            return "", ()
+        condition = sql_transactions_dated_between(end_operator)
+        return f"{condition} AND", (start, end, start, end)
+
+    def cash_and_net_worth(self) -> tuple[float, float]:
+        return self.db.cash_and_net_worth()
 
     def net_worth(self) -> float:
         return self.db.net_worth()
 
     def totals_for_payment_period(self, start: str, end: str) -> dict[str, Any]:
+        # Investments depend on whether the period has already ended.
+        key = ("totals_for_payment_period", start, end, date.today())
+        return dict(
+            self.cached_read(key, lambda: self._load_payment_totals(start, end))
+        )
+
+    def _load_payment_totals(self, start: str, end: str) -> dict[str, Any]:
+        narrow, bounds = self._date_index_filter(start, end, "<=")
         row = self.db.conn.execute(
             f"""
             SELECT
@@ -46,11 +87,11 @@ class AnalyticsRepoMixin:
             FROM transactions t
 
             LEFT JOIN transaction_meta m ON m.transaction_id=t.id
-            WHERE {_FINANCIAL_DATE_SQL} >= ? AND {_FINANCIAL_DATE_SQL} <= ?
+            WHERE {narrow} {_FINANCIAL_DATE_SQL} >= ? AND {_FINANCIAL_DATE_SQL} <= ?
               AND {_VALID_TRANSACTION_AMOUNT_SQL}
               AND {_VALID_FINANCIAL_DATE_SQL}
             """,
-            (start, end),
+            (*bounds, start, end),
         ).fetchone()
         income = safe_float(row["income"]) if row else 0.0
         expenses = safe_float(row["expenses"]) if row else 0.0
@@ -151,106 +192,9 @@ class AnalyticsRepoMixin:
         *,
         end_exclusive: bool | None = None,
     ) -> list[dict[str, Any]]:
-        if end_exclusive is True:
-            end_bound = str(end)[:10]
-        else:
-            try:
-                end_bound = (
-                    date.fromisoformat(str(end)[:10]) + timedelta(days=1)
-                ).isoformat()
-            except (TypeError, ValueError):
-                end_bound = str(end)
+        from database.repo.analysis_scope import grouped_rows
 
-        if group_by == "Categoria" and kind == "Despesas":
-            return [
-                {
-                    "label": str(row["category"] or "Não definido"),
-                    "total": float(row["total"] or 0),
-                    "movements": int(row["movements"] or 0),
-                }
-                for row in self.category_spend_with_splits(
-                    start,
-                    end_bound,
-                    basis=basis,
-                    end_exclusive=True,
-                )
-            ]
-
-        date_expr = (
-            "COALESCE(NULLIF(m.purchase_date,''), t.date)"
-            if basis == "Compra"
-            else "COALESCE(NULLIF(m.payment_date,''), t.date)"
-        )
-        field_map = {
-            "Categoria": "t.category",
-            "Subcategoria": "COALESCE(NULLIF(m.subcategory,''),'Sem subcategoria')",
-            "Comerciante": "COALESCE(NULLIF(m.merchant,''),'Não definido')",
-            "Forma de pagamento": "COALESCE(NULLIF(m.payment_method,''),'Não definido')",
-            "Conta": "t.account",
-            "Mês": f"substr({date_expr},1,7)",
-            "Dia": date_expr,
-            "Data": date_expr,
-        }
-        kind_condition = (
-            f"t.amount<0 AND {_EXTERNAL_FLOW_SQL}"
-            if kind == "Despesas"
-            else f"t.amount>0 AND {_EXTERNAL_FLOW_SQL}"
-            if kind == "Receitas"
-            else _EXTERNAL_FLOW_SQL
-        )
-        value_expr = "SUM(ABS(t.amount))" if kind != "Saldo" else "SUM(t.amount)"
-        field = field_map.get(group_by, "t.category")
-        # TIME-02: when grouping by category, split rows must be counted
-        # under their own category (COALESCE), never the parent's.
-        join_splits = ""
-        if field == "t.category":
-            field = "COALESCE(s.category, t.category)"
-            join_splits = (
-                "LEFT JOIN transaction_splits s ON s.transaction_id=t.id"
-            )
-            value_expr = (
-                "SUM(CASE WHEN s.id IS NOT NULL THEN ABS(s.amount) "
-                "ELSE ABS(t.amount) END)"
-                if kind != "Saldo"
-                # TIME-02: split amounts are stored positive; mirror the PARENT
-                # transaction sign so the "Saldo" view keeps expense outflows
-                # negative and income inflows positive.  BUG-AUD-C129: the old
-                # expression forced -s.amount unconditionally, subtracting
-                # split income (e.g. a salary divided into Base/Subsídio) from
-                # the balance instead of adding it.
-                else "SUM(CASE WHEN s.id IS NOT NULL THEN "
-                "(CASE WHEN t.amount < 0 THEN -ABS(s.amount) ELSE ABS(s.amount) END) "
-                "ELSE t.amount END)"
-            )
-        # TIME-04: Temporal groupings (Mês, Dia, Data) must be ordered
-        # chronologically (ASC), whereas nominal dimensions order by total DESC.
-        order_clause = (
-            "ORDER BY label ASC"
-            if group_by in ("Mês", "Dia", "Data")
-            else "ORDER BY total DESC"
-        )
-        rows = self.q(
-            f"""
-            SELECT {field} AS label, {value_expr} AS total, COUNT(DISTINCT t.id) AS movements
-            FROM transactions t
-            LEFT JOIN transaction_meta m ON m.transaction_id=t.id
-            {join_splits}
-            WHERE {date_expr}>=? AND {date_expr}<? AND {kind_condition}
-              AND {_VALID_TRANSACTION_AMOUNT_SQL}
-              AND {sql_iso_date(date_expr)}
-            GROUP BY label
-            {order_clause}
-            """,
-            (start, end_bound),
-        )
-        return [
-            {
-                "label": r["label"] or "Não definido",
-                "total": float(r["total"] or 0),
-                "movements": int(r["movements"] or 0),
-            }
-            for r in rows
-        ]
+        return grouped_rows(self, start, end, group_by, basis, kind, end_exclusive is True)
 
     def report_months(self) -> list[str]:
         rows = self.q(
@@ -995,6 +939,19 @@ class AnalyticsRepoMixin:
                     end = next_day.isoformat()
             except (TypeError, ValueError):
                 pass
+        key = ("category_spend_with_splits", start, end, basis)
+        return list(
+            self.cached_read(
+                key, lambda: self._load_category_spend(date_expr, start, end, basis)
+            )
+        )
+
+    def _load_category_spend(
+        self, date_expr: str, start: str, end: str, basis: str
+    ) -> list[Any]:
+        narrow, bounds = (
+            ("", ()) if basis == "Compra" else self._date_index_filter(start, end, "<")
+        )
         return self.q(
             f"""
             WITH base AS (
@@ -1002,7 +959,7 @@ class AnalyticsRepoMixin:
                        CASE WHEN EXISTS (SELECT 1 FROM transaction_splits s WHERE s.transaction_id=t.id) THEN 1 ELSE 0 END AS has_split
                 FROM transactions t
                 LEFT JOIN transaction_meta m ON m.transaction_id=t.id
-                WHERE {date_expr} >= ?
+                WHERE {narrow} {date_expr} >= ?
                   AND {date_expr} < ?  -- TIME-01: end is EXCLUSIVE (start, end+1d); inclusive callers converted at the repo boundary
                   AND t.amount < 0 AND {_EXTERNAL_FLOW_SQL}
                   AND {_VALID_TRANSACTION_AMOUNT_SQL}
@@ -1035,5 +992,5 @@ class AnalyticsRepoMixin:
             GROUP BY category
             ORDER BY total DESC
             """,
-            (start, end, start, end),
+            (*bounds, start, end, start, end),
         )

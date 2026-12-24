@@ -42,6 +42,7 @@ try:
         QScrollArea,
         QSizePolicy,
         QSpinBox,
+        QTabWidget,
         QTableWidget,
         QTextEdit,
         QVBoxLayout,
@@ -55,6 +56,7 @@ except (
     sys.exit(1)
 
 from database.repo import Repo
+from domain.models import MONETARY_ASSET_CLASSES, effective_budget_bucket
 from services.documents import AttachmentValidationError, DocumentService
 from ui.core import (
     EuroSpinBox,
@@ -67,11 +69,14 @@ from ui.core.widgets import LiquidSheetDialog, OptionalDateEdit
 from ui.core.form_accessibility import bind_field
 # BUG-DLG-04: parse_date estrito deixou de ser usado neste módulo (substituído
 # por parse_flexible_date, tolerante a timestamps ISO).
+from utils.company_identity import is_stock_asset_class, normalize_holding_company_identity
 from utils.helpers import (
+    eur,
     format_eur_number,
     parse_dot_decimal,
     parse_eur_input,
     parse_flexible_date,
+    require_iso_date,
     row_get,
     safe_float,
     to_qdate,
@@ -771,8 +776,10 @@ class ScheduledPaymentDialog(LiquidSheetDialog):
         self.debit_day.setValue(date.today().day)
         self.months = QSpinBox()
         self.months.setRange(0, 240)
+        self.months.valueChanged.connect(
+            lambda count: self.months.setSuffix(" mês" if count == 1 else " meses")
+        )
         self.months.setValue(1)
-        self.months.setSuffix(" meses")
         self.notes = QTextEdit()
         self.notes.setMaximumHeight(85)
         form.addRow("Nome", self.name)
@@ -794,7 +801,7 @@ class ScheduledPaymentDialog(LiquidSheetDialog):
         buttons = QDialogButtonBox(QDialogButtonBox.Save | QDialogButtonBox.Cancel)
         buttons.accepted.connect(self.accept)
         buttons.rejected.connect(self.reject)
-        form.addWidget(buttons)
+        self.set_action_buttons(buttons)
         if row is not None:
             self.setWindowTitle("Editar pagamento futuro / prestação")
             self.name.setText(str(row_get(row, "name", "") or ""))
@@ -891,7 +898,7 @@ class MonthlyGoalDialog(LiquidSheetDialog):
         buttons = QDialogButtonBox(QDialogButtonBox.Save | QDialogButtonBox.Cancel)
         buttons.accepted.connect(self.accept)
         buttons.rejected.connect(self.reject)
-        form.addWidget(buttons)
+        self.set_action_buttons(buttons)
 
     def accept(self) -> None:  # type: ignore[override]
         name = self.name.text().strip()
@@ -972,7 +979,7 @@ class GoalDialog(LiquidSheetDialog):
         buttons = QDialogButtonBox(QDialogButtonBox.Save | QDialogButtonBox.Cancel)
         buttons.accepted.connect(self.accept)
         buttons.rejected.connect(self.reject)
-        form.addWidget(buttons)
+        self.set_action_buttons(buttons)
 
     def accept(self) -> None:  # type: ignore[override]
         name = self.name.text().strip()
@@ -1024,7 +1031,7 @@ class BudgetEditDialog(LiquidSheetDialog):
         buttons = QDialogButtonBox(QDialogButtonBox.Save | QDialogButtonBox.Cancel)
         buttons.accepted.connect(self.accept)
         buttons.rejected.connect(self.reject)
-        lay.addWidget(buttons)
+        self.set_action_buttons(buttons)
 
     def accept(self) -> None:  # type: ignore[override]
         # BUG-DLG-08: 0,00 € é válido e significa "remover o orçamento" da
@@ -1164,7 +1171,7 @@ class SubscriptionDialog(LiquidSheetDialog):
         buttons = QDialogButtonBox(QDialogButtonBox.Save | QDialogButtonBox.Cancel)
         buttons.accepted.connect(self.accept)
         buttons.rejected.connect(self.reject)
-        lay.addWidget(buttons)
+        self.set_action_buttons(buttons)
 
         def sync_due_day(value: int) -> None:
             current = self.next_renewal.date()
@@ -1207,7 +1214,7 @@ class SubscriptionDialog(LiquidSheetDialog):
             "name": self.name.text().strip(),
             "amount": self.amount.value(),
             "category": self.category.currentText().strip(),
-            "renewal": self.renewal.value(),
+            "renewal_day": self.renewal.value(),
             "period": self.period.currentText().strip(),
             "notes": self.notes.toPlainText().strip(),
             "active": 1 if self.active.isChecked() else 0,
@@ -1223,6 +1230,7 @@ class BudgetBucketDialog(LiquidSheetDialog):
     """Compact editor for the real 50/30/20 category classification."""
 
     BUCKETS = ("Necessidades", "Desejos", "Poupança")
+    SHOW_SHEET_TITLE = False
 
     def __init__(self, repo: Repo, parent: Optional[QWidget] = None):
         host = parent.window() if parent is not None else None
@@ -1300,7 +1308,7 @@ class BudgetBucketDialog(LiquidSheetDialog):
             selector = QComboBox()
             selector.setObjectName("BudgetBucketSelector")
             selector.addItems(self.BUCKETS)
-            selected = str(row["budget_bucket"] or "Desejos")
+            selected = effective_budget_bucket(name, row["budget_bucket"])
             selector.setCurrentText(selected if selected in self.BUCKETS else "Desejos")
             selector.setAccessibleName(f"Grupo 50/30/20 para {name}")
             bucket_item = QTableWidgetItem(selector.currentText())
@@ -1350,12 +1358,36 @@ class HoldingDialog(LiquidSheetDialog):
                 "Outro",
             ]
         )
+        self.company_ticker = QLineEdit()
+        self.company_ticker.setAccessibleName("Ticker da ação")
+        self.company_ticker.setPlaceholderText("Ticker (ex.: MSFT)")
+        self.company_exchange = QLineEdit()
+        self.company_exchange.setAccessibleName("Bolsa da ação")
+        self.company_exchange.setPlaceholderText("Bolsa (ex.: NASDAQ)")
+        identity_fields = QWidget()
+        identity_layout = QHBoxLayout(identity_fields)
+        identity_layout.setContentsMargins(0, 0, 0, 0)
+        identity_layout.addWidget(self.company_ticker, 1)
+        identity_layout.addWidget(self.company_exchange, 1)
+        identity_fields.setToolTip(
+            "Campos opcionais. Usa o ticker e a bolsa indicados pela corretora."
+        )
         self.account = QLineEdit()
         self.account.setText("Manual")
         self.value = EuroSpinBox()
         self.value.setRange(0, 100_000_000)
         self.value.setDecimals(2)
         self.value.setSuffix(" €")
+        self.valuation_source = QComboBox()
+        self.valuation_source.addItem("Valor manual", "manual")
+        self.valuation_source.addItem("Valor do extrato", "statement")
+        self.valuation_source.setAccessibleName("Origem do valor atual")
+        self.valuation_date = QLineEdit()
+        self.valuation_date.setPlaceholderText("AAAA-MM-DD (opcional)")
+        self.valuation_date.setAccessibleName("Data do valor atual")
+        self.valuation_date.setToolTip(
+            "Indica a data a que o valor se refere, se conhecida."
+        )
         self.cost = EuroSpinBox()
         self.cost.setRange(0, 100_000_000)
         self.cost.setDecimals(2)
@@ -1419,6 +1451,21 @@ class HoldingDialog(LiquidSheetDialog):
         self.linked_account = QComboBox()
         self.linked_account.addItem("Não associar a um saldo bancário", "")
         repo = getattr(parent, "repo", None)
+        load_identities = getattr(repo, "holding_company_identities", None)
+        if row is not None and callable(load_identities):
+            ticker, exchange = load_identities().get(row_get(row, "stable_id"), ("", ""))
+            self.company_ticker.setText(ticker)
+            self.company_exchange.setText(exchange)
+        self._loaded_valuation = ("manual", "")
+        load_valuations = getattr(repo, "holding_valuations", None)
+        if row is not None and callable(load_valuations):
+            self._loaded_valuation = load_valuations().get(
+                row_get(row, "stable_id"), self._loaded_valuation
+            )
+        self.valuation_source.setCurrentIndex(
+            self.valuation_source.findData(self._loaded_valuation[0])
+        )
+        self.valuation_date.setText(self._loaded_valuation[1])
         if repo is not None:
             try:
                 for account_row in repo.financial_accounts():
@@ -1498,16 +1545,29 @@ class HoldingDialog(LiquidSheetDialog):
                     self.jurisdiction.setCurrentIndex(idx_j)
 
         self._on_currency_changed(self.currency.currentText())
+        self.value.valueChanged.connect(self._clear_loaded_valuation)
+        self.currency.currentTextChanged.connect(self._clear_loaded_valuation)
+        self.exchange_rate.valueChanged.connect(self._clear_loaded_valuation)
 
         self.cost.setEnabled(self.cost_known.isChecked())
         self.cost_known.toggled.connect(self.cost.setEnabled)
 
         lay.addRow("Ativo", self.name)
         lay.addRow("Tipo", self.asset_class)
+        lay.addRow("Ticker e bolsa", identity_fields)
+        lay.setRowVisible(identity_fields, is_stock_asset_class(self.asset_class.currentText()))
+        self.asset_class.currentTextChanged.connect(
+            lambda asset_class: lay.setRowVisible(identity_fields, is_stock_asset_class(asset_class))
+        )
         lay.addRow("Conta/plataforma", self.account)
         lay.addRow("Moeda", self.currency)
         lay.addRow("Câmbio para EUR", self.exchange_rate)
         lay.addRow("Valor atual (nativo)", self.value)
+        provenance_fields = QVBoxLayout()
+        provenance_fields.setContentsMargins(0, 0, 0, 0)
+        provenance_fields.addWidget(self.valuation_source)
+        provenance_fields.addWidget(self.valuation_date)
+        lay.addRow("Origem e data do valor", provenance_fields)
         lay.addRow("Estimativa em EUR", self.eur_preview)
         lay.addRow("Capital investido", self.cost)
         lay.addRow("Disponibilidade do custo", self.cost_known)
@@ -1523,7 +1583,13 @@ class HoldingDialog(LiquidSheetDialog):
         buttons.button(QDialogButtonBox.Cancel).setText("Cancelar")
         buttons.accepted.connect(self.accept)
         buttons.rejected.connect(self.reject)
-        lay.addWidget(buttons)
+        self.set_action_buttons(buttons)
+
+    def _clear_loaded_valuation(self) -> None:
+        selected = (self.valuation_source.currentData(), self.valuation_date.text().strip())
+        if selected == self._loaded_valuation:
+            self.valuation_source.setCurrentIndex(0)
+            self.valuation_date.clear()
 
     def _on_currency_changed(self, text: str) -> None:
         curr = str(text or "EUR").strip().upper()
@@ -1549,6 +1615,13 @@ class HoldingDialog(LiquidSheetDialog):
             formatted = f"{val_eur:,.2f}".replace(",", "X").replace(".", ",").replace("X", ".")
             self.eur_preview.setText(f"≈ {formatted} €")
 
+    def _company_identity(self) -> tuple[str, str] | None:
+        if not is_stock_asset_class(self.asset_class.currentText()):
+            return None
+        return normalize_holding_company_identity(
+            self.company_ticker.text(), self.company_exchange.text()
+        )
+
     def accept(self) -> None:  # type: ignore[override]
         name = self.name.text().strip()
         if not name:
@@ -1568,6 +1641,22 @@ class HoldingDialog(LiquidSheetDialog):
             )
             self.cost.setFocus()
             return
+        try:
+            self._company_identity()
+        except ValueError as exc:
+            QMessageBox.warning(self, "Ticker e bolsa", str(exc))
+            self.company_ticker.setFocus()
+            return
+        valuation_date = self.valuation_date.text().strip()
+        if valuation_date:
+            try:
+                as_of = require_iso_date(valuation_date, field_name="data da avaliação")
+                if as_of > date.today().isoformat():
+                    raise ValueError("A data da avaliação não pode ser futura.")
+            except ValueError as exc:
+                QMessageBox.warning(self, "Data da avaliação", str(exc))
+                self.valuation_date.setFocus()
+                return
         if self.value.value() <= 0.0:
             reply = QMessageBox.question(
                 self,
@@ -1587,6 +1676,7 @@ class HoldingDialog(LiquidSheetDialog):
         super().accept()
 
     def get_data(self) -> dict[str, Any]:
+        ticker, exchange = self._company_identity() or ("", "")
         acq_date = self.acquisition_date.date()
         acq_str = (
             acq_date.toString("yyyy-MM-dd")
@@ -1596,8 +1686,12 @@ class HoldingDialog(LiquidSheetDialog):
         return {
             "name": self.name.text().strip(),
             "asset_class": self.asset_class.currentText().strip(),
+            "company_ticker": ticker,
+            "company_exchange": exchange,
             "account": self.account.text().strip(),
             "value": self.value.value(),
+            "valuation_source": self.valuation_source.currentData(),
+            "valuation_date": self.valuation_date.text().strip(),
             "cost": self.cost.value(),
             "notes": self.notes.toPlainText().strip(),
             "fees": self.fees.value(),
@@ -1632,7 +1726,13 @@ class ClosePositionDialog(LiquidSheetDialog):
         cost_known = bool(row_get(self.holding, "cost_basis_known", cost_basis > 0))
         currency = str(row_get(self.holding, "currency", "EUR") or "EUR").upper()
         formatted_cost = (
-            f"{cost_basis:.2f} {currency}" if cost_known else "Desconhecido"
+            (
+                eur(cost_basis)
+                if currency == "EUR"
+                else f"{format_eur_number(cost_basis)} {currency}"
+            )
+            if cost_known
+            else "Desconhecido"
         )
         info_lbl = QLabel(
             f"<b>Ativo:</b> {html_text('Dados ocultos' if self._privacy else name)} · "
@@ -1650,7 +1750,7 @@ class ClosePositionDialog(LiquidSheetDialog):
 
         self.sale_date = QDateEdit()
         self.sale_date.setCalendarPopup(True)
-        self.sale_date.setDisplayFormat("yyyy-MM-dd")
+        self.sale_date.setDisplayFormat("dd/MM/yyyy")
         self.sale_date.setDate(QDate.currentDate())
         prepare_date_edit(self.sale_date, theme_for_widget(parent))
 
@@ -1729,7 +1829,7 @@ class ClosePositionDialog(LiquidSheetDialog):
         buttons.button(QDialogButtonBox.Cancel).setText("Cancelar")
         buttons.accepted.connect(self.accept)
         buttons.rejected.connect(self.reject)
-        lay.addWidget(buttons)
+        self.set_action_buttons(buttons)
 
     def _update_gain_preview(self) -> None:
         cost_basis = safe_float(row_get(self.holding, "cost_basis", 0.0))
@@ -1750,7 +1850,7 @@ class ClosePositionDialog(LiquidSheetDialog):
             if net_gain >= 0
             else ("#F87171" if theme.dark else "#B91C1C")
         )
-        formatted_gain = f"{net_gain:,.2f} €".replace(",", "X").replace(".", ",").replace("X", ".")
+        formatted_gain = eur(net_gain)
         text = (
             f"<span style='color: {color}; font-weight: bold;'>"
             f"{sign}{formatted_gain}</span> "
@@ -1846,7 +1946,7 @@ class AccountBalanceDialog(LiquidSheetDialog):
         buttons.button(QDialogButtonBox.Cancel).setText("Cancelar")
         buttons.accepted.connect(self.accept)
         buttons.rejected.connect(self.reject)
-        layout.addWidget(buttons)
+        self.set_action_buttons(buttons)
         self.account.currentTextChanged.connect(self._load_account)
         self.known.toggled.connect(self._sync_enabled)
         self._load_account(self.account.currentText())
@@ -1936,7 +2036,7 @@ class LiabilityDialog(LiquidSheetDialog):
         buttons = QDialogButtonBox(QDialogButtonBox.Save | QDialogButtonBox.Cancel)
         buttons.accepted.connect(self.accept)
         buttons.rejected.connect(self.reject)
-        lay.addWidget(buttons)
+        self.set_action_buttons(buttons)
 
     def accept(self) -> None:  # type: ignore[override]
         name = self.name.text().strip()
@@ -2019,7 +2119,7 @@ class PlannedPurchaseDialog(LiquidSheetDialog):
         buttons = QDialogButtonBox(QDialogButtonBox.Save | QDialogButtonBox.Cancel)
         buttons.accepted.connect(self.accept)
         buttons.rejected.connect(self.reject)
-        lay.addWidget(buttons)
+        self.set_action_buttons(buttons)
 
     def accept(self) -> None:  # type: ignore[override]
         name = self.name.text().strip()
@@ -2128,6 +2228,8 @@ class DashboardConfigDialog(QDialog):
 
         default_items = [
             ("show_chart", "📈 Saldo histórico e previsão", True),
+            ("show_cashflow_pulse", "📈 Entradas vs. saídas acumuladas", True),
+            ("show_savings_efficiency", "💚 Margem e taxa de poupança", True),
             ("show_waterfall", "🌊 Fluxo do dinheiro no período", True),
             ("show_budget_forecast", "🎯 Orçamento vs. realizado", True),
             ("show_cashflow_calendar", "🗓️ Tesouraria futura · 30/60/90 dias", True),
@@ -2149,13 +2251,31 @@ class DashboardConfigDialog(QDialog):
         saved_order = list(
             self.config.get("order", [key for key, _text, _default in default_items])
         )
-        if "show_waterfall" not in saved_order:
+        if "show_cashflow_pulse" not in saved_order:
             chart_position = (
                 saved_order.index("show_chart") + 1
                 if "show_chart" in saved_order
                 else 0
             )
-            saved_order.insert(chart_position, "show_waterfall")
+            saved_order.insert(chart_position, "show_cashflow_pulse")
+        if "show_savings_efficiency" not in saved_order:
+            pulse_position = (
+                saved_order.index("show_cashflow_pulse") + 1
+                if "show_cashflow_pulse" in saved_order
+                else 0
+            )
+            saved_order.insert(pulse_position, "show_savings_efficiency")
+        if "show_waterfall" not in saved_order:
+            prev_position = (
+                saved_order.index("show_savings_efficiency") + 1
+                if "show_savings_efficiency" in saved_order
+                else (
+                    saved_order.index("show_chart") + 1
+                    if "show_chart" in saved_order
+                    else 0
+                )
+            )
+            saved_order.insert(prev_position, "show_waterfall")
         if "show_budget_forecast" not in saved_order:
             budget_position = (
                 saved_order.index("show_waterfall") + 1
@@ -2262,6 +2382,7 @@ class BudgetAssistantDialog(LiquidSheetDialog):
         self.table = QTableWidget(0, 2)
         self.table.setProperty("columnPersistenceId", "budgets.assistant_categories")
         self.table.setHorizontalHeaderLabels(["Categoria", "Orçamento Sugerido"])
+        self.table.setColumnWidth(1, 190)
         self.table.horizontalHeader().setSectionResizeMode(0, QHeaderView.Stretch)
         self.table.setItemDelegateForColumn(1, PortugueseMoneyDelegate(self.table))
         self.table.setAlternatingRowColors(True)
@@ -2271,7 +2392,7 @@ class BudgetAssistantDialog(LiquidSheetDialog):
         btns = QDialogButtonBox(QDialogButtonBox.Save | QDialogButtonBox.Cancel)
         btns.accepted.connect(self.accept)
         btns.rejected.connect(self.reject)
-        main_layout.addWidget(btns)
+        self.set_action_buttons(btns)
 
     def apply_503020(self) -> None:
         base = self.income_base.value()
@@ -2447,8 +2568,9 @@ class TransferDialog(LiquidSheetDialog):
 
         self.source.addItems(accounts)
         self.dest.addItems(accounts)
-        if len(accounts) > 1:
-            self.dest.setCurrentIndex(1)
+        # With a single account there is no valid destination to suggest.
+        self.dest.setCurrentIndex(1 if len(accounts) > 1 else -1)
+        self.dest.lineEdit().setPlaceholderText("Escolhe ou escreve a conta de destino")
 
         if transfer is not None:
             for combo, value in (
@@ -2475,7 +2597,7 @@ class TransferDialog(LiquidSheetDialog):
         buttons.button(QDialogButtonBox.Cancel).setText("Cancelar")
         buttons.accepted.connect(self.accept)
         buttons.rejected.connect(self.reject)
-        main.addWidget(buttons)
+        self.set_action_buttons(buttons)
 
     def accept(self) -> None:  # type: ignore[override]
         source = self.source.currentText().strip()
@@ -2518,26 +2640,50 @@ class TransferDialog(LiquidSheetDialog):
 
 
 class PortugueseTaxDialog(QDialog):
-    """Keep hypothetical open-position estimates separate from realized evidence."""
+    """Portuguese Fiscal Center: Capital Gains (Anexo G/J), e-Fatura 2025/2026,
+    28% vs Englobamento + Crypto 365d Clock, and Foreign Dividends (Art. 81.º / W-8BEN).
+    """
 
-    def __init__(self, repo: Repo, parent: Optional[QWidget] = None) -> None:
+    def __init__(
+        self,
+        repo: Repo,
+        parent: Optional[QWidget] = None,
+        *,
+        initial_tab: int = 0,
+    ) -> None:
         super().__init__(parent)
         self.repo = repo
         self._summary_text = ""
-        self.setWindowTitle("Fiscalidade · Cenários e vendas registadas")
+        self._last_net_taxable_gain = 0.0
+        self._englob_gain_user_edited = False
+        self.setWindowTitle("Centro Fiscal Português · IRS, e-Fatura & Dividendos")
         self.setObjectName("PortugueseTaxDialog")
         self.setModal(True)
         self.setWindowFlag(Qt.WindowContextHelpButtonHint, False)
         self.setMinimumSize(760, 420)
         self.setSizeGripEnabled(True)
 
+        screen = parent.screen() if parent is not None else QApplication.primaryScreen()
+        if screen is not None:
+            avail = screen.availableGeometry()
+            self.resize(min(1080, max(780, avail.width() - 80)), min(760, max(540, avail.height() - 80)))
+        else:
+            self.resize(1040, 720)
+
         if hasattr(parent, "theme") and getattr(parent, "theme", None) is not None:
             theme = parent.theme
         else:
             theme = theme_for_widget(parent)
         self.theme = theme
-        dialog_surface = "#111827" if theme.dark else "#F8FAFF"
-        header_surface = "#172033" if theme.dark else "#EAF3FF"
+        dark = bool(getattr(theme, "dark", False))
+        border_col = str(getattr(theme, "border", "#334155" if dark else "#CBD5E1"))
+        text_col = str(getattr(theme, "text", "#F8FAFC" if dark else "#0F172A"))
+        muted_col = str(getattr(theme, "muted", "#94A3B8" if dark else "#475569"))
+        primary_col = str(getattr(theme, "primary_color", "#2563EB"))
+        dialog_surface = "#111827" if dark else "#F8FAFF"
+        header_surface = "#172033" if dark else "#EAF3FF"
+        tab_bg = "#1E293B" if dark else "#FFFFFF"
+        tab_pane_bg = "#0F172A" if dark else "#FFFFFF"
         self.setStyleSheet(
             (parent.styleSheet() if parent else "")
             + f"""
@@ -2546,20 +2692,42 @@ class PortugueseTaxDialog(QDialog):
             }}
             QFrame#PortugueseTaxDialogHeader {{
                 background-color: {header_surface};
-                border: 1px solid {theme.border};
+                border: 1px solid {border_col};
                 border-radius: 16px;
+            }}
+            QTabWidget#TaxCenterTabs::pane {{
+                border: 1px solid {border_col};
+                border-radius: 12px;
+                background: {tab_pane_bg};
+                padding: 6px;
+            }}
+            QTabWidget#TaxCenterTabs QTabBar::tab {{
+                background: {tab_bg};
+                color: {muted_col};
+                border: 1px solid {border_col};
+                border-bottom: none;
+                border-top-left-radius: 10px;
+                border-top-right-radius: 10px;
+                padding: 8px 14px;
+                margin-right: 4px;
+                font-weight: 700;
+            }}
+            QTabWidget#TaxCenterTabs QTabBar::tab:selected {{
+                background: {primary_col};
+                color: #FFFFFF;
+                border-color: {primary_col};
             }}
             """
         )
 
         main = QVBoxLayout(self)
-        main.setContentsMargins(16, 16, 16, 14)
+        main.setContentsMargins(16, 14, 16, 14)
         main.setSpacing(10)
 
         header = QFrame(self)
         header.setObjectName("PortugueseTaxDialogHeader")
         h_box = QHBoxLayout(header)
-        h_box.setContentsMargins(14, 12, 14, 12)
+        h_box.setContentsMargins(14, 10, 14, 10)
         h_box.setSpacing(12)
 
         icon_lbl = QLabel("🏛️", header)
@@ -2570,25 +2738,34 @@ class PortugueseTaxDialog(QDialog):
 
         title_box = QVBoxLayout()
         title_box.setSpacing(2)
-        title_lbl = QLabel("Fiscalidade · Cenários e vendas registadas", header)
+        title_lbl = QLabel("Centro Fiscal Português · IRS, e-Fatura & Dividendos", header)
         title_lbl.setStyleSheet(
-            f"font-size: 16px; font-weight: 800; color: {theme.text};"
+            f"font-size: 16px; font-weight: 800; color: {text_col};"
         )
         sub_lbl = QLabel(
-            "As posições abertas mostram um cenário hipotético de venda hoje. "
-            "O mapa de vendas usa apenas encerramentos registados explicitamente, "
-            "com os respetivos custos, datas e câmbio histórico.",
+            "Anexo G/J (posições abertas vs. vendas realizadas), deduções e-Fatura 2025/2026, "
+            "comparador 28% vs. Englobamento (escalões 2026), relógio Cripto 365d e Dividendos W-8BEN.",
             header,
         )
-        sub_lbl.setStyleSheet(f"font-size: 12px; color: {theme.muted};")
+        sub_lbl.setStyleSheet(f"font-size: 12px; color: {muted_col};")
         sub_lbl.setWordWrap(True)
         title_box.addWidget(title_lbl)
         title_box.addWidget(sub_lbl)
         h_box.addLayout(title_box, 1)
-        main.addWidget(header)
 
-        self.metrics_grid = QGridLayout()
-        self.metrics_grid.setSpacing(8)
+        year_box = QHBoxLayout()
+        year_box.setSpacing(6)
+        year_lbl = QLabel("Ano fiscal:", header)
+        year_lbl.setStyleSheet(f"font-weight: 700; color: {text_col};")
+        self.fiscal_year = QSpinBox(header)
+        self.fiscal_year.setRange(1900, 2200)
+        self.fiscal_year.setValue(date.today().year)
+        self.fiscal_year.setMinimumHeight(38)
+        self.fiscal_year.setMinimumWidth(92)
+        year_box.addWidget(year_lbl)
+        year_box.addWidget(self.fiscal_year)
+        h_box.addLayout(year_box)
+        main.addWidget(header)
 
         # BUG-DLG-05: scrollable body keeps buttons reachable on 1366x768/HiDPI
         body_scroll = QScrollArea(self)
@@ -2599,7 +2776,20 @@ class PortugueseTaxDialog(QDialog):
         body_lay.setContentsMargins(0, 0, 0, 0)
         body_lay.setSpacing(10)
 
-        body_lay.addLayout(self.metrics_grid)
+        self.tax_tabs = QTabWidget(body)
+        self.tax_tabs.setObjectName("TaxCenterTabs")
+
+        # ------------------------------------------------------------------
+        # TAB 0: Mais-Valias (Anexo G/J — posições abertas + vendas realizadas)
+        # ------------------------------------------------------------------
+        tab_gains = QWidget()
+        gains_lay = QVBoxLayout(tab_gains)
+        gains_lay.setContentsMargins(10, 10, 10, 10)
+        gains_lay.setSpacing(10)
+
+        self.metrics_grid = QGridLayout()
+        self.metrics_grid.setSpacing(8)
+        gains_lay.addLayout(self.metrics_grid)
 
         self.table = QTableWidget(0, 7)
         self.table.setHorizontalHeaderLabels(
@@ -2613,37 +2803,310 @@ class PortugueseTaxDialog(QDialog):
                 "Estimativa do cenário",
             ]
         )
-        self.table.horizontalHeader().setSectionResizeMode(0, QHeaderView.Stretch)
+        tax_header = self.table.horizontalHeader()
+        tax_header.setMinimumSectionSize(115)
+        tax_header.setSectionResizeMode(0, QHeaderView.Interactive)
+        tax_header.resizeSection(0, 175)
         for col in range(1, 7):
-            self.table.horizontalHeader().setSectionResizeMode(
-                col, QHeaderView.ResizeToContents
+            tax_header.setSectionResizeMode(
+                col,
+                QHeaderView.Stretch if col == 5 else QHeaderView.ResizeToContents,
             )
         self.table.setAlternatingRowColors(True)
         self.table.verticalHeader().setVisible(False)
         self.table.setEditTriggers(QAbstractItemView.NoEditTriggers)
         self.table.setSelectionBehavior(QAbstractItemView.SelectRows)
-        self.table.setMinimumHeight(240)
-        body_lay.addWidget(self.table, 1)
+        self.table.setMinimumHeight(210)
+        gains_lay.addWidget(self.table, 1)
 
-        year_row = QHBoxLayout()
-        year_row.addWidget(QLabel("Vendas realizadas · ano:"))
-        self.fiscal_year = QSpinBox()
-        self.fiscal_year.setRange(1900, 2200)
-        self.fiscal_year.setValue(date.today().year)
-        year_row.addWidget(self.fiscal_year)
-        year_row.addStretch(1)
-        body_lay.addLayout(year_row)
+        realized_hdr = QLabel("Vendas realizadas no ano selecionado (mapa auditável)")
+        realized_hdr.setStyleSheet(f"font-weight: 700; color: {text_col};")
+        gains_lay.addWidget(realized_hdr)
+
         self.realized_status = QLabel()
         self.realized_status.setWordWrap(True)
         self.realized_status.setTextFormat(Qt.PlainText)
-        body_lay.addWidget(self.realized_status)
+        self.realized_status.setStyleSheet(f"font-size: 12px; color: {muted_col};")
+        gains_lay.addWidget(self.realized_status)
+
         self.realized_table = QTableWidget(0, 6)
-        self.realized_table.setHorizontalHeaderLabels([
-            "Ativo", "Aquisição", "Venda", "Realização EUR", "Ganho líquido EUR", "Estado / Proveniência",
-        ])
-        self.realized_table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeToContents)
+        self.realized_table.setHorizontalHeaderLabels(
+            [
+                "Ativo",
+                "Aquisição",
+                "Venda",
+                "Realização EUR",
+                "Ganho líquido EUR",
+                "Estado / Proveniência",
+            ]
+        )
+        self.realized_table.horizontalHeader().setMinimumSectionSize(110)
+        self.realized_table.horizontalHeader().setSectionResizeMode(
+            QHeaderView.ResizeToContents
+        )
+        self.realized_table.horizontalHeader().setStretchLastSection(True)
         self.realized_table.setEditTriggers(QAbstractItemView.NoEditTriggers)
-        body_lay.addWidget(self.realized_table)
+        self.realized_table.verticalHeader().setVisible(False)
+        self.realized_table.setMinimumHeight(130)
+        gains_lay.addWidget(self.realized_table)
+
+        self.tax_tabs.addTab(tab_gains, "📊 Mais-Valias (Anexo G/J)")
+
+        # ------------------------------------------------------------------
+        # TAB 1: e-Fatura 2025/2026 & Deduções à Coleta
+        # ------------------------------------------------------------------
+        tab_efatura = QWidget()
+        ef_lay = QVBoxLayout(tab_efatura)
+        ef_lay.setContentsMargins(10, 10, 10, 10)
+        ef_lay.setSpacing(10)
+
+        ef_ctrl = QGridLayout()
+        ef_ctrl.setSpacing(8)
+        self.efatura_monoparental = QCheckBox("Família monoparental (DGF 45% até 335 €)")
+        self.efatura_displaced = QCheckBox("Estudante deslocado (Educação até 1 100 €)")
+        self.efatura_ppr_band = QComboBox()
+        self.efatura_ppr_band.addItem("PPR · < 35 anos (até 400 €)", "under_35")
+        self.efatura_ppr_band.addItem("PPR · 35 a 50 anos (até 350 €)", "35_to_50")
+        self.efatura_ppr_band.addItem("PPR · > 50 anos (até 300 €)", "over_50")
+        self.efatura_ppr_band.setMinimumHeight(38)
+
+        self.efatura_ppr_amount = EuroSpinBox()
+        self.efatura_ppr_amount.setRange(0.0, 50_000.0)
+        self.efatura_ppr_amount.setDecimals(2)
+        self.efatura_ppr_amount.setSingleStep(100.0)
+        self.efatura_ppr_amount.setSuffix(" €")
+        self.efatura_ppr_amount.setMinimumHeight(38)
+
+        self.efatura_income = EuroSpinBox()
+        self.efatura_income.setRange(0.0, 500_000.0)
+        self.efatura_income.setDecimals(0)
+        self.efatura_income.setSingleStep(1_000.0)
+        self.efatura_income.setValue(25_000.0)
+        self.efatura_income.setSuffix(" €/ano")
+        self.efatura_income.setMinimumHeight(38)
+
+        ef_ctrl.addWidget(self.efatura_monoparental, 0, 0, 1, 2)
+        ef_ctrl.addWidget(self.efatura_displaced, 0, 2, 1, 2)
+        ef_ctrl.addWidget(QLabel("Escalão PPR:"), 1, 0)
+        ef_ctrl.addWidget(self.efatura_ppr_band, 1, 1)
+        ef_ctrl.addWidget(QLabel("Reforço PPR no ano:"), 1, 2)
+        ef_ctrl.addWidget(self.efatura_ppr_amount, 1, 3)
+        ef_ctrl.addWidget(QLabel("Rendimento coletável:"), 2, 0)
+        ef_ctrl.addWidget(self.efatura_income, 2, 1)
+        ef_lay.addLayout(ef_ctrl)
+
+        self.efatura_metrics_grid = QGridLayout()
+        self.efatura_metrics_grid.setSpacing(8)
+        ef_lay.addLayout(self.efatura_metrics_grid)
+
+        from ui.components.charts.fiscal_debt import EfaturaProgressChart
+
+        self.efatura_chart = EfaturaProgressChart(self._safe_chart_theme)
+        self.efatura_chart.setMinimumHeight(310)
+        ef_lay.addWidget(self.efatura_chart, 1)
+
+        self.efatura_note_lbl = QLabel()
+        self.efatura_note_lbl.setWordWrap(True)
+        self.efatura_note_lbl.setStyleSheet(f"font-size: 12px; color: {muted_col};")
+        ef_lay.addWidget(self.efatura_note_lbl)
+
+        self.tax_tabs.addTab(tab_efatura, "🧾 e-Fatura && Deduções")
+
+        # ------------------------------------------------------------------
+        # TAB 2: 28% Autónoma vs. Englobamento (2026) & Relógio Cripto 365d
+        # ------------------------------------------------------------------
+        tab_englob = QWidget()
+        eng_lay = QVBoxLayout(tab_englob)
+        eng_lay.setContentsMargins(10, 10, 10, 10)
+        eng_lay.setSpacing(10)
+
+        eng_ctrl = QGridLayout()
+        eng_ctrl.setSpacing(8)
+        self.englob_income = EuroSpinBox()
+        self.englob_income.setRange(0.0, 500_000.0)
+        self.englob_income.setDecimals(0)
+        self.englob_income.setSingleStep(1_000.0)
+        self.englob_income.setValue(25_000.0)
+        self.englob_income.setSuffix(" €/ano")
+        self.englob_income.setMinimumHeight(38)
+
+        self.englob_gain = EuroSpinBox()
+        self.englob_gain.setRange(-500_000.0, 5_000_000.0)
+        self.englob_gain.setDecimals(2)
+        self.englob_gain.setSingleStep(250.0)
+        self.englob_gain.setSuffix(" €")
+        self.englob_gain.setMinimumHeight(38)
+
+        self.englob_prior_losses = EuroSpinBox()
+        self.englob_prior_losses.setRange(0.0, 1_000_000.0)
+        self.englob_prior_losses.setDecimals(2)
+        self.englob_prior_losses.setSingleStep(100.0)
+        self.englob_prior_losses.setSuffix(" €")
+        self.englob_prior_losses.setMinimumHeight(38)
+
+        eng_ctrl.addWidget(QLabel("Rendimento coletável (Cat. A/B/H):"), 0, 0)
+        eng_ctrl.addWidget(self.englob_income, 0, 1)
+        eng_ctrl.addWidget(QLabel("Saldo mais-valias a tributar:"), 0, 2)
+        eng_ctrl.addWidget(self.englob_gain, 0, 3)
+        eng_ctrl.addWidget(QLabel("Menos-valias de anos anteriores (Art. 55.º):"), 1, 0)
+        eng_ctrl.addWidget(self.englob_prior_losses, 1, 1)
+        eng_lay.addLayout(eng_ctrl)
+
+        self.englob_metrics_grid = QGridLayout()
+        self.englob_metrics_grid.setSpacing(8)
+        eng_lay.addLayout(self.englob_metrics_grid)
+
+        self.englob_verdict_lbl = QLabel()
+        self.englob_verdict_lbl.setWordWrap(True)
+        self.englob_verdict_lbl.setStyleSheet(f"font-size: 13px; color: {text_col};")
+        eng_lay.addWidget(self.englob_verdict_lbl)
+
+        crypto_hdr = QLabel("⏳ Relógio Cripto 365 dias (CIRS Art. 10.º n.º 19 · Isenção >= 365 dias)")
+        crypto_hdr.setStyleSheet(f"font-weight: 700; color: {text_col}; margin-top: 4px;")
+        eng_lay.addWidget(crypto_hdr)
+
+        self.crypto_clock_status = QLabel()
+        self.crypto_clock_status.setWordWrap(True)
+        self.crypto_clock_status.setStyleSheet(f"font-size: 12px; color: {muted_col};")
+        eng_lay.addWidget(self.crypto_clock_status)
+
+        self.crypto_clock_table = QTableWidget(0, 6)
+        self.crypto_clock_table.setHorizontalHeaderLabels(
+            [
+                "Criptoativo",
+                "Jurisdição",
+                "Aquisição",
+                "Estado 365d",
+                "Data de isenção",
+                "IRS poupado (0% vs 28%)",
+            ]
+        )
+        c_hdr = self.crypto_clock_table.horizontalHeader()
+        c_hdr.setMinimumSectionSize(110)
+        for col, width in enumerate((175, 85, 110, 175, 125, 165)):
+            self.crypto_clock_table.setColumnWidth(col, width)
+        c_hdr.setStretchLastSection(True)
+        self.crypto_clock_table.verticalHeader().setVisible(False)
+        self.crypto_clock_table.setAlternatingRowColors(True)
+        self.crypto_clock_table.setEditTriggers(QAbstractItemView.NoEditTriggers)
+        self.crypto_clock_table.setMinimumHeight(170)
+        eng_lay.addWidget(self.crypto_clock_table, 1)
+
+        self.tax_tabs.addTab(tab_englob, "⚖️ 28% vs. Englobamento && Cripto")
+
+        # ------------------------------------------------------------------
+        # TAB 3: Dividendos Estrangeiros & W-8BEN (Art. 81.º / Anexo J Q8)
+        # ------------------------------------------------------------------
+        tab_div = QWidget()
+        div_lay = QVBoxLayout(tab_div)
+        div_lay.setContentsMargins(10, 10, 10, 10)
+        div_lay.setSpacing(10)
+
+        div_form = QGridLayout()
+        div_form.setSpacing(8)
+        self.div_symbol = QLineEdit()
+        self.div_symbol.setPlaceholderText("Ex.: AAPL, MSFT, VWCE…")
+        self.div_symbol.setMinimumHeight(38)
+
+        self.div_country = QComboBox()
+        self.div_country.setEditable(True)
+        self.div_country.addItems(["US", "IE", "DE", "FR", "NL", "LU", "GB", "CH", "ES", "PT"])
+        self.div_country.setMinimumHeight(38)
+
+        self.div_date = QDateEdit()
+        prepare_date_edit(self.div_date, self._safe_chart_theme())
+        self.div_date.setDate(QDate.currentDate())
+        self.div_date.setMinimumHeight(38)
+
+        self.div_gross = EuroSpinBox()
+        self.div_gross.setRange(0.0, 1_000_000.0)
+        self.div_gross.setDecimals(2)
+        self.div_gross.setSuffix(" €")
+        self.div_gross.setMinimumHeight(38)
+
+        self.div_foreign_tax = EuroSpinBox()
+        self.div_foreign_tax.setRange(0.0, 500_000.0)
+        self.div_foreign_tax.setDecimals(2)
+        self.div_foreign_tax.setSuffix(" €")
+        self.div_foreign_tax.setMinimumHeight(38)
+
+        self.div_domestic_tax = EuroSpinBox()
+        self.div_domestic_tax.setRange(0.0, 500_000.0)
+        self.div_domestic_tax.setDecimals(2)
+        self.div_domestic_tax.setSuffix(" €")
+        self.div_domestic_tax.setMinimumHeight(38)
+
+        self.div_w8ben = QCheckBox("W-8BEN / CDT ativa")
+        self.div_w8ben.setChecked(True)
+        self.div_add_btn = QPushButton("＋ Registar dividendo")
+        self.div_add_btn.setObjectName("Primary")
+        self.div_add_btn.setMinimumHeight(38)
+        self.div_del_btn = QPushButton("Eliminar selecionado")
+        self.div_del_btn.setObjectName("Secondary")
+        self.div_del_btn.setMinimumHeight(38)
+
+        div_form.addWidget(QLabel("Ativo / Ticker:"), 0, 0)
+        div_form.addWidget(self.div_symbol, 0, 1)
+        div_form.addWidget(QLabel("País emissor:"), 0, 2)
+        div_form.addWidget(self.div_country, 0, 3)
+        div_form.addWidget(QLabel("Data pagamento:"), 0, 4)
+        div_form.addWidget(self.div_date, 0, 5)
+
+        div_form.addWidget(QLabel("Dividendo bruto:"), 1, 0)
+        div_form.addWidget(self.div_gross, 1, 1)
+        div_form.addWidget(QLabel("Retenção na fonte (estrangeira):"), 1, 2)
+        div_form.addWidget(self.div_foreign_tax, 1, 3)
+        div_form.addWidget(QLabel("Retenção PT (se existir):"), 1, 4)
+        div_form.addWidget(self.div_domestic_tax, 1, 5)
+
+        div_btn_row = QHBoxLayout()
+        div_btn_row.addWidget(self.div_w8ben)
+        div_btn_row.addStretch(1)
+        div_btn_row.addWidget(self.div_del_btn)
+        div_btn_row.addWidget(self.div_add_btn)
+        div_lay.addLayout(div_form)
+        div_lay.addLayout(div_btn_row)
+
+        self.div_metrics_grid = QGridLayout()
+        self.div_metrics_grid.setSpacing(8)
+        div_lay.addLayout(self.div_metrics_grid)
+
+        self.div_table = QTableWidget(0, 8)
+        self.div_table.setHorizontalHeaderLabels(
+            [
+                "ID",
+                "Data",
+                "Ativo",
+                "País",
+                "Bruto €",
+                "Retido Fonte €",
+                "Crédito Art. 81.º",
+                "IRS PT / Fuga W-8BEN",
+            ]
+        )
+        self.div_table.setColumnHidden(0, True)
+        d_hdr = self.div_table.horizontalHeader()
+        d_hdr.setMinimumSectionSize(95)
+        for col, width in enumerate((40, 100, 140, 70, 110, 120, 125, 195)):
+            self.div_table.setColumnWidth(col, width)
+        d_hdr.setStretchLastSection(True)
+        self.div_table.verticalHeader().setVisible(False)
+        self.div_table.setAlternatingRowColors(True)
+        self.div_table.setSelectionBehavior(QAbstractItemView.SelectRows)
+        self.div_table.setEditTriggers(QAbstractItemView.NoEditTriggers)
+        self.div_table.setMinimumHeight(200)
+        div_lay.addWidget(self.div_table, 1)
+
+        self.div_note_lbl = QLabel()
+        self.div_note_lbl.setWordWrap(True)
+        self.div_note_lbl.setStyleSheet(f"font-size: 12px; color: {muted_col};")
+        div_lay.addWidget(self.div_note_lbl)
+
+        self.tax_tabs.addTab(tab_div, "🌍 Dividendos && W-8BEN")
+
+        body_lay.addWidget(self.tax_tabs, 1)
+        body_scroll.setWidget(body)
+        main.addWidget(body_scroll, 1)
 
         actions = QHBoxLayout()
         self.copy_btn = QPushButton("📋 Copiar Resumo Fiscal")
@@ -2661,12 +3124,64 @@ class PortugueseTaxDialog(QDialog):
         actions.addWidget(self.pdf_btn)
         actions.addStretch(1)
         actions.addWidget(self.close_btn)
-        body_lay.addLayout(actions)
-        body_scroll.setWidget(body)
-        main.addWidget(body_scroll, 1)
+        main.addLayout(actions)
+
+        if 0 <= int(initial_tab) < self.tax_tabs.count():
+            self.tax_tabs.setCurrentIndex(int(initial_tab))
 
         self.fiscal_year.valueChanged.connect(self._populate_tax_data)
+        self.efatura_monoparental.toggled.connect(self._refresh_efatura_tab)
+        self.efatura_displaced.toggled.connect(self._refresh_efatura_tab)
+        self.efatura_ppr_band.currentIndexChanged.connect(self._refresh_efatura_tab)
+        self.efatura_ppr_amount.valueChanged.connect(self._refresh_efatura_tab)
+        self.efatura_income.valueChanged.connect(self._sync_income_from_efatura)
+        self.englob_income.valueChanged.connect(self._sync_income_from_englob)
+        self.englob_gain.valueChanged.connect(self._on_englob_gain_edited)
+        self.englob_prior_losses.valueChanged.connect(self._refresh_englobamento_tab)
+        self.div_add_btn.clicked.connect(self._add_dividend_record)
+        self.div_del_btn.clicked.connect(self._delete_selected_dividend)
+
         self._populate_tax_data()
+
+    def _safe_chart_theme(self):
+        from ui.core.theme import Theme
+
+        if isinstance(getattr(self, "theme", None), Theme):
+            return self.theme
+        return Theme(
+            dark=bool(getattr(self.theme, "dark", False)),
+            privacy=bool(getattr(self.theme, "privacy", False)),
+        )
+
+    @staticmethod
+    def _clear_grid(grid: QGridLayout) -> None:
+        while grid.count():
+            item = grid.takeAt(0)
+            widget = item.widget() if item is not None else None
+            if widget is not None:
+                widget.hide()
+                widget.setParent(None)
+                widget.deleteLater()
+
+    def _sync_income_from_efatura(self, val: float) -> None:
+        if abs(self.englob_income.value() - val) > 0.5:
+            blocked = self.englob_income.blockSignals(True)
+            self.englob_income.setValue(val)
+            self.englob_income.blockSignals(blocked)
+        self._refresh_efatura_tab()
+        self._refresh_englobamento_tab()
+
+    def _sync_income_from_englob(self, val: float) -> None:
+        if abs(self.efatura_income.value() - val) > 0.5:
+            blocked = self.efatura_income.blockSignals(True)
+            self.efatura_income.setValue(val)
+            self.efatura_income.blockSignals(blocked)
+        self._refresh_efatura_tab()
+        self._refresh_englobamento_tab()
+
+    def _on_englob_gain_edited(self, _val: float) -> None:
+        self._englob_gain_user_edited = True
+        self._refresh_englobamento_tab()
 
     def _populate_tax_data(self) -> None:
         from services.tax import (
@@ -2686,6 +3201,7 @@ class PortugueseTaxDialog(QDialog):
         holdings = list(
             self.repo.q("SELECT * FROM holdings ORDER BY asset_class, name")
         )
+        self._cached_holdings = holdings
 
         total_cost = 0.0
         total_value = 0.0
@@ -2757,6 +3273,10 @@ class PortugueseTaxDialog(QDialog):
                 except (ValueError, TypeError):
                     days_held = None
 
+            is_monetary = cat.strip().casefold() in MONETARY_ASSET_CLASSES
+            if is_monetary:
+                gain = 0.0
+
             total_cost += cost
             total_value += val
             if gain > 0:
@@ -2824,6 +3344,9 @@ class PortugueseTaxDialog(QDialog):
             if not cost_known:
                 regime = "Incompleto: custo ou câmbio histórico desconhecido"
                 gain_str = tax_str = "Indisponível"
+            if is_monetary and not privacy:
+                regime = "Sem mais-valias"
+                gain_str = tax_str = "Não aplicável"
             if privacy:
                 regime = "Cenário oculto (modo de privacidade)"
             vals = [
@@ -2858,6 +3381,7 @@ class PortugueseTaxDialog(QDialog):
 
         # BUG-AUD-C61: Net capital losses against capital gains within the fiscal year (Art. 43.º CIRS)
         net_taxable_balance = total_gains_taxable - total_taxable_losses
+        self._last_net_taxable_gain = round(net_taxable_balance, 2)
         if net_taxable_balance > 0 and total_gains_taxable > 0:
             effective_rate = weighted_tax_rate_sum / total_gains_taxable
             total_estimated_tax = round(net_taxable_balance * effective_rate, 2)
@@ -2878,10 +3402,7 @@ class PortugueseTaxDialog(QDialog):
         from ui.components.cards import MetricCard
         from utils.helpers import BLUE, GREEN, ORANGE, PURPLE
 
-        while self.metrics_grid.count():
-            item = self.metrics_grid.takeAt(0)
-            if item.widget():
-                item.widget().deleteLater()
+        self._clear_grid(self.metrics_grid)
 
         metrics = (
             (
@@ -2927,6 +3448,404 @@ class PortugueseTaxDialog(QDialog):
         )
         self._refresh_realized_report(summary_lines, privacy)
         self._summary_text = "\n".join(summary_lines)
+
+        if not self._englob_gain_user_edited:
+            blocked = self.englob_gain.blockSignals(True)
+            self.englob_gain.setValue(
+                self._last_net_taxable_gain if self._last_net_taxable_gain != 0.0 else 3_000.0
+            )
+            self.englob_gain.blockSignals(blocked)
+
+        self._refresh_efatura_tab()
+        self._refresh_englobamento_tab()
+        self._refresh_dividends_tab()
+
+    def _safe_year_transactions(self, year: int) -> list[Any]:
+        """Load expense transactions defensively (compatible with stub/mock repos in unit tests)."""
+        try:
+            raw = self.repo.q(
+                "SELECT t.date, COALESCE(NULLIF(m.payment_date, ''), t.date) AS payment_date, "
+                "t.description, t.amount, t.category "
+                "FROM transactions t "
+                "LEFT JOIN transaction_meta m ON m.transaction_id = t.id "
+                "WHERE t.amount < 0 AND substr(COALESCE(NULLIF(m.payment_date, ''), t.date), 1, 4) = ?",
+                (f"{int(year):04d}",),
+            )
+        except Exception:
+            return []
+        result: list[Any] = []
+        for row in raw or []:
+            if not isinstance(row, dict) and not hasattr(row, "keys"):
+                continue
+            keys = set(row.keys())
+            if "amount" not in keys or ("date" not in keys and "payment_date" not in keys):
+                continue
+            result.append(row)
+        return result
+
+    def _refresh_efatura_tab(self) -> None:
+        from services.tax_center import build_efatura_deductions_summary
+        from ui.components.cards import MetricCard
+        from utils.helpers import BLUE, GREEN, ORANGE, eur
+
+        privacy = bool(getattr(self.theme, "privacy", False))
+        year = int(self.fiscal_year.value())
+        txs = self._safe_year_transactions(year)
+        summary = build_efatura_deductions_summary(
+            txs,
+            fiscal_year=year,
+            monoparental=self.efatura_monoparental.isChecked(),
+            displaced_student=self.efatura_displaced.isChecked(),
+            ppr_age_band=str(self.efatura_ppr_band.currentData() or "under_35"),
+            ppr_manual_contribution_eur=self.efatura_ppr_amount.value(),
+            taxable_income_eur=self.efatura_income.value(),
+        )
+        self._efatura_summary = summary
+        self.efatura_chart.set_data(summary)
+        self.efatura_note_lbl.setText(
+            f"{summary['note']} ({summary['transactions_scanned']} despesas analisadas em {year}.)"
+        )
+
+        self._clear_grid(self.efatura_metrics_grid)
+        global_cap = summary.get("global_cap_eur")
+        cap_display = (
+            "Ilimitado" if global_cap is None else eur(safe_float(global_cap), privacy)
+        )
+        cards = (
+            (
+                "Dedução e-Fatura efetiva",
+                eur(summary["total_deduction_effective_eur"], privacy),
+                f"DGF {eur(summary['dgf_deduction_eur'], privacy)} + outras deduções",
+                GREEN,
+                "🧾",
+            ),
+            (
+                "Teto global Art. 78.º n.º 7",
+                cap_display,
+                "exclui Despesas Gerais Familiares",
+                BLUE,
+                "⚖️",
+            ),
+            (
+                "Margem ainda aproveitável",
+                eur(summary["remaining_headroom_eur"], privacy),
+                f"ano fiscal {year}",
+                ORANGE,
+                "🎯",
+            ),
+        )
+        for col, card in enumerate(cards):
+            self.efatura_metrics_grid.addWidget(MetricCard(*card), 0, col)
+
+    def _refresh_englobamento_tab(self) -> None:
+        from services.tax_center import (
+            build_crypto_365_countdown,
+            compare_28pct_vs_englobamento,
+        )
+        from ui.components.cards import MetricCard
+        from utils.helpers import BLUE, GREEN, ORANGE, RED, eur
+
+        privacy = bool(getattr(self.theme, "privacy", False))
+        comp = compare_28pct_vs_englobamento(
+            taxable_income_eur=self.englob_income.value(),
+            net_capital_gain_eur=self.englob_gain.value(),
+            prior_year_losses_eur=self.englob_prior_losses.value(),
+        )
+        self._englob_comparison = comp
+
+        self._clear_grid(self.englob_metrics_grid)
+        rec = str(comp["recommended_regime"])
+        prefer_englob = rec.startswith("Englobamento")
+        eff_englob_str = (
+            "•••%"
+            if privacy
+            else f"{comp['effective_englobamento_rate_pct']:.1f}%".replace(".", ",")
+        )
+        top_bracket_short = comp["top_bracket_label"].split("(")[0].strip()
+        cards = (
+            (
+                "Taxa Autónoma (28%)",
+                eur(comp["tax_autonomous_28pct_eur"], privacy),
+                "Art. 72.º CIRS · sem reporte Art. 55.º",
+                GREEN if not prefer_englob else ORANGE,
+                "🏷️",
+            ),
+            (
+                "Englobamento (IRS 2026)",
+                eur(comp["tax_englobamento_eur"], privacy),
+                f"taxa efetiva {eff_englob_str} · {top_bracket_short}",
+                GREEN if prefer_englob else RED,
+                "📊",
+            ),
+            (
+                "Regime mais favorável",
+                rec.split("(")[0].strip(),
+                f"poupança estimada: {eur(comp['estimated_savings_eur'], privacy)}",
+                BLUE,
+                "🏆",
+            ),
+        )
+        for col, card in enumerate(cards):
+            self.englob_metrics_grid.addWidget(MetricCard(*card), 0, col)
+
+        verdict = (
+            "Modo de privacidade ativo — comparações detalhadas ocultas."
+            if privacy
+            else (
+                f"<b>Recomendação:</b> {html_text(rec)} — {html_text(comp['reason'])} "
+                f"(Escalão base: {html_text(comp['base_bracket_label'])} → "
+                f"com mais-valias: {html_text(comp['top_bracket_label'])}.)"
+            )
+        )
+        self.englob_verdict_lbl.setText(verdict)
+
+        # Crypto 365-day countdown table
+        crypto_rows = build_crypto_365_countdown(getattr(self, "_cached_holdings", []))
+        self._crypto_clock_rows = crypto_rows
+        if not crypto_rows:
+            self.crypto_clock_status.setText(
+                "Sem posições em criptoativos detetadas na carteira atual."
+            )
+        else:
+            exempt_cnt = sum(1 for r in crypto_rows if r["days_remaining"] == 0)
+            waiting_cnt = sum(1 for r in crypto_rows if (r["days_remaining"] or 0) > 0)
+            self.crypto_clock_status.setText(
+                f"{len(crypto_rows)} criptoativo(s): {exempt_cnt} já isento(s) (>=365 dias) · "
+                f"{waiting_cnt} em contagem decrescente para isenção total (Art. 10.º n.º 19 CIRS)."
+            )
+        self.crypto_clock_table.setRowCount(len(crypto_rows))
+        for idx, row in enumerate(crypto_rows):
+            vals = [
+                "Dados ocultos" if privacy else row["name"],
+                "••" if privacy else row["country_code"],
+                "•••" if privacy else (row["acquisition_date"] or "Não indicada"),
+                "Oculto" if privacy else row["status"],
+                "•••" if privacy else row["exempt_date"],
+                eur(row["tax_saved_if_held_eur"], privacy),
+            ]
+            for col, val in enumerate(vals):
+                item = QTableWidgetItem(str(val))
+                if col == 5:
+                    item.setTextAlignment(Qt.AlignRight | Qt.AlignVCenter)
+                if col == 3 and not privacy:
+                    if row["days_remaining"] == 0:
+                        item.setForeground(QColor("#30D158"))
+                    elif row["is_offshore"]:
+                        item.setForeground(QColor("#FF453A"))
+                self.crypto_clock_table.setItem(idx, col, item)
+
+    def _safe_dividends(self, year: int) -> list[dict[str, Any]]:
+        getter = getattr(self.repo, "dividends", None)
+        if not callable(getter):
+            return []
+        try:
+            raw = getter(fiscal_year=year)
+        except Exception:
+            return []
+        cleaned: list[dict[str, Any]] = []
+        for row in raw or []:
+            if not isinstance(row, dict) and not hasattr(row, "keys"):
+                continue
+            pay_dt = str(row_get(row, "payment_date", "") or "")[:10]
+            if len(pay_dt) < 10:
+                continue
+            cleaned.append(dict(row))
+        return cleaned
+
+    def _refresh_dividends_tab(self) -> None:
+        from services.tax import (
+            ForeignDividendPayment,
+            calculate_foreign_dividend_tax,
+            summarize_foreign_dividends,
+        )
+        from ui.components.cards import MetricCard
+        from utils.helpers import BLUE, GREEN, ORANGE, RED, eur
+
+        privacy = bool(getattr(self.theme, "privacy", False))
+        year = int(self.fiscal_year.value())
+        rows = self._safe_dividends(year)
+        payments: list[ForeignDividendPayment] = []
+        row_pairs: list[tuple[dict[str, Any], Any]] = []
+        for row in rows:
+            try:
+                pay_date = date.fromisoformat(str(row["payment_date"])[:10])
+            except (TypeError, ValueError):
+                continue
+            p = ForeignDividendPayment(
+                id=str(row.get("id") or ""),
+                asset_symbol=str(row.get("asset_symbol") or "ATIVO"),
+                payment_date=pay_date,
+                gross_amount_eur=max(0.0, safe_float(row.get("gross_amount_eur"))),
+                foreign_tax_withheld_eur=max(
+                    0.0, safe_float(row.get("foreign_tax_withheld_eur"))
+                ),
+                country_code=str(row.get("country_code") or "US").upper()[:2],
+                has_treaty_form=bool(int(row.get("has_treaty_form", 1) or 0)),
+                domestic_tax_withheld_eur=max(
+                    0.0, safe_float(row.get("domestic_tax_withheld_eur"))
+                ),
+            )
+            payments.append(p)
+            row_pairs.append(
+                (
+                    row,
+                    calculate_foreign_dividend_tax(
+                        p, domestic_tax_withheld=p.domestic_tax_withheld_eur
+                    ),
+                )
+            )
+
+        summary = summarize_foreign_dividends(payments, fiscal_year=year)
+        self._dividends_summary = summary
+
+        self._clear_grid(self.div_metrics_grid)
+        leak = safe_float(summary["total_uncreditable_loss"])
+        cards = (
+            (
+                "Dividendos brutos",
+                eur(summary["total_gross_dividend"], privacy),
+                f"{summary['total_dividends_count']} pagamento(s) em {year}",
+                BLUE,
+                "💶",
+            ),
+            (
+                "Retenção estrangeira",
+                eur(summary["total_foreign_tax_withheld"], privacy),
+                "retido na fonte (país emissor)",
+                ORANGE,
+                "🌍",
+            ),
+            (
+                "Crédito Art. 81.º CIRS",
+                eur(summary["total_tax_credit_art81"], privacy),
+                "abatido ao IRS português (28%)",
+                GREEN,
+                "🛡️",
+            ),
+            (
+                "IRS PT a pagar",
+                eur(summary["total_net_portuguese_tax_payable"], privacy),
+                (
+                    f"⚠ Fuga s/ W-8BEN: {eur(leak, privacy)}"
+                    if leak > 0.01
+                    else "0,00 € de dupla tributação perdida"
+                ),
+                RED if leak > 0.01 else GREEN,
+                "🏛️",
+            ),
+        )
+        for col, card in enumerate(cards):
+            self.div_metrics_grid.addWidget(MetricCard(*card), 0, col)
+
+        self.div_table.setRowCount(len(row_pairs))
+        for idx, (row, calc) in enumerate(row_pairs):
+            pt_info = (
+                "••••• €"
+                if privacy
+                else (
+                    f"Pagar {eur(calc.net_portuguese_tax_payable)} · Fuga {eur(calc.uncreditable_foreign_tax_loss)}"
+                    if calc.uncreditable_foreign_tax_loss > 0.01
+                    else f"Pagar {eur(calc.net_portuguese_tax_payable)} (CDT {calc.treaty_rate_pct:.0f}%)"
+                )
+            )
+            vals = [
+                str(row.get("id") or ""),
+                "•••" if privacy else str(row.get("payment_date") or "")[:10],
+                "Dados ocultos" if privacy else str(row.get("asset_symbol") or ""),
+                "••" if privacy else str(row.get("country_code") or ""),
+                eur(calc.gross_dividend, privacy),
+                eur(calc.foreign_tax_withheld, privacy),
+                eur(calc.tax_credit_applied_art81, privacy),
+                pt_info,
+            ]
+            for col, val in enumerate(vals):
+                item = QTableWidgetItem(val)
+                if col in (4, 5, 6):
+                    item.setTextAlignment(Qt.AlignRight | Qt.AlignVCenter)
+                if col == 7 and calc.uncreditable_foreign_tax_loss > 0.01 and not privacy:
+                    item.setForeground(QColor("#FF453A"))
+                self.div_table.setItem(idx, col, item)
+
+        if summary["anexo_j_quadro_8"]:
+            countries = ", ".join(
+                f"{item['country_code']} ({eur(item['gross_amount'], privacy)})"
+                for item in summary["anexo_j_quadro_8"]
+            )
+            eff_div_str = (
+                "•••%"
+                if privacy
+                else f"{summary['effective_total_tax_rate_pct']:.1f}%".replace(".", ",")
+            )
+            self.div_note_lbl.setText(
+                f"Anexo J · Quadro 8 (Código E20 · {year}): {countries}. "
+                f"Taxa efetiva global: {eff_div_str}. "
+                "EUA sem formulário W-8BEN sofrem 30% na fonte (15% irrecuperáveis)."
+            )
+        else:
+            self.div_note_lbl.setText(
+                f"Sem dividendos registados em {year}. Adiciona os pagamentos acima para calcular "
+                "automaticamente o crédito Art. 81.º CIRS e o resumo do Anexo J Quadro 8 (E20)."
+            )
+
+    def _add_dividend_record(self) -> None:
+        adder = getattr(self.repo, "add_dividend", None)
+        if not callable(adder):
+            return
+        symbol = self.div_symbol.text().strip().upper()
+        if not symbol:
+            QMessageBox.warning(
+                self,
+                "Campo Obrigatório",
+                "Indica o ativo ou ticker do dividendo (ex.: AAPL, VWCE).",
+            )
+            self.div_symbol.setFocus()
+            return
+        gross = self.div_gross.value()
+        if gross <= 0.0:
+            QMessageBox.warning(
+                self,
+                "Valor Inválido",
+                "O montante bruto do dividendo deve ser superior a 0,00 €.",
+            )
+            self.div_gross.setFocus()
+            return
+        pay_iso = self.div_date.date().toString("yyyy-MM-dd")
+        country = self.div_country.currentText().strip().upper()[:2] or "US"
+        adder(
+            asset_symbol=symbol,
+            payment_date=pay_iso,
+            gross_amount_eur=gross,
+            foreign_tax_withheld_eur=self.div_foreign_tax.value(),
+            country_code=country,
+            has_treaty_form=self.div_w8ben.isChecked(),
+            domestic_tax_withheld_eur=self.div_domestic_tax.value(),
+        )
+        pay_year = int(pay_iso[:4])
+        if self.fiscal_year.value() != pay_year:
+            self.fiscal_year.setValue(pay_year)
+        else:
+            self._refresh_dividends_tab()
+        self.div_symbol.clear()
+        self.div_gross.setValue(0.0)
+        self.div_foreign_tax.setValue(0.0)
+        self.div_domestic_tax.setValue(0.0)
+
+    def _delete_selected_dividend(self) -> None:
+        deleter = getattr(self.repo, "delete_dividend", None)
+        if not callable(deleter):
+            return
+        row = self.div_table.currentRow()
+        if row < 0:
+            return
+        id_item = self.div_table.item(row, 0)
+        if id_item is None:
+            return
+        try:
+            dividend_id = int(id_item.text())
+        except ValueError:
+            return
+        deleter(dividend_id)
+        self._refresh_dividends_tab()
 
     def _refresh_realized_report(self, summary_lines: list[str], privacy: bool) -> None:
         from services.tax_reporting import build_realized_report, load_disposal_records

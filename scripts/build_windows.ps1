@@ -140,6 +140,10 @@ $expectedPySide = Get-PinnedVersion `
 $expectedCryptography = Get-PinnedVersion `
     -RequirementsFile "$projectRoot\requirements.txt" `
     -PackageName "cryptography"
+$expectedSQLite = & $pythonExecutable -B -c "from scripts.prepare_windows_sqlite import SQLITE_VERSION; print(SQLITE_VERSION)"
+if ($LASTEXITCODE -ne 0 -or -not $expectedSQLite) {
+    throw "Nao foi possivel identificar a versao esperada do SQLite."
+}
 $expectedPyInstaller = Get-PinnedVersion `
     -RequirementsFile "$projectRoot\requirements-dev.txt" `
     -PackageName "PyInstaller"
@@ -342,7 +346,16 @@ function Assert-FunctionalSelfTest {
     if ($Data.ok -ne $true -or $Data.frozen -ne $true -or [string]$Data.numpy -ne $expectedNumPy) {
         throw "O auto-teste nao confirmou o runtime congelado e NumPy esperado."
     }
-    foreach ($operation in @("numpy_simulation", "numpy_health", "lgbk1_roundtrip", "lgbk2_roundtrip", "window_open_close", "pdf_preview")) {
+    if (
+        [string]$Data.sqlite -ne $expectedSQLite -or
+        -not $Data.sqlite_source_id -or
+        [string]$Data.pyside6 -ne $expectedPySide -or
+        [string]$Data.qt -ne $expectedPySide -or
+        [string]$Data.cryptography -ne $expectedCryptography
+    ) {
+        throw "O auto-teste nao confirmou as versoes esperadas de SQLite, PySide6/Qt e cryptography."
+    }
+    foreach ($operation in @("numpy_simulation", "numpy_health", "sqlite_wal_fts", "lgbk1_roundtrip", "lgbk2_roundtrip", "window_open_close", "pdf_preview")) {
         if ($Data.functional_checks.$operation.passed -ne $true) {
             throw "O auto-teste nao executou a operacao obrigatoria: $operation"
         }
@@ -515,6 +528,8 @@ $manifest = [ordered]@{
         shiboken6 = [string]$runtimeInfo.packages.shiboken6
         qt = [string]$runtimeInfo.qt
         cryptography = [string]$runtimeInfo.packages.cryptography
+        sqlite = [string]$selfTestData.sqlite
+        sqlite_source_id = [string]$selfTestData.sqlite_source_id
         numpy = [string]$runtimeInfo.packages.numpy
         argon2 = [string]$runtimeInfo.packages.'argon2-cffi'
         cffi = [string]$runtimeInfo.packages.cffi

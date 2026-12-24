@@ -6,5 +6,11 @@ stateRoot = fso.BuildPath(shell.ExpandEnvironmentStrings("%LOCALAPPDATA%"), "Fin
 logdir = fso.BuildPath(stateRoot, "logs")
 If Not fso.FolderExists(stateRoot) Then fso.CreateFolder(stateRoot)
 If Not fso.FolderExists(logdir) Then fso.CreateFolder(logdir)
-cmd = "cmd.exe /c ""cd /d """ & folder & """ && set QT_OPENGL=software && set QT_QUICK_BACKEND=software && (where pyw.exe >nul 2>nul && pyw.exe -3.14 """ & script & """ || (where pythonw.exe >nul 2>nul && pythonw.exe """ & script & """ || python """ & script & """)) > """ & fso.BuildPath(logdir, "arranque_liquid_glass.log") & """ 2>&1"""
+preferredPython = fso.BuildPath(folder, ".venv\Scripts\pythonw.exe")
+If fso.FileExists(preferredPython) Then
+    runner = """" & preferredPython & """ """ & script & """"
+Else
+    runner = "(where pyw.exe >nul 2>nul && pyw.exe -3.14 """ & script & """ || (where pythonw.exe >nul 2>nul && pythonw.exe """ & script & """ || python """ & script & """))"
+End If
+cmd = "cmd.exe /c ""cd /d """ & folder & """ && set QT_OPENGL=software && set QT_QUICK_BACKEND=software && " & runner & " > """ & fso.BuildPath(logdir, "arranque_liquid_glass.log") & """ 2>&1"""
 shell.Run cmd, 0, False

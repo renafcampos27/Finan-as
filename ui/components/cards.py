@@ -835,8 +835,28 @@ class GlassCard(QFrame):
             natural = 0
         self.setMinimumHeight(max(self.height_floor, natural))
 
+    def _refresh_stale_layout(self) -> None:
+        """Lay the content out again when it kept a previous card size.
+
+        Raising the minimum height inside ``resizeEvent`` resizes the card
+        while its layout is still being applied, and Qt then leaves the rows
+        with the old, shorter geometry on top of each other.
+        """
+        layout = getattr(self, "v", None)
+        if (
+            not _is_qt_valid(self)
+            or layout is None
+            or not _is_qt_valid(layout)
+            or not self.isVisible()
+            or layout.geometry().size() == self.contentsRect().size()
+        ):
+            return
+        layout.invalidate()
+        layout.activate()
+
     def resizeEvent(self, event):  # type: ignore[override]
         super().resizeEvent(event)
+        QTimer.singleShot(0, self, self._refresh_stale_layout)
         try:
             if getattr(self, "v", None) is not None and _is_qt_valid(self.v):
                 min_h = self.v.minimumSize().height()

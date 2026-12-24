@@ -5,6 +5,7 @@ from __future__ import annotations
 from datetime import date, datetime, timedelta
 from typing import TYPE_CHECKING, Any
 
+from database.repo.analysis_scope import AnalysisScope
 from utils.helpers import eur, format_iso_date, safe_float, to_qdate
 
 if TYPE_CHECKING:
@@ -188,12 +189,15 @@ def open_movements_view(
     kind: str = "Todos",
     category: str = "",
     search_text: str = "",
+    scope: AnalysisScope | None = None,
 ) -> None:
     """Open Movimentos with the exact evidence scope used by a chart."""
 
     page = app.pages.get("movimentos")
     if page is None:
         return
+    if hasattr(page, "set_analysis_scope"):
+        page.set_analysis_scope(scope)
     period_blocked = page.period.blockSignals(True)
     try:
         custom_index = page.period.findText("Personalizado")
@@ -215,7 +219,7 @@ def open_movements_view(
         page.category.findText(selected_category) if selected_category else 0
     )
     page.category.setCurrentIndex(category_index if category_index >= 0 else 0)
-    kind_name = kind if kind in {"Receitas", "Despesas"} else "Todos"
+    kind_name = scope.kind if scope else (kind if kind in {"Receitas", "Despesas"} else "Todos")
     kind_index = page.kind.findText(kind_name)
     page.kind.setCurrentIndex(kind_index if kind_index >= 0 else 0)
     app.goto("movimentos")

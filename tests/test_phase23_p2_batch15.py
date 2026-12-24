@@ -39,13 +39,13 @@ def test_bug_planning_delete_001_no_selection_or_none_item():
     # Case 1: currentRow is -1
     page.table.currentRow.return_value = -1
     MonthlyGoalsPage.delete_goal(page)
-    page.repo.delete_monthly_goal.assert_not_called()
+    page.delete_with_undo.assert_not_called()
 
     # Case 2: row is 0 but item(row, 0) is None
     page.table.currentRow.return_value = 0
     page.table.item.return_value = None
     MonthlyGoalsPage.delete_goal(page)
-    page.repo.delete_monthly_goal.assert_not_called()
+    page.delete_with_undo.assert_not_called()
 
 
 def test_bug_planning_delete_001_non_numeric_id_safeguard():
@@ -62,7 +62,7 @@ def test_bug_planning_delete_001_non_numeric_id_safeguard():
     page.table.item.return_value = id_item
 
     MonthlyGoalsPage.delete_goal(page)
-    page.repo.delete_monthly_goal.assert_not_called()
+    page.delete_with_undo.assert_not_called()
 
 
 def test_bug_planning_delete_001_user_cancels_confirmation():
@@ -84,7 +84,7 @@ def test_bug_planning_delete_001_user_cancels_confirmation():
         MonthlyGoalsPage.delete_goal(page)
         mock_q.assert_called_once()
         assert "Férias no Verão" in mock_q.call_args[0][2]
-        page.repo.delete_monthly_goal.assert_not_called()
+        page.delete_with_undo.assert_not_called()
 
 
 def test_bug_planning_delete_001_user_confirms_success():
@@ -105,7 +105,9 @@ def test_bug_planning_delete_001_user_confirms_success():
 
     with patch("ui.pages.planning.QMessageBox.question", return_value=QMessageBox.Yes):
         MonthlyGoalsPage.delete_goal(page)
-        page.repo.delete_monthly_goal.assert_called_once_with(101)
+        page.delete_with_undo.assert_called_once_with(
+            "monthly_goals", 101, "Eliminar meta mensal · Férias no Verão"
+        )
         page.app.notify_data_changed.assert_called_once_with("Meta mensal eliminada.")
 
 
@@ -122,14 +124,19 @@ def test_bug_planning_delete_001_exception_handling():
     id_item = MagicMock()
     id_item.text.return_value = "101"
     page.table.item.side_effect = lambda row, col: id_item if col == 0 else None
-    page.repo.delete_monthly_goal.side_effect = sqlite3.OperationalError("database is locked")
+    from ui.core.page import BasePage
+
+    page.delete_with_undo = lambda *args: BasePage.delete_with_undo(page, *args)
+    page.app.change_journal_service.delete_planning_entity.side_effect = (
+        sqlite3.OperationalError("database is locked")
+    )
 
     with patch("ui.pages.planning.QMessageBox.question", return_value=QMessageBox.Yes) as mock_q, \
-         patch("ui.pages.planning.QMessageBox.critical") as mock_crit:
+         patch("ui.core.page.QMessageBox.critical") as mock_crit:
         MonthlyGoalsPage.delete_goal(page)
         assert "esta meta" in mock_q.call_args[0][2]
         mock_crit.assert_called_once()
-        assert "Erro ao eliminar a meta mensal" in mock_crit.call_args[0][2]
+        assert "Não foi possível eliminar" in mock_crit.call_args[0][2]
 
 
 # ==============================================================================

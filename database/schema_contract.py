@@ -226,7 +226,7 @@ def _build_schema_contracts(
 
 @lru_cache(maxsize=2)
 def _current_schema_contract(*, historical_baseline: bool = False) -> dict[str, Any]:
-    """Build only the current schema version contract (1 capture instead of 33)."""
+    """Build only the current schema version contract (a single capture)."""
     from database.engine import FinanceDB
 
     reference = FinanceDB.__new__(FinanceDB)
@@ -689,6 +689,7 @@ def orphan_inventory(connection: sqlite3.Connection) -> dict[str, Any]:
     links = {
         "transaction_meta": ("transaction_id", "transactions"),
         "transaction_splits": ("transaction_id", "transactions"),
+        "broker_import_evidence": ("transaction_id", "transactions"),
         "transaction_attachments": ("transaction_id", "transactions"),
         "subscription_occurrences": ("subscription_id", "subscriptions"),
         "scheduled_payment_occurrences": ("scheduled_id", "scheduled_payments"),
@@ -765,6 +766,7 @@ def migration_dry_run(connection: sqlite3.Connection) -> dict[str, Any]:
     ]
     target = _current_schema_contract(historical_baseline=False)
     data_effects = {
+        34: "Indexar apenas movimentos de corretora com evidência verificável. Preservar dados e notas originais.",
         31: "Criar evidência de revisões de subscrições vazia; não alterar preços nem movimentos existentes.",
         32: "Criar pedidos e ligações de reembolsos vazios; não criar receitas nem alterar movimentos existentes.",
         20: "Completar ligações e aliases legados conhecidos; preservar montantes, datas e conteúdo original.",

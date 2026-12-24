@@ -83,6 +83,9 @@ from scripts.test_sandbox import activate
 WRITE_SENTINEL = activate(TEST_STATE_ROOT)
 
 
+# pytest.approx reads numpy from sys.modules without the import lock. Load it
+# now so an application worker cannot expose it half-initialized mid-test.
+import numpy  # noqa: F401
 import pytest
 
 

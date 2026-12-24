@@ -5,6 +5,11 @@ set "QT_OPENGL=software"
 set "QT_QUICK_BACKEND=software"
 set "APP=%~dp0financas_liquid_glass_launcher.pyw"
 
+if exist "%~dp0.venv\Scripts\pythonw.exe" (
+    start "" "%~dp0.venv\Scripts\pythonw.exe" "%APP%"
+    exit /b 0
+)
+
 where pyw.exe >nul 2>nul
 if %errorlevel%==0 (
     start "" pyw.exe -3.14 "%APP%"

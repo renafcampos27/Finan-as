@@ -1,4 +1,4 @@
-"""Small floating shortcuts for long application pages."""
+"""Shortcuts for long application pages, docked in the status bar."""
 
 from __future__ import annotations
 
@@ -23,7 +23,7 @@ class PageToolsBar(QFrame):
         self.setObjectName("PageToolsBar")
         self.setAttribute(Qt.WA_StyledBackground, True)
         layout = QHBoxLayout(self)
-        layout.setContentsMargins(5, 5, 5, 5)
+        layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(2)
         self.top_button = self._button(
             "\u2191 Topo", "Ir para o início da página", on_top
@@ -41,7 +41,6 @@ class PageToolsBar(QFrame):
         layout.addWidget(self.top_button)
         layout.addWidget(self.filters_button)
         layout.addWidget(self.reset_button)
-        self.adjustSize()
         self.hide()
 
     def _button(
@@ -60,21 +59,7 @@ class PageToolsBar(QFrame):
     def set_context(self, *, filter_available: bool, scroll_available: bool) -> None:
         self.filters_button.setVisible(bool(filter_available))
         self.top_button.setEnabled(bool(scroll_available))
-        self.adjustSize()
         self.setVisible(bool(filter_available or scroll_available))
-        self.reposition()
-
-    def reposition(self) -> None:
-        parent = self.parentWidget()
-        if parent is None:
-            return
-        self.adjustSize()
-        margin = 14
-        self.move(
-            max(margin, parent.width() - self.width() - margin),
-            max(margin, parent.height() - self.height() - margin),
-        )
-        self.raise_()
 
 
 __all__ = ["PageToolsBar"]

@@ -10,8 +10,6 @@ import sys
 import threading
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
-from types import TracebackType
-from typing import Optional, Type
 
 from utils.config import logs_dir
 
@@ -161,17 +159,6 @@ def shutdown_logging() -> None:
     if hasattr(threading, "excepthook") and _old_threading_excepthook is not None:
         threading.excepthook = _old_threading_excepthook
     _configured = False
-
-
-def _handle_unhandled_exception(
-    exc_type: Type[BaseException],
-    exc_value: BaseException,
-    exc_tb: Optional[TracebackType],
-) -> None:
-    # Compatibility entry point; this function is not installed as another hook.
-    from utils.error_handler import handle_unhandled_exception
-
-    handle_unhandled_exception(exc_type, exc_value, exc_tb)
 
 
 def _handle_thread_exception(args: threading.ExceptHookArgs) -> None:

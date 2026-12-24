@@ -198,9 +198,6 @@ class ExpenseWorkTimeCard(GlassCard):
         self._comparison_text = clean
         self.apply_phrase_preferences()
 
-    def _update_intro_text(self) -> None:
-        self.apply_phrase_preferences()
-
     def available_customization_elements(self) -> dict[str, dict[str, Any]]:
         elements = super().available_customization_elements()
         prefs = self.phrase_preferences()

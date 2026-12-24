@@ -498,10 +498,24 @@ def rolling_month_window(reference: date, months: int) -> tuple[date, date, int]
     return start, end, (end - start).days + 1
 
 
+def cached_repo_read(repo: Any, key: Any, loader: Any) -> Any:
+    """Use the repository's read cache when the repository provides one."""
+    if callable(getattr(type(repo), "cached_read", None)):
+        return repo.cached_read(key, loader)
+    return loader()
+
+
 def parse_flexible_date(value: Any) -> Optional[date]:
     text = str(value or "").strip()
     if not text:
         return None
+
+    # Ledger dates are almost always plain ISO days: skip the text cleanup.
+    if len(text) == 10 and text.isascii() and text[4] == text[7] == "-":
+        try:
+            return date.fromisoformat(text)
+        except ValueError:
+            pass
 
     # Strip time component if timestamp contains ':'
     if " " in text and ":" in text:
@@ -774,15 +788,6 @@ def safe_year_from_combo(combo: Any, default: Optional[int] = None) -> int:
         except (ValueError, TypeError):
             pass
     return fallback
-
-
-def mask_secret(value: str) -> str:
-    value = str(value or "").strip()
-    if not value:
-        return ""
-    if len(value) <= 8:
-        return "•" * len(value)
-    return value[:4] + "•" * max(4, len(value) - 8) + value[-4:]
 
 
 def safe_json_dumps(data: Any) -> str:

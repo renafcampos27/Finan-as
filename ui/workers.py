@@ -310,7 +310,11 @@ class AsyncTask(QObject):
         thread.started.connect(worker.run)
         worker.result.connect(self._relay_result)
         worker.error.connect(self._relay_error)
-        worker.done.connect(worker.deleteLater)
+        # Never connect ``done`` to ``worker.deleteLater``: that destroys the
+        # worker in its own thread, which needs the GIL while Qt holds one of
+        # its shared connection locks. A widget being styled in the GUI thread
+        # holds the GIL and wants such a lock, and both wait forever.
+        # ``_thread_finished`` drops the last reference in the GUI thread.
         worker.done.connect(thread.quit)
         self._thread = thread
         self._worker = worker

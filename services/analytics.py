@@ -44,6 +44,7 @@ from utils.helpers import (
 )
 
 if TYPE_CHECKING:
+    from services.historical_benchmark import HistoricalBenchmark
     from database.repo import Repo
     from services.payments import PaymentsService
 
@@ -1859,6 +1860,30 @@ class AnalyticsService:
 
     def net_worth_snapshot(self, as_of: Optional[date] = None) -> dict[str, Any]:
         return self.intel_service.net_worth_snapshot(as_of)
+
+    def historical_net_worth_series(
+        self, months: int = 24, as_of: Optional[date] = None
+    ) -> dict[str, Any]:
+        return self.intel_service.historical_net_worth_series(months=months, as_of=as_of)
+
+    def portfolio_quant_metrics(
+        self,
+        *,
+        benchmark_annual_pct: float = 7.0,
+        benchmark_label: str = "MSCI World (7,0%/ano)",
+        historical_benchmark: HistoricalBenchmark | None = None,
+        inflation_annual_pct: float = 2.5,
+        risk_free_rate_annual_pct: float = 2.5,
+        as_of: Optional[date] = None,
+    ) -> dict[str, Any]:
+        return self.intel_service.portfolio_quant_metrics(
+            benchmark_annual_pct=benchmark_annual_pct,
+            benchmark_label=benchmark_label,
+            historical_benchmark=historical_benchmark,
+            inflation_annual_pct=inflation_annual_pct,
+            risk_free_rate_annual_pct=risk_free_rate_annual_pct,
+            as_of=as_of,
+        )
 
     def net_worth_bridge(self, start: str, end: str) -> dict[str, Any]:
         return self.intel_service.net_worth_bridge(start, end)

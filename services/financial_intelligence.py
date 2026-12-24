@@ -13,8 +13,11 @@ from database.validation import (
     sql_finite_number,
     sql_iso_date,
 )
+from domain.models import MONETARY_ASSET_CLASSES
 from services.finance_math import periodic_discount_factor
 from services.investment_performance import (
+    HistoricalBenchmark,
+    build_portfolio_quant_metrics,
     portfolio_performance_attribution,
 )
 from utils.config import parse_date
@@ -207,11 +210,11 @@ def monte_carlo_projection(
             and np.isfinite(yearly_real_contributions).all()):
         raise ValueError("As hipóteses excedem a capacidade numérica da simulação.")
 
-    p10_r_arr, p50_r_arr, p90_r_arr = np.percentile(
-        yearly_real_mat, [10, 50, 90], axis=1
+    p10_r_arr, p25_r_arr, p50_r_arr, p75_r_arr, p90_r_arr = np.percentile(
+        yearly_real_mat, [10, 25, 50, 75, 90], axis=1
     )
-    p10_n_arr, p50_n_arr, p90_n_arr = np.percentile(
-        yearly_nominal_mat, [10, 50, 90], axis=1
+    p10_n_arr, p25_n_arr, p50_n_arr, p75_n_arr, p90_n_arr = np.percentile(
+        yearly_nominal_mat, [10, 25, 50, 75, 90], axis=1
     )
 
     real_contrib_arr = np.array(yearly_real_contributions, dtype=np.float64)
@@ -235,10 +238,14 @@ def monte_carlo_projection(
         nominal_invested = float(nom_contrib_arr[y])
         real_invested = float(real_contrib_arr[y])
         p10_r = float(p10_r_arr[y])
+        p25_r = float(p25_r_arr[y])
         p50_r = float(p50_r_arr[y])
+        p75_r = float(p75_r_arr[y])
         p90_r = float(p90_r_arr[y])
         p10_n = float(p10_n_arr[y])
+        p25_n = float(p25_n_arr[y])
         p50_n = float(p50_n_arr[y])
+        p75_n = float(p75_n_arr[y])
         p90_n = float(p90_n_arr[y])
         rows.append(
             {
@@ -247,13 +254,19 @@ def monte_carlo_projection(
                 "invested_real": real_invested,
                 "invested_nominal": nominal_invested,
                 "p10": p10_r,
+                "p25": p25_r,
                 "p50": p50_r,
+                "p75": p75_r,
                 "p90": p90_r,
                 "p10_real": p10_r,
+                "p25_real": p25_r,
                 "p50_real": p50_r,
+                "p75_real": p75_r,
                 "p90_real": p90_r,
                 "p10_nominal": p10_n,
+                "p25_nominal": p25_n,
                 "p50_nominal": p50_n,
+                "p75_nominal": p75_n,
                 "p90_nominal": p90_n,
                 "probability_target": float(prob_target_arr[y]),
                 "probability_loss_real": float(prob_loss_real_arr[y]),
@@ -907,21 +920,13 @@ class FinancialIntelligenceService:
             if str(row_get(row, "linked_account", "") or "").strip()
             and not holding_link_is_valid(row)
         ]
-        monetary_classes = {
-            "depósito",
-            "deposito",
-            "dinheiro",
-            "conta à ordem",
-            "conta a ordem",
-            "cash",
-        }
         unlinked_monetary_holdings = [
             str(
                 row_get(row, "name") or row_get(row, "asset_class") or "Ativo monetário"
             )
             for row in holdings
             if str(row_get(row, "asset_class") or "").strip().casefold()
-            in monetary_classes
+            in MONETARY_ASSET_CLASSES
             and not str(row_get(row, "linked_account", "") or "").strip()
         ]
 
@@ -1012,6 +1017,149 @@ class FinancialIntelligenceService:
                 if value > 0
             ],
         }
+
+    def historical_net_worth_series(
+        self,
+        months: int = 24,
+        as_of: Optional[date] = None,
+    ) -> dict[str, Any]:
+        """Build a chronological net-worth composition series from genuine local snapshots.
+
+        Merges daily ``financial_state_snapshots`` with today's live ``net_worth_snapshot()``
+        (avoiding double-counting linked holdings and never manufacturing synthetic history).
+        """
+        import json
+
+        reference = min(as_of or date.today(), date.today())
+        cutoff = add_months(reference, -max(1, min(120, int(months or 24))))
+        cutoff_iso = cutoff.isoformat()
+        ref_iso = reference.isoformat()
+
+        configured_rows = list(self.repo.financial_accounts())
+        active_account_names = {
+            str(row_get(row, "name") or "Conta principal").strip().casefold()
+            for row in configured_rows
+        }
+        active_account_ids = {
+            str(row_get(row, "stable_id", "") or "").strip()
+            for row in configured_rows
+            if str(row_get(row, "stable_id", "") or "").strip()
+        }
+
+        def _holding_linked(item: dict[str, Any]) -> bool:
+            linked_id = str(item.get("linked_account_id") or "").strip()
+            linked_name = str(item.get("linked_account") or "").strip()
+            return linked_id in active_account_ids or (
+                bool(linked_name) and linked_name.casefold() in active_account_names
+            )
+
+        def _decode_json_list(raw: Any) -> list[dict[str, Any]]:
+            if not raw:
+                return []
+            try:
+                parsed = json.loads(str(raw))
+                return [item for item in parsed if isinstance(item, dict)] if isinstance(parsed, list) else []
+            except (TypeError, ValueError, json.JSONDecodeError):
+                return []
+
+        points_by_day: dict[str, dict[str, Any]] = {}
+        snap_rows = self.repo.q(
+            """
+            SELECT day, holdings_json, liabilities_json, goals_json, cash_balance
+            FROM financial_state_snapshots
+            WHERE day >= ? AND day <= ?
+            ORDER BY day
+            """,
+            (cutoff_iso, ref_iso),
+        )
+        for row in snap_rows:
+            day = str(row_get(row, "day") or "")[:10]
+            if not day:
+                continue
+            cash_raw = safe_float(row_get(row, "cash_balance"))
+            liquid = max(0.0, cash_raw)
+            overdraft = abs(cash_raw) if cash_raw < 0 else 0.0
+            holdings = _decode_json_list(row_get(row, "holdings_json"))
+            liabilities = _decode_json_list(row_get(row, "liabilities_json"))
+            goals = _decode_json_list(row_get(row, "goals_json"))
+
+            inv_total = 0.0
+            for item in holdings:
+                if _holding_linked(item):
+                    continue
+                rate = safe_float(item.get("exchange_rate", 1.0), 1.0)
+                if rate <= 0:
+                    rate = 1.0
+                inv_total += max(0.0, safe_float(item.get("value"))) * rate
+
+            goal_total = sum(max(0.0, safe_float(item.get("saved_amount"))) for item in goals)
+            liab_total = overdraft + sum(
+                max(0.0, safe_float(item.get("balance"))) for item in liabilities
+            )
+            total_assets = liquid + inv_total
+            net_worth = total_assets - liab_total
+            points_by_day[day] = {
+                "date": day,
+                "liquid_assets": round(liquid, 2),
+                "investment_assets": round(inv_total, 2),
+                "goal_assets": round(goal_total, 2),
+                "total_assets": round(total_assets, 2),
+                "total_liabilities": round(liab_total, 2),
+                "net_worth": round(net_worth, 2),
+            }
+
+        # Always anchor the latest live point on the reference date.
+        live = self.net_worth_snapshot(reference)
+        points_by_day[ref_iso] = {
+            "date": ref_iso,
+            "liquid_assets": round(safe_float(live.get("liquid_assets")), 2),
+            "investment_assets": round(safe_float(live.get("investment_assets")), 2),
+            "goal_assets": round(safe_float(live.get("goal_assets")), 2),
+            "total_assets": round(safe_float(live.get("total_assets")), 2),
+            "total_liabilities": round(safe_float(live.get("total_liabilities")), 2),
+            "net_worth": round(safe_float(live.get("net_worth")), 2),
+        }
+
+        rows = [points_by_day[day] for day in sorted(points_by_day)]
+        start_nw = rows[0]["net_worth"] if rows else 0.0
+        end_nw = rows[-1]["net_worth"] if rows else 0.0
+        delta = end_nw - start_nw
+        delta_pct = (delta / abs(start_nw) * 100.0) if abs(start_nw) > 1e-6 else None
+        return {
+            "rows": rows,
+            "point_count": len(rows),
+            "start_date": rows[0]["date"] if rows else ref_iso,
+            "end_date": rows[-1]["date"] if rows else ref_iso,
+            "start_net_worth": start_nw,
+            "end_net_worth": end_nw,
+            "delta": round(delta, 2),
+            "delta_pct": round(delta_pct, 2) if delta_pct is not None else None,
+            "current_snapshot": live,
+        }
+
+    def portfolio_quant_metrics(
+        self,
+        *,
+        benchmark_annual_pct: float = 7.0,
+        benchmark_label: str = "MSCI World (7,0%/ano)",
+        historical_benchmark: HistoricalBenchmark | None = None,
+        inflation_annual_pct: float = 2.5,
+        risk_free_rate_annual_pct: float = 2.5,
+        as_of: Optional[date] = None,
+    ) -> dict[str, Any]:
+        """Compute quantitative portfolio risk & return metrics from local holdings and snapshots."""
+        holdings = list(self.repo.holdings())
+        evolution = list(self.repo.investment_evolution())
+        return build_portfolio_quant_metrics(
+            holdings,
+            evolution,
+            benchmark_annual_pct=benchmark_annual_pct,
+            benchmark_label=benchmark_label,
+            historical_benchmark=historical_benchmark,
+            inflation_annual_pct=inflation_annual_pct,
+            risk_free_rate_annual_pct=risk_free_rate_annual_pct,
+            as_of=as_of or date.today(),
+        )
 
     @staticmethod
     def _month_bounds(month_key: str) -> tuple[date, date]:

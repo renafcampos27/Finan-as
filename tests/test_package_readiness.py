@@ -46,6 +46,8 @@ def test_runtime_and_build_dependencies_match_the_pinned_versions() -> None:
 def test_packaged_runtime_self_test_loads_pages_and_reopens_database(
     tmp_path: Path,
 ) -> None:
+    import sqlite3
+
     from PySide6.QtWidgets import QApplication
 
     qapp = QApplication.instance() or QApplication([])
@@ -59,6 +61,11 @@ def test_packaged_runtime_self_test_loads_pages_and_reopens_database(
     assert report["python"] == platform.python_version()
     assert report["pyside6"] == PySide6.__version__
     assert report["cryptography"] == cryptography.__version__
+    assert report["sqlite"] == sqlite3.sqlite_version
+    assert report["sqlite_source_id"]
+    assert report["functional_checks"]["sqlite_wal_fts"] == {
+        "passed": True, "journal_mode": "wal", "matched_transactions": 6,
+    }
     pdf = report["functional_checks"]["pdf_preview"]
     assert pdf["passed"] is True
     assert pdf["document_pages"] == 1
@@ -70,6 +77,15 @@ def test_packaged_runtime_self_test_loads_pages_and_reopens_database(
     assert {"QtPdf", "QtPdfWidgets"} <= report["bundle_module_paths"].keys()
     assert json.loads(target.read_text(encoding="utf-8")) == report
     qapp.processEvents()
+
+
+def test_candidate_inventory_includes_the_simulation_package() -> None:
+    from scripts.build_validation_candidate import source_inputs
+
+    simulation_package = PROJECT_ROOT / "motores_matematicos_simulacao"
+    simulation_modules = set(simulation_package.glob("*.py"))
+    assert simulation_modules
+    assert simulation_modules <= set(source_inputs(PROJECT_ROOT))
 
 
 def test_build_checks_dependencies_executes_package_and_cleans_work_folders() -> None:
@@ -189,6 +205,9 @@ def test_source_launchers_select_python_314_and_keep_logs_outside_source() -> No
     assert "pyw.exe -3.14" in standard
     assert "py -3.14" in debug
     assert "pyw.exe -3.14" in silent
+    assert standard.index(r".venv\Scripts\pythonw.exe") < standard.index("where pyw.exe")
+    assert debug.index(r".venv\Scripts\python.exe") < debug.index("where py.exe")
+    assert silent.index(r".venv\Scripts\pythonw.exe") < silent.index("where pyw.exe")
     assert "%LOCALAPPDATA%" in silent
     assert 'STATE_ROOT / "logs"' in launcher
     assert 'BASE / "logs"' not in launcher

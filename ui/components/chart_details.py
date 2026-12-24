@@ -17,6 +17,7 @@ from PySide6.QtWidgets import (
     QFrame,
     QHBoxLayout,
     QLabel,
+    QLayout,
     QPushButton,
     QScrollArea,
     QSizePolicy,
@@ -71,6 +72,7 @@ class ChartDetailDialog(QDialog):
         action_label: str = "",
         pin_label: str = "",
         parent: QWidget | None = None,
+        section: QWidget | None = None,
     ) -> None:
         super().__init__(parent)
         self.payload = dict(payload or {})
@@ -88,6 +90,22 @@ class ChartDetailDialog(QDialog):
         root = QVBoxLayout(self)
         root.setContentsMargins(20, 18, 20, 18)
         root.setSpacing(10)
+
+        content = root
+        if section is not None:
+            scroll = QScrollArea()
+            scroll.setObjectName("ChartDetailBodyScroll")
+            scroll.setFrameShape(QFrame.NoFrame)
+            scroll.setWidgetResizable(True)
+            scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+            body = QWidget()
+            body.setObjectName("ChartDetailBody")
+            content = QVBoxLayout(body)
+            content.setContentsMargins(0, 0, 5, 0)
+            content.setSpacing(10)
+            content.setSizeConstraint(QLayout.SizeConstraint.SetMinimumSize)
+            scroll.setWidget(body)
+            root.addWidget(scroll, 1)
 
         header = QHBoxLayout()
         header.setContentsMargins(0, 0, 0, 0)
@@ -126,7 +144,7 @@ class ChartDetailDialog(QDialog):
         title_wrap.addWidget(self.subtitle_label)
         header.addWidget(icon, 0, Qt.AlignTop)
         header.addLayout(title_wrap, 1)
-        root.addLayout(header)
+        content.addLayout(header)
 
         self.explanation_label = QLabel(
             _redact_detail_text(
@@ -140,7 +158,7 @@ class ChartDetailDialog(QDialog):
         self.explanation_label.setObjectName("ChartDetailExplanation")
         self.explanation_label.setTextFormat(Qt.PlainText)
         self.explanation_label.setWordWrap(True)
-        root.addWidget(self.explanation_label)
+        content.addWidget(self.explanation_label)
 
         self.metrics_host = QWidget()
         self.metrics_host.setObjectName("ChartDetailMetrics")
@@ -203,7 +221,7 @@ class ChartDetailDialog(QDialog):
             self.metrics_flow.addWidget(chip)
             self.metric_labels.append(chip)
         self.metrics_host.setVisible(bool(self.metric_labels))
-        root.addWidget(self.metrics_host)
+        content.addWidget(self.metrics_host)
 
         calculation = dict(self.payload.get("calculation") or {})
         self.calculation_host = QFrame()
@@ -236,7 +254,7 @@ class ChartDetailDialog(QDialog):
             calculation_layout.addWidget(detail)
             self.calculation_labels.append(detail)
         self.calculation_host.setVisible(bool(self.calculation_labels))
-        root.addWidget(self.calculation_host)
+        content.addWidget(self.calculation_host)
 
         rows = self._movement_rows()
         self.rows_title = QLabel(
@@ -247,7 +265,7 @@ class ChartDetailDialog(QDialog):
         self.rows_title.setVisible(
             bool(rows) or bool(self.payload.get("show_empty_rows"))
         )
-        root.addWidget(self.rows_title)
+        content.addWidget(self.rows_title)
 
         self.rows_scroll = QScrollArea()
         self.rows_scroll.setObjectName("ChartDetailRowsScroll")
@@ -281,7 +299,10 @@ class ChartDetailDialog(QDialog):
         self.rows_scroll.setVisible(
             bool(rows) or bool(self.payload.get("show_empty_rows"))
         )
-        root.addWidget(self.rows_scroll, 1)
+        content.addWidget(self.rows_scroll, 1 if section is None else 0)
+        if section is not None:
+            content.addWidget(section)
+            content.addStretch(1)
 
         buttons = QHBoxLayout()
         buttons.setContentsMargins(0, 2, 0, 0)
@@ -459,6 +480,10 @@ class ChartDetailDialog(QDialog):
             QDialog#ChartDetailDialog {{
                 background: {surface};
                 color: {text};
+            }}
+            QScrollArea#ChartDetailBodyScroll, QWidget#ChartDetailBody {{
+                background: {surface};
+                border: none;
             }}
             QLabel {{
                 color: {text};

@@ -4,6 +4,7 @@ from __future__ import annotations
 import os
 import sqlite3
 from datetime import date, timedelta
+from types import SimpleNamespace
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
@@ -66,6 +67,7 @@ from ui.components.habit_audit import HabitAuditDialog
 from ui.core.theme import Theme, apply_calendar_theme, apply_tooltip_theme
 from ui.core.tooltips import ReadableToolTipManager
 from ui.models import MovementsTableModel
+from ui.pages.dynamic_analysis import DynamicAnalysisPage
 from ui.pages.movements import MovementHoverCard, MovementsTableView
 from services.investment_projection import build_investment_projection
 from services.financial_intelligence import monte_carlo_projection
@@ -1889,6 +1891,66 @@ def test_score_and_resilience_charts_render_responsively(qapp, width, dark, priv
     assert selected_points and selected_points[0]["month"] == 6
     for chart in (breakdown, trend, scenario):
         chart.close()
+
+
+@pytest.mark.parametrize(
+    ("kind", "second_amount", "expected_total", "expected_weight"),
+    [
+        ("Saldo", -900, "100 €", "52,6%"),
+        ("Saldo", -1_000, "0 €", "50,0%"),
+        ("Saldo", -1_100, "-100 €", "47,6%"),
+        ("Todos", -900, "1 900 €", "52,6%"),
+    ],
+)
+def test_dynamic_analysis_total_preserves_balance_sign(
+    qapp, kind, second_amount, expected_total, expected_weight,
+):
+    repo = SimpleNamespace(
+        setting=lambda _key, default: default,
+        dynamic_grouped=lambda *_args: [
+            {"label": "Conta à ordem", "total": 1_000, "movements": 1},
+            {"label": "Cartão de crédito", "total": second_amount, "movements": 1},
+        ],
+    )
+    page = DynamicAnalysisPage(SimpleNamespace(
+        repo=repo, theme=Theme(dark=True), analytics_service=None,
+        payments_service=None, import_service=None,
+    ))
+    page.kind.setCurrentText(kind)
+    page.refresh()
+
+    total_card = next(
+        card for card in page.findChildren(MetricCard)
+        if card.title_label.text() == "Total"
+    )
+    assert total_card.value_label.text() == expected_total
+    assert page.table.item(0, 3).text() == expected_weight
+    page.close()
+
+
+def test_monte_carlo_redraws_only_when_hovered_year_changes(qapp, monkeypatch):
+    chart = MonteCarloChart(lambda: Theme(dark=True))
+    chart.resize(960, 420)
+    chart.set_data({"rows": [{"year": year} for year in range(1, 11)]})
+    invalidations = []
+    monkeypatch.setattr(chart, "invalidate_cache", lambda: invalidations.append(chart.hover_index))
+
+    def move(x, y):
+        position = QPointF(x, y)
+        chart.mouseMoveEvent(QMouseEvent(
+            QEvent.Type.MouseMove, position, position,
+            Qt.NoButton, Qt.NoButton, Qt.NoModifier,
+        ))
+
+    move(100, 100)
+    move(105, 110)
+    move(450, 110)
+    move(30, 110)
+    move(20, 110)
+    move(450, 110)
+    chart.leaveEvent(QEvent(QEvent.Type.Leave))
+    assert invalidations == [0, 4, None, 4, None]
+    chart.close()
 
 
 @pytest.mark.parametrize("dark", [False, True])

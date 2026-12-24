@@ -9,14 +9,18 @@ Mantém a base de dados e a app clássica intactas; esta é apenas uma camada vi
 from __future__ import annotations
 
 import sqlite3
+from collections import OrderedDict
+from collections.abc import Callable
 from pathlib import Path
-from typing import Any
+from typing import Any, TypeVar
 
 from utils.app_logging import log_exception
 from utils.config import db_path, paths_for_database
 from utils.startup_progress import StartupProgressCallback
 from database.engine import FinanceDB
 from services.account_identity import account_identity_key, clean_account_name
+
+T = TypeVar("T")
 
 
 class BaseRepo:
@@ -49,19 +53,52 @@ class BaseRepo:
                 progress_callback=progress_callback,
             )
 
+    _READ_CACHE_SIZE = 256
+    _read_cache: OrderedDict[Any, Any] | None = None
+    _read_cache_revision: tuple[Any, ...] | None = None
+
+    def _read_revision(self) -> tuple[Any, ...] | None:
+        """Identify the committed data, or None while a write is pending.
+
+        A rollback does not rewind ``total_changes``, so nothing read inside a
+        transaction may be reused.
+        """
+        connection = getattr(self.db, "conn", None)
+        if not isinstance(connection, sqlite3.Connection) or connection.in_transaction:
+            return None
+        return (
+            connection,
+            connection.total_changes - self._layout_writes,
+            int(connection.execute("PRAGMA data_version").fetchone()[0]),
+        )
+
+    def cached_read(self, key: Any, loader: Callable[[], T]) -> T:
+        """Reuse an expensive read until any connection changes the data.
+
+        Callers must not mutate the value they receive.
+        """
+        revision = self._read_revision()
+        if revision is None:
+            return loader()
+        if self._read_cache is None or self._read_cache_revision != revision:
+            self._read_cache = OrderedDict()
+            self._read_cache_revision = revision
+        cache = self._read_cache
+        if key in cache:
+            cache.move_to_end(key)
+            return cache[key]
+        value = loader()
+        if self._read_revision() == revision:
+            cache[key] = value
+            if len(cache) > self._READ_CACHE_SIZE:
+                cache.popitem(last=False)
+        return value
+
     def q(self, sql: str, params: tuple[Any, ...] = ()) -> list[Any]:
         return self.db.query(sql, params)
 
     def q_iter(self, sql: str, params: tuple[Any, ...] = ()) -> Any:
         return self.db.query_iter(sql, params)
-
-    def q_chunks(
-        self,
-        sql: str,
-        params: tuple[Any, ...] = (),
-        chunk_size: int = 1000,
-    ) -> Any:
-        return self.db.query_chunks(sql, params, chunk_size=chunk_size)
 
     def scalar(
         self, sql: str, params: tuple[Any, ...] = (), default: float = 0.0
@@ -98,6 +135,7 @@ class BaseRepo:
         return self.db.enable_incremental_vacuum(backup_path)
 
     def close(self) -> None:
+        self._read_cache = self._read_cache_revision = None
         self.db.prepare_for_shutdown()
 
     def safe_commit(self, context: str = "Database commit failed") -> bool:
@@ -116,12 +154,18 @@ class BaseRepo:
         rows = self.q("SELECT value FROM settings WHERE key=?", (key,))
         return rows[0]["value"] if rows else default
 
+    # Layout persistence can run mid-query. Discount only our own successful
+    # layout rows, never other writes in the same commit or on another connection.
+    _layout_writes: int = 0
+
     def set_setting(self, key: str, value: str) -> None:
         try:
-            self.db.conn.execute(
+            cursor = self.db.conn.execute(
                 "INSERT OR REPLACE INTO settings(key,value) VALUES(?,?)", (key, value)
             )
             self.db.conn.commit()
+            if isinstance(key, str) and key.startswith(("table_columns:", "page_view_state:")):
+                self._layout_writes += int(cursor.rowcount == 1)
         except Exception:
             self.db.conn.rollback()
             raise

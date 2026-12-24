@@ -913,13 +913,6 @@ class BackupCryptoCodec:
             return handle.read(5)
 
     @staticmethod
-    def is_lgbk2(path: Path) -> bool:
-        try:
-            return BackupCryptoCodec.detect_magic(Path(path)) == LGBK2_MAGIC
-        except OSError:
-            return False
-
-    @staticmethod
     def _read_header_length(handle: Any) -> int:
         handle.seek(len(LGBK2_MAGIC) + 1)
         raw_length = handle.read(4)

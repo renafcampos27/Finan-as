@@ -26,6 +26,15 @@ class DashboardCardPlacement:
 
 DASHBOARD_CARD_SPECS = (
     DashboardCardSpec("chart", "show_chart", "chart_card", 99),
+    DashboardCardSpec("donut", "show_donut", "donut_card", 2),
+    DashboardCardSpec("insights", "show_insights", "insights", 1),
+    DashboardCardSpec(
+        "budget_forecast",
+        "show_budget_forecast",
+        "budget_card",
+        2,
+    ),
+    DashboardCardSpec("goals", "show_goals", "goals_card", 1),
     DashboardCardSpec(
         "cashflow_pulse",
         "show_cashflow_pulse",
@@ -46,27 +55,18 @@ DASHBOARD_CARD_SPECS = (
         compact_visible=False,
     ),
     DashboardCardSpec(
-        "budget_forecast",
-        "show_budget_forecast",
-        "budget_card",
-        2,
-    ),
-    DashboardCardSpec(
         "cashflow_calendar",
         "show_cashflow_calendar",
         "cashflow_card",
         99,
         compact_visible=False,
     ),
-    DashboardCardSpec("donut", "show_donut", "donut_card", 2),
     DashboardCardSpec(
         "expense_work_time",
         "show_expense_work_time",
         "expense_work_time_card",
         99,
     ),
-    DashboardCardSpec("goals", "show_goals", "goals_card", 1),
-    DashboardCardSpec("insights", "show_insights", "insights", 1),
     DashboardCardSpec(
         "radar",
         "show_radar",
@@ -265,9 +265,9 @@ def dashboard_grid_spacing(columns: int) -> int:
 def primary_metric_columns(width: int) -> int:
     """Return the responsive column count for the primary 4 KPI dashboard cards."""
     safe_width = max(0, int(width))
-    if safe_width >= 1600:
+    if safe_width >= 1180:
         return 4
-    if safe_width >= 960:
+    if safe_width >= 760:
         return 2
     return 1
 

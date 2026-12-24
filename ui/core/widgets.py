@@ -19,15 +19,25 @@ from utils.qt_runtime import configure_qt_runtime
 configure_qt_runtime()
 
 try:
-    from PySide6.QtCore import QEasingCurve, QLocale, QPoint, QPropertyAnimation, Qt
+    from PySide6.QtCore import (
+        QEasingCurve,
+        QLocale,
+        QPoint,
+        QPropertyAnimation,
+        QRect,
+        QSize,
+        Qt,
+    )
     from PySide6.QtGui import QKeyEvent, QValidator
     from PySide6.QtWidgets import (
         QApplication,
         QCalendarWidget,
         QDateEdit,
         QDialog,
+        QDialogButtonBox,
         QDoubleSpinBox,
         QFrame,
+        QLabel,
         QLayout,
         QLineEdit,
         QScrollArea,
@@ -194,6 +204,10 @@ class OptionalDateEdit(QDateEdit):
 
 
 class LiquidSheetDialog(QDialog):
+    # The sheet is frameless, so the window title is repeated inside it. Forms
+    # that build their own heading turn this off.
+    SHOW_SHEET_TITLE = True
+
     def __init__(self, parent=None, theme_provider=None):
         super().__init__(parent)
         self.theme_provider = theme_provider
@@ -238,7 +252,25 @@ class LiquidSheetDialog(QDialog):
 
         self.main_layout.addWidget(self.overlay)
 
+    def set_action_buttons(self, buttons: QDialogButtonBox) -> None:
+        """Keep the action buttons below the scrolling form, always visible."""
+        for button in buttons.buttons():
+            if buttons.buttonRole(button) == QDialogButtonBox.AcceptRole:
+                button.setObjectName("Primary")
+        self.sheet_layout.addWidget(buttons)
+
     def set_content_layout(self, layout):
+        if self.SHOW_SHEET_TITLE:
+            title = QLabel(self.windowTitle(), self.sheet)
+            title.setObjectName("SectionTitle")
+            title.setWordWrap(True)
+            title.setVisible(bool(self.windowTitle()))
+            self.windowTitleChanged.connect(title.setText)
+            self.windowTitleChanged.connect(
+                lambda text: title.setVisible(bool(text))
+            )
+            self.sheet_layout.addWidget(title)
+            self.sheet_title = title
         # BUG-AUD-C133: wrap the sheet body in a transparent QScrollArea so
         # tall forms keep the action buttons reachable on 768p/HiDPI screens.
         scroll = QScrollArea(self.sheet)
@@ -279,6 +311,28 @@ class LiquidSheetDialog(QDialog):
             anim.stop()
         super().done(r)
 
+    MINIMUM_OWNER_HEIGHT = 320
+
+    @classmethod
+    def _visible_owner_area(cls, owner: QWidget) -> QRect:
+        """Return the part of the owner that is on screen, in global coordinates.
+
+        A page inside the scroll area can be much taller than the window, so
+        covering all of it would push the action buttons off-screen.
+        """
+        window = owner.window()
+        area = QRect(owner.mapToGlobal(QPoint(0, 0)), owner.size())
+        ancestor = owner
+        while ancestor is not window and ancestor.parentWidget() is not None:
+            ancestor = ancestor.parentWidget()
+            area = area.intersected(
+                QRect(ancestor.mapToGlobal(QPoint(0, 0)), ancestor.size())
+            )
+        owner_height = min(owner.height(), cls.MINIMUM_OWNER_HEIGHT)
+        if area.isEmpty() or area.height() < owner_height:
+            area = QRect(window.mapToGlobal(QPoint(0, 0)), window.size())
+        return QRect(area.topLeft(), area.size().expandedTo(QSize(1, 1)))
+
     def showEvent(self, event):
         super().showEvent(event)
         prepare_form_fields(self.sheet)
@@ -290,34 +344,54 @@ class LiquidSheetDialog(QDialog):
             # shift the sheet.  mapToGlobal() yields true top-level
             # coordinates in both cases, including offsets from sticky bars
             # and window frames.
-            parent = self.parent()
-            top_left = parent.mapToGlobal(QPoint(0, 0))
+            area = self._visible_owner_area(self.parent())
             self.setMinimumSize(
-                min(self.minimumWidth(), max(1, parent.width())),
-                min(self.minimumHeight(), max(1, parent.height())),
+                min(self.minimumWidth(), area.width()),
+                min(self.minimumHeight(), area.height()),
             )
-            self.setGeometry(
-                top_left.x(),
-                top_left.y(),
-                max(1, parent.width()),
-                max(1, parent.height()),
-            )
+            self.setGeometry(area)
 
         # Position sheet
         # BUG-AUD-C133: cap the sheet height so tall scrollable forms never
         # push the action buttons off-screen on 768p/HiDPI displays.
         self.sheet.adjustSize()
         self.sheet.setMinimumSize(0, 0)
-        w = min(max(480, self.sheet.width()), max(1, self.width() - 24))
         scroll = getattr(self, "_content_scroll", None)
+        preferred_w = max(480, self.sheet.width())
         preferred_h = self.sheet.height()
+        margins = self.sheet_layout.contentsMargins()
+        # The stylesheet border also takes room inside the sheet.
+        border = self.sheet.size() - self.sheet.contentsRect().size()
+        horizontal = margins.left() + margins.right() + border.width()
+        vertical = margins.top() + margins.bottom() + border.height()
         if scroll is not None:
             scroll.setMinimumHeight(0)
-            margins = self.sheet_layout.contentsMargins()
-            preferred_h = max(
-                preferred_h,
-                scroll.widget().sizeHint().height() + margins.top() + margins.bottom(),
+            # Rows that cannot wrap, such as long checkboxes, widen the sheet
+            # instead of being cut off behind a horizontal scrollbar.
+            preferred_w = max(
+                preferred_w,
+                scroll.widget().minimumSizeHint().width()
+                + scroll.verticalScrollBar().sizeHint().width()
+                + horizontal,
             )
+        w = min(preferred_w, self.sheet.maximumWidth(), max(1, self.width() - 24))
+        if scroll is not None:
+            inner_width = max(1, w - horizontal)
+            fixed_h = 0
+            for index in range(self.sheet_layout.count()):
+                item = self.sheet_layout.itemAt(index)
+                if item.widget() is scroll:
+                    continue
+                fixed_h += self.sheet_layout.spacing() + (
+                    item.heightForWidth(inner_width)
+                    if item.hasHeightForWidth()
+                    else item.sizeHint().height()
+                )
+            content = scroll.widget()
+            content_h = max(
+                content.sizeHint().height(), content.heightForWidth(inner_width)
+            )
+            preferred_h = max(preferred_h, content_h + fixed_h + vertical)
         # A minimum of 320 would overflow a short owner; the body already scrolls.
         max_h = max(1, self.height() - 60)
         h = min(preferred_h, max_h)

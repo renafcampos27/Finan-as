@@ -3,7 +3,45 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Any, Optional
+from typing import Optional
+
+# Initial 50/30/20 groups for the reference categories. A stored group always
+# wins; these apply only while the user has not classified the category.
+DEFAULT_NEED_CATEGORIES: tuple[str, ...] = (
+    "Casa e contas",
+    "Supermercado",
+    "Saúde",
+    "Transporte",
+    "Higiene",
+    "Educação",
+    "Animais",
+)
+DEFAULT_SAVINGS_CATEGORIES: tuple[str, ...] = ("Investimentos",)
+
+# Cash-like holdings: they pay interest (or nothing) and cannot be sold at a
+# capital gain.
+MONETARY_ASSET_CLASSES: frozenset[str] = frozenset(
+    {
+        "depósito",
+        "deposito",
+        "dinheiro",
+        "conta à ordem",
+        "conta a ordem",
+        "cash",
+    }
+)
+
+
+def effective_budget_bucket(name: object, stored: object = "") -> str:
+    """Return the stored 50/30/20 group, or the default for the category."""
+    bucket = str(stored or "").strip()
+    if bucket:
+        return bucket
+    if name in DEFAULT_NEED_CATEGORIES:
+        return "Necessidades"
+    if name in DEFAULT_SAVINGS_CATEGORIES:
+        return "Poupança"
+    return "Desejos"
 
 
 @dataclass(slots=True)
@@ -41,37 +79,6 @@ class Transaction:
 
     def absolute_amount(self) -> float:
         return abs(float(self.amount))
-
-    @classmethod
-    def from_row(cls, row: Any) -> Transaction:
-        """Instantiate Transaction directly from sqlite3.Row or mapping."""
-
-        def _get(k: str, default: Any = "") -> Any:
-            if hasattr(row, "keys"):
-                return row[k] if k in row.keys() else default
-            if isinstance(row, dict):
-                return row.get(k, default)
-            return getattr(row, k, default)
-
-        raw_id = _get("id", None)
-        return cls(
-            id=int(raw_id) if raw_id is not None else None,
-            date=str(_get("date", "")),
-            description=str(_get("description", "")),
-            amount=float(_get("amount", 0.0)),
-            category=str(_get("category", "")),
-            account=str(_get("account", "")),
-            kind=str(_get("kind", "expense")),
-            notes=str(_get("notes", "")),
-            merchant=str(_get("merchant", "")),
-            payment_date=str(_get("payment_date", "")),
-            payment_month=str(_get("payment_month", "")),
-            stable_id=str(_get("stable_id", "")),
-            category_id=str(_get("category_id", "")),
-            account_id=str(_get("account_id", "")),
-            is_reimbursable=bool(_get("is_reimbursable", False)),
-        )
-
 
 @dataclass(slots=True)
 class TransactionSplit:

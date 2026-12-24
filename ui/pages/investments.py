@@ -8,8 +8,11 @@ Mantém a base de dados e a app clássica intactas; esta é apenas uma camada vi
 
 from __future__ import annotations
 
+import json
 import sys
 from datetime import date, timedelta
+from html import escape
+from math import fsum
 from typing import TYPE_CHECKING, Any, Optional
 
 
@@ -19,23 +22,27 @@ configure_qt_runtime()
 
 try:
     from PySide6.QtCore import Qt, QTimer
-    from PySide6.QtGui import QColor
+    from PySide6.QtGui import QAction, QColor
     from PySide6.QtWidgets import (
         QAbstractItemView,
         QComboBox,
         QDialog,
         QDoubleSpinBox,
+        QFileDialog,
         QFrame,
         QGridLayout,
         QHBoxLayout,
         QHeaderView,
         QLabel,
+        QMenu,
         QMessageBox,
         QProgressBar,
         QPushButton,
         QSizePolicy,
         QSlider,
+        QSpinBox,
         QTableWidget,
+        QToolTip,
     )
 except (
     Exception
@@ -45,9 +52,15 @@ except (
     sys.exit(1)
 
 from ui.workers import AsyncTask
+from ui.portfolio_table import HoldingsTable
+from ui.table_amounts import table_eur
+from ui.company_analysis import CompanyAnalysisSection
 from ui.components import (
+    BenchmarkDrawdownChart,
+    DebtPayoffChart,
     DonutChart,
     GlassCard,
+    HistoricalNetWorthChart,
     InvestmentEvolutionChart,
     InvestmentProjectionChart,
     MetricCard,
@@ -65,9 +78,12 @@ from ui.dialogs import (
     PortugueseTaxDialog,
 )
 from services.investment_performance import (
+    HistoricalBenchmark,
+    load_historical_benchmark_csv,
     portfolio_performance_attribution,
 )
 from services.investment_projection import build_financial_independence_outlook
+from services.valuation_provenance import valuation_coverage
 from utils.helpers import (
     APP_TITLE,
     BLUE,
@@ -88,9 +104,13 @@ from utils.helpers import (
     safe_float,
 )
 from utils.app_logging import log_exception
+from utils.company_identity import is_stock_asset_class
 
 if TYPE_CHECKING:
     from main import LiquidFinanceApp
+
+
+_HISTORICAL_BENCHMARK_SETTING = "portfolio_historical_benchmark"
 
 
 class PortfolioPage(BasePage):
@@ -128,54 +148,35 @@ class PortfolioPage(BasePage):
             self._holding_detail_payload,
             action_label="Selecionar investimento",
             action_handler=self._select_holding_item,
+            section_provider=self._company_analysis_section,
         )
-        self.table = QTableWidget(0, 10)
-        self.table.setProperty("columnPersistenceId", "portfolio.holdings")
-        self.table.setHorizontalHeaderLabels(
-            [
-                "ID",
-                "Ativo",
-                "Tipo",
-                "Conta",
-                "Valor atual",
-                "Capital investido",
-                "Comissões",
-                "Ganho líquido",
-                "Rentab. líquida",
-                "Contribuição",
-            ]
-        )
-        self.table.setColumnHidden(0, True)
-        self.table.horizontalHeader().setSectionResizeMode(1, QHeaderView.Stretch)
-        self.table.horizontalHeader().setSectionResizeMode(
-            2, QHeaderView.ResizeToContents
-        )
-        self.table.horizontalHeader().setSectionResizeMode(
-            3, QHeaderView.ResizeToContents
-        )
-        self.table.horizontalHeader().setSectionResizeMode(
-            4, QHeaderView.ResizeToContents
-        )
-        self.table.horizontalHeader().setSectionResizeMode(
-            5, QHeaderView.ResizeToContents
-        )
-        self.table.horizontalHeader().setSectionResizeMode(
-            6, QHeaderView.ResizeToContents
-        )
-        for column in range(7, 10):
-            self.table.horizontalHeader().setSectionResizeMode(
-                column,
-                QHeaderView.ResizeToContents,
-            )
-        self.table.setAlternatingRowColors(True)
-        self.table.setSelectionBehavior(QTableWidget.SelectRows)
-        self.table.verticalHeader().setVisible(False)
-        self.table.setMinimumHeight(250)
+        self.table = HoldingsTable(self.app)
+        details_action = QAction("Ver detalhe do investimento", self.table)
+        details_action.triggered.connect(self._open_selected_holding_detail)
+        self.table.addAction(details_action)
+        self.table.frozen.addAction(details_action)
+        self.table.setContextMenuPolicy(Qt.ContextMenuPolicy.ActionsContextMenu)
 
         self.chart_card = chart_card = GlassCard(
             "Distribuição dos investimentos", strong=True
         )
         chart_card.v.addWidget(self.investment_donut)
+        self.portfolio_concentration = QLabel()
+        self.portfolio_concentration.setObjectName("Subtle")
+        self.portfolio_concentration.setTextFormat(Qt.TextFormat.PlainText)
+        self.portfolio_concentration.setWordWrap(True)
+        self.portfolio_concentration.setToolTip(
+            "Peso no valor atual em EUR dos investimentos registados. "
+            "Registos com o mesmo ticker e bolsa contam em conjunto."
+        )
+        self.portfolio_concentration.hide()
+        chart_card.v.addWidget(self.portfolio_concentration)
+        self.valuation_coverage = QLabel()
+        self.valuation_coverage.setObjectName("Subtle")
+        self.valuation_coverage.setTextFormat(Qt.TextFormat.PlainText)
+        self.valuation_coverage.setWordWrap(True)
+        self.valuation_coverage.setMinimumWidth(0)
+        chart_card.v.addWidget(self.valuation_coverage)
         self.holdings_summary = QLabel()
         self.holdings_summary.setObjectName("Subtle")
         self.holdings_summary.setWordWrap(True)
@@ -183,6 +184,29 @@ class PortfolioPage(BasePage):
             "Ativos · resultado líquido", strong=True
         )
         table_card.v.addWidget(self.holdings_summary)
+        self.received_dividends = QLabel()
+        self.received_dividends.setObjectName("Subtle")
+        self.received_dividends.setWordWrap(True)
+        dividends_shortcut = QPushButton("Ver no Centro Fiscal")
+        dividends_shortcut.setObjectName("Secondary")
+        dividends_shortcut.setAccessibleName("Abrir os dividendos no Centro Fiscal")
+        dividends_shortcut.clicked.connect(lambda: self.open_tax_dialog(initial_tab=3))
+        dividends_row = QHBoxLayout()
+        dividends_row.setSpacing(8)
+        dividends_row.addWidget(self.received_dividends, 1)
+        dividends_row.addWidget(dividends_shortcut)
+        table_card.v.addLayout(dividends_row)
+        self.compact_holdings = QPushButton("Vista compacta")
+        self.compact_holdings.setObjectName("Secondary")
+        self.compact_holdings.setCheckable(True)
+        self.compact_holdings.setChecked(self.table.compact)
+        self.compact_holdings.setAccessibleName("Vista compacta dos investimentos")
+        self.compact_holdings.setToolTip(
+            "Mostrar ativo, valor atual, ganho líquido, rentabilidade e peso. "
+            "Desativa para voltar às colunas da vista completa."
+        )
+        self.compact_holdings.toggled.connect(self.table.switch_layout)
+        table_card.v.addWidget(self.compact_holdings, 0, Qt.AlignRight)
         table_card.v.addWidget(self.table)
 
         self.portfolio_contribution_chart = PortfolioContributionChart(
@@ -214,6 +238,24 @@ class PortfolioPage(BasePage):
         self.net_worth_chart.configure_details(
             self._net_worth_detail_payload,
         )
+        self.historical_net_worth_chart = HistoricalNetWorthChart(
+            lambda: self.app.theme
+        )
+        self._net_worth_view_mode = "auto"
+        nw_view_row = QHBoxLayout()
+        nw_view_row.setContentsMargins(0, 0, 0, 0)
+        nw_view_row.setSpacing(6)
+        self.nw_history_btn = QPushButton("📈 Evolução histórica")
+        self.nw_history_btn.setObjectName("WorkspaceTab")
+        self.nw_history_btn.setCheckable(True)
+        self.nw_history_btn.setCursor(Qt.PointingHandCursor)
+        self.nw_composition_btn = QPushButton("📊 Composição atual")
+        self.nw_composition_btn.setObjectName("WorkspaceTab")
+        self.nw_composition_btn.setCheckable(True)
+        self.nw_composition_btn.setCursor(Qt.PointingHandCursor)
+        nw_view_row.addWidget(self.nw_history_btn)
+        nw_view_row.addWidget(self.nw_composition_btn)
+        nw_view_row.addStretch(1)
         self.net_worth_status = QLabel()
         self.net_worth_status.setWordWrap(True)
         self.net_worth_status.setTextFormat(Qt.RichText)
@@ -243,21 +285,81 @@ class PortfolioPage(BasePage):
         self.liability_table.verticalHeader().setVisible(False)
         self.liability_table.setMinimumHeight(190)
         liability_actions = QHBoxLayout()
+        self.open_debt_optimizer_btn = QPushButton("⚡ Otimizar dívidas && Euribor →")
+        self.open_debt_optimizer_btn.setObjectName("Secondary")
         self.add_liability_btn = QPushButton("+ Nova dívida")
         self.add_liability_btn.setObjectName("CardAction")
         self.edit_liability_btn = QPushButton("Editar dívida")
         self.delete_liability_btn = QPushButton("Eliminar dívida")
+        liability_actions.addWidget(self.open_debt_optimizer_btn)
         liability_actions.addStretch(1)
         liability_actions.addWidget(self.edit_liability_btn)
         liability_actions.addWidget(self.delete_liability_btn)
         liability_actions.addWidget(self.add_liability_btn)
         self.net_worth_card = GlassCard(
-            "💎 Património completo · ativos e passivos", strong=True
+            "💎 Património completo · evolução, ativos e passivos", strong=True
         )
         self.net_worth_card.v.addWidget(self.net_worth_status)
+        self.net_worth_card.v.addLayout(nw_view_row)
+        self.net_worth_card.v.addWidget(self.historical_net_worth_chart)
         self.net_worth_card.v.addWidget(self.net_worth_chart)
         self.net_worth_card.v.addLayout(liability_actions)
         self.net_worth_card.v.addWidget(self.liability_table)
+
+        # Institutional Quantitative Cockpit (XIRR, TWR, Sharpe/Sortino, Drawdown, VaR/CVaR)
+        self.quant_benchmark = QComboBox()
+        for label, rate_pct in (
+            ("MSCI World (7,0%/ano)", 7.0),
+            ("S&P 500 (8,5%/ano)", 8.5),
+            ("Carteira 60/40 (5,5%/ano)", 5.5),
+            ("Conservador (3,5%/ano)", 3.5),
+        ):
+            self.quant_benchmark.addItem(label, rate_pct)
+        self.quant_benchmark.setAccessibleName("Benchmark de comparação da carteira")
+        self.quant_benchmark.setMinimumWidth(260)
+        self.quant_benchmark.setMaximumWidth(320)
+        self.quant_benchmark.setMinimumHeight(40)
+        self.quant_reference_label = QLabel("Taxa de referência simulada")
+        self.quant_reference_label.setBuddy(self.quant_benchmark)
+        self.quant_reference_label.setMinimumHeight(40)
+        benchmark_csv = QPushButton("Histórico por CSV")
+        benchmark_csv.setObjectName("Secondary")
+        benchmark_csv.setToolTip(
+            "CSV com datas AAAA-MM-DD e níveis de um índice de preços em EUR. "
+            "Colunas: date,value,name,currency,return_type,source. "
+            "Usa EUR em currency e price em return_type."
+        )
+        benchmark_menu = QMenu(benchmark_csv)
+        benchmark_menu.addAction("Carregar série CSV…", self._load_benchmark_csv)
+        self.quant_remove_history = benchmark_menu.addAction(
+            "Remover histórico", lambda: self._replace_historical_benchmark(None)
+        )
+        benchmark_csv.setMenu(benchmark_menu)
+        self._quant_history, self._quant_history_active = self._saved_historical_benchmark()
+        self._update_benchmark_options()
+        quant_controls = FlowLayout(margin=0, hspacing=8, vspacing=4)
+        quant_controls.addWidget(self.quant_reference_label)
+        quant_controls.addWidget(self.quant_benchmark)
+        quant_controls.addWidget(benchmark_csv)
+        self.quant_status_label = QLabel()
+        self.quant_status_label.setObjectName("Subtle")
+        self.quant_status_label.setTextFormat(Qt.TextFormat.PlainText)
+        self.quant_status_label.setWordWrap(True)
+        self.quant_metrics_grid = QGridLayout()
+        self.quant_metrics_grid.setSpacing(10)
+        self.register_responsive_grid(
+            self.quant_metrics_grid, max_columns=4, min_column_width=190
+        )
+        self.benchmark_drawdown_chart = BenchmarkDrawdownChart(lambda: self.app.theme)
+        self.quant_cockpit_card = GlassCard(
+            "📐 Cockpit Quantitativo · XIRR, TWR, Benchmark & Drawdown",
+            strong=True,
+        )
+        self.quant_cockpit_card.setProperty("pageCardKey", "portfolio_quant_cockpit")
+        self.quant_cockpit_card.v.addLayout(quant_controls)
+        self.quant_cockpit_card.v.addWidget(self.quant_status_label)
+        self.quant_cockpit_card.v.addLayout(self.quant_metrics_grid)
+        self.quant_cockpit_card.v.addWidget(self.benchmark_drawdown_chart)
 
         self.bridge_period = QComboBox()
         for label, months in (
@@ -396,6 +498,12 @@ class PortfolioPage(BasePage):
         self.projection_fee.setValue(0.0)
         self.projection_fee.setKeyboardTracking(False)
         self.projection_fee.setAccessibleName("Comissão sobre cada novo reforço")
+        self.projection_years = QComboBox()
+        for horizon_years in (1, 3, 5, 10, 15, 20, 30, 50):
+            label = "1 ano" if horizon_years == 1 else f"{horizon_years} anos"
+            self.projection_years.addItem(label, horizon_years)
+        self.projection_years.setCurrentIndex(2)  # 5 anos (default compatível)
+        self.projection_years.setAccessibleName("Horizonte da projeção de investimento")
         self.projection_reset_btn = QPushButton("↺ Repor simulação")
         self.projection_reset_btn.setObjectName("CardAction")
         self.projection_reset_btn.setToolTip("Repõe todos os parâmetros recomendados")
@@ -420,7 +528,9 @@ class PortfolioPage(BasePage):
         projection_controls.addWidget(self.projection_tax, 3, 3)
         projection_controls.addWidget(QLabel("Comissão por reforço"), 4, 0)
         projection_controls.addWidget(self.projection_fee, 4, 1)
-        projection_controls.addWidget(self.projection_reset_btn, 4, 3)
+        projection_controls.addWidget(QLabel("Horizonte"), 4, 2)
+        projection_controls.addWidget(self.projection_years, 4, 3)
+        projection_controls.addWidget(self.projection_reset_btn, 5, 3)
         projection_controls.setColumnStretch(0, 1)
         projection_controls.setColumnStretch(1, 1)
         projection_controls.setColumnStretch(2, 1)
@@ -437,23 +547,23 @@ class PortfolioPage(BasePage):
         self.projection_effort.setAccessibleName(
             "Percentagem do rendimento mensal usada no investimento"
         )
-        projection_controls.addWidget(self.projection_effort_label, 5, 0, 1, 4)
-        projection_controls.addWidget(self.projection_effort, 6, 0, 1, 4)
+        projection_controls.addWidget(self.projection_effort_label, 6, 0, 1, 4)
+        projection_controls.addWidget(self.projection_effort, 7, 0, 1, 4)
 
         self.projection_outcome = QLabel()
         self.projection_outcome.setWordWrap(True)
-        self.projection_outcome.setAccessibleName("Resultado projetado a cinco anos")
-        projection_controls.addWidget(self.projection_outcome, 7, 0, 1, 4)
+        self.projection_outcome.setAccessibleName("Resultado projetado no horizonte selecionado")
+        projection_controls.addWidget(self.projection_outcome, 8, 0, 1, 4)
 
         self.projection_card = GlassCard(
-            "🎚️ Simulador de investimento · 1 a 5 anos", strong=True
+            "🎚️ Simulador de investimento · 1 a 50 anos", strong=True
         )
         self.projection_card.set_confidence_badge(
             "Confiança inicial · a calcular histórico",
             "warning",
         )
         projection_hint = QLabel(
-            "Compara cenários pessimista, base e otimista (±2 p.p.). "
+            "≈ Estimado · Compara cenários pessimista, base e otimista (±2 p.p.). "
             "Separa o capital nominal dos euros de hoje; cada reforço é "
             "corrigido apenas pelo tempo em que esteve investido."
         )
@@ -566,6 +676,147 @@ class PortfolioPage(BasePage):
         self.fire_card.v.addWidget(self.fire_lbl)
         self.fire_card.v.addWidget(self.fire_progress)
 
+        # Debt Payoff Optimizer (Avalanche vs. Snowball) & Portuguese Mortgage (CH) Euribor Shock
+        self._ch_prefilled_from_db = False
+        self.debt_extra_payment = EuroSpinBox()
+        self.debt_extra_payment.setRange(0.0, 50_000.0)
+        self.debt_extra_payment.setDecimals(2)
+        self.debt_extra_payment.setSingleStep(50.0)
+        self.debt_extra_payment.setValue(150.0)
+        self.debt_extra_payment.setSuffix(" €/mês")
+        self.debt_extra_payment.setMinimumHeight(40)
+        self.debt_extra_payment.setMinimumWidth(160)
+        self.debt_extra_payment.setAccessibleName("Reforço mensal extra para amortização de dívidas")
+
+        self.debt_add_shortcut_btn = QPushButton("＋ Nova dívida")
+        self.debt_add_shortcut_btn.setObjectName("Secondary")
+        self.debt_add_shortcut_btn.setMinimumHeight(38)
+
+        debt_ctrl = QHBoxLayout()
+        debt_ctrl.setContentsMargins(0, 0, 0, 0)
+        debt_ctrl.setSpacing(10)
+        debt_ctrl.addWidget(QLabel("Reforço mensal extra:"))
+        debt_ctrl.addWidget(self.debt_extra_payment)
+        debt_ctrl.addStretch(1)
+        debt_ctrl.addWidget(self.debt_add_shortcut_btn)
+
+        self.debt_metrics_grid = QGridLayout()
+        self.debt_metrics_grid.setSpacing(10)
+        self.register_responsive_grid(
+            self.debt_metrics_grid, max_columns=4, min_column_width=190
+        )
+        self.debt_payoff_chart = DebtPayoffChart(lambda: self.app.theme)
+        self.debt_payoff_chart.setMinimumHeight(300)
+        self.debt_order_label = QLabel()
+        self.debt_order_label.setObjectName("Subtle")
+        self.debt_order_label.setWordWrap(True)
+
+        self.debt_optimizer_card = GlassCard(
+            "⚡ Otimizador de Dívidas · Avalanche vs. Bola de Neve",
+            strong=True,
+        )
+        self.debt_optimizer_card.setProperty("pageCardKey", "portfolio_debt_optimizer")
+        self.debt_optimizer_card.v.addLayout(debt_ctrl)
+        self.debt_optimizer_card.v.addLayout(self.debt_metrics_grid)
+        self.debt_optimizer_card.v.addWidget(self.debt_payoff_chart)
+        self.debt_optimizer_card.v.addWidget(self.debt_order_label)
+
+        # Portuguese Mortgage (Crédito Habitação) Euribor Shock + DL 74-A/2017 Early Repayment
+        ch_ctrl = QGridLayout()
+        ch_ctrl.setSpacing(10)
+        self.ch_principal = EuroSpinBox()
+        self.ch_principal.setRange(0.0, 5_000_000.0)
+        self.ch_principal.setDecimals(2)
+        self.ch_principal.setSingleStep(5_000.0)
+        self.ch_principal.setValue(150_000.0)
+        self.ch_principal.setSuffix(" €")
+        self.ch_principal.setMinimumHeight(40)
+
+        self.ch_years = QSpinBox()
+        self.ch_years.setRange(1, 45)
+        self.ch_years.setValue(25)
+        self.ch_years.setSuffix(" anos")
+        self.ch_years.setMinimumHeight(40)
+
+        self.ch_euribor = QDoubleSpinBox()
+        self.ch_euribor.setRange(-0.50, 12.00)
+        self.ch_euribor.setDecimals(2)
+        self.ch_euribor.setSingleStep(0.10)
+        self.ch_euribor.setValue(2.50)
+        self.ch_euribor.setSuffix(" %")
+        self.ch_euribor.setMinimumHeight(40)
+
+        self.ch_spread = QDoubleSpinBox()
+        self.ch_spread.setRange(0.00, 6.00)
+        self.ch_spread.setDecimals(2)
+        self.ch_spread.setSingleStep(0.05)
+        self.ch_spread.setValue(0.85)
+        self.ch_spread.setSuffix(" %")
+        self.ch_spread.setMinimumHeight(40)
+
+        self.ch_amortization = EuroSpinBox()
+        self.ch_amortization.setRange(0.0, 2_000_000.0)
+        self.ch_amortization.setDecimals(2)
+        self.ch_amortization.setSingleStep(1_000.0)
+        self.ch_amortization.setValue(10_000.0)
+        self.ch_amortization.setSuffix(" €")
+        self.ch_amortization.setMinimumHeight(40)
+
+        self.ch_rate_type = QComboBox()
+        self.ch_rate_type.addItem("Taxa Variável (comissão máx. 0,5%)", True)
+        self.ch_rate_type.addItem("Taxa Fixa (comissão máx. 2,0%)", False)
+        self.ch_rate_type.setMinimumHeight(40)
+
+        ch_ctrl.addWidget(QLabel("Capital em dívida (CH):"), 0, 0)
+        ch_ctrl.addWidget(self.ch_principal, 0, 1)
+        ch_ctrl.addWidget(QLabel("Prazo restante:"), 0, 2)
+        ch_ctrl.addWidget(self.ch_years, 0, 3)
+        ch_ctrl.addWidget(QLabel("Euribor atual:"), 0, 4)
+        ch_ctrl.addWidget(self.ch_euribor, 0, 5)
+        ch_ctrl.addWidget(QLabel("Spread:"), 1, 0)
+        ch_ctrl.addWidget(self.ch_spread, 1, 1)
+        ch_ctrl.addWidget(QLabel("Amortização extraordinária:"), 1, 2)
+        ch_ctrl.addWidget(self.ch_amortization, 1, 3)
+        ch_ctrl.addWidget(QLabel("Regime (DL 74-A/2017):"), 1, 4)
+        ch_ctrl.addWidget(self.ch_rate_type, 1, 5)
+
+        self.ch_summary_lbl = QLabel()
+        self.ch_summary_lbl.setWordWrap(True)
+        self.ch_summary_lbl.setTextFormat(Qt.RichText)
+
+        self.ch_shock_table = QTableWidget(0, 6)
+        self.ch_shock_table.setProperty("columnPersistenceId", "portfolio.mortgage_shock")
+        self.ch_shock_table.setHorizontalHeaderLabels(
+            [
+                "Choque Euribor",
+                "Euribor",
+                "TAN Total",
+                "Prestação Mensal",
+                "Impacto Mensal",
+                "Juros Totais Restantes",
+            ]
+        )
+        ch_hdr = self.ch_shock_table.horizontalHeader()
+        ch_hdr.setMinimumSectionSize(115)
+        for col, w in enumerate((145, 115, 115, 165, 165, 200)):
+            self.ch_shock_table.setColumnWidth(col, w)
+        ch_hdr.setStretchLastSection(True)
+        self.ch_shock_table.verticalHeader().setVisible(False)
+        self.ch_shock_table.setAlternatingRowColors(True)
+        self.ch_shock_table.setEditTriggers(QAbstractItemView.NoEditTriggers)
+        self.ch_shock_table.setSelectionBehavior(QAbstractItemView.SelectRows)
+        self.ch_shock_table.setVerticalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.ch_shock_table.setMinimumHeight(255)
+
+        self.mortgage_shock_card = GlassCard(
+            "🏠 Simulador Crédito Habitação PT · Choque Euribor & DL 74-A/2017",
+            strong=True,
+        )
+        self.mortgage_shock_card.setProperty("pageCardKey", "portfolio_mortgage_shock")
+        self.mortgage_shock_card.v.addLayout(ch_ctrl)
+        self.mortgage_shock_card.v.addWidget(self.ch_summary_lbl)
+        self.mortgage_shock_card.v.addWidget(self.ch_shock_table)
+
         self.register_responsive_grid(
             self.summary, max_columns=4, min_column_width=190
         )
@@ -578,11 +829,12 @@ class PortfolioPage(BasePage):
         self.section_buttons: dict[str, QPushButton] = {}
         for sec_key, sec_label in (
             ("portfolio", "💼 Carteira & Património"),
+            ("debt", "💳 Dívidas & CH"),
             ("projections", "🎲 Projeções & Monte Carlo"),
             ("fire", "🔥 Independência FIRE"),
             ("all", "📑 Tudo"),
         ):
-            btn = QPushButton(sec_label)
+            btn = QPushButton(sec_label.replace("&", "&&"))
             btn.setCheckable(True)
             btn.setCursor(Qt.PointingHandCursor)
             btn.setObjectName("WorkspaceTab")
@@ -596,13 +848,21 @@ class PortfolioPage(BasePage):
         grid.setSpacing(16)
         grid.addWidget(self.net_worth_card, 0, 0, 1, 2)
         grid.addWidget(self.net_worth_bridge_card, 1, 0, 1, 2)
-        grid.addWidget(self.chart_card, 2, 0)
-        grid.addWidget(self.table_card, 2, 1)
-        grid.addWidget(self.portfolio_contribution_card, 3, 0, 1, 2)
-        grid.addWidget(self.evolution_card, 4, 0, 1, 2)
-        grid.addWidget(self.projection_card, 5, 0, 1, 2)
-        grid.addWidget(self.monte_carlo_card, 6, 0, 1, 2)
-        grid.addWidget(self.fire_card, 7, 0, 1, 2)
+        grid.addWidget(self.quant_cockpit_card, 2, 0, 1, 2)
+        self.holdings_grid = QGridLayout()
+        self.holdings_grid.setSpacing(16)
+        self.holdings_grid.addWidget(self.chart_card, 0, 0)
+        self.holdings_grid.addWidget(self.table_card, 0, 1)
+        self.holdings_grid.setColumnStretch(0, 1)
+        self.holdings_grid.setColumnStretch(1, 2)
+        grid.addLayout(self.holdings_grid, 3, 0, 1, 2)
+        grid.addWidget(self.portfolio_contribution_card, 4, 0, 1, 2)
+        grid.addWidget(self.evolution_card, 5, 0, 1, 2)
+        grid.addWidget(self.debt_optimizer_card, 6, 0, 1, 2)
+        grid.addWidget(self.mortgage_shock_card, 7, 0, 1, 2)
+        grid.addWidget(self.projection_card, 8, 0, 1, 2)
+        grid.addWidget(self.monte_carlo_card, 9, 0, 1, 2)
+        grid.addWidget(self.fire_card, 10, 0, 1, 2)
         grid.setColumnStretch(0, 1)
         grid.setColumnStretch(1, 2)
 
@@ -622,12 +882,37 @@ class PortfolioPage(BasePage):
         self.close_position_btn.clicked.connect(self.close_selected_position)
         self.delete_btn.clicked.connect(self.delete_selected)
         self.accounts_btn.clicked.connect(self.edit_account_balance)
-        self.tax_btn.clicked.connect(self._open_tax_dialog)
+        self.tax_btn.clicked.connect(lambda: self.open_tax_dialog())
         self.table.itemDoubleClicked.connect(lambda *_: self.edit_selected())
         self.add_liability_btn.clicked.connect(self.add_liability)
         self.edit_liability_btn.clicked.connect(self.edit_liability)
         self.delete_liability_btn.clicked.connect(self.delete_liability)
+        self.open_debt_optimizer_btn.clicked.connect(
+            lambda _checked=False: self._set_portfolio_section("debt")
+        )
+        self.debt_add_shortcut_btn.clicked.connect(self.add_liability)
+        self.debt_extra_payment.valueChanged.connect(
+            lambda _v: self._refresh_debt_optimizer()
+        )
+        for ch_ctrl_widget in (
+            self.ch_principal,
+            self.ch_years,
+            self.ch_euribor,
+            self.ch_spread,
+            self.ch_amortization,
+        ):
+            ch_ctrl_widget.valueChanged.connect(lambda _v: self._refresh_mortgage_shock())
+        self.ch_rate_type.currentIndexChanged.connect(
+            lambda _i: self._refresh_mortgage_shock()
+        )
         self.liability_table.itemDoubleClicked.connect(lambda *_: self.edit_liability())
+        self.nw_history_btn.clicked.connect(
+            lambda _checked=False: self._set_net_worth_view("history")
+        )
+        self.nw_composition_btn.clicked.connect(
+            lambda _checked=False: self._set_net_worth_view("composition")
+        )
+        self.quant_benchmark.currentIndexChanged.connect(self._select_quant_benchmark)
         self.bridge_period.currentIndexChanged.connect(
             lambda _index: self._refresh_net_worth_bridge()
         )
@@ -652,6 +937,9 @@ class PortfolioPage(BasePage):
         self.projection_fee.valueChanged.connect(
             lambda _value: self._update_projection()
         )
+        self.projection_years.currentIndexChanged.connect(
+            lambda _index: self._update_projection()
+        )
         self.projection_reset_btn.clicked.connect(self._reset_projection)
         for control in (
             self.monte_carlo_years,
@@ -668,11 +956,248 @@ class PortfolioPage(BasePage):
                 control.valueChanged.connect(lambda *_: self._schedule_monte_carlo())
         self.refresh()
 
+    def focus_primary_filters(self):
+        self._set_portfolio_section("projections")
+        return super().focus_primary_filters()
+
+    def _set_net_worth_view(self, mode: str, *, auto_points: int | None = None) -> None:
+        if mode == "auto":
+            resolved = "history" if int(auto_points or 0) >= 2 else "composition"
+        else:
+            self._net_worth_view_mode = mode
+            resolved = mode
+        show_history = resolved == "history"
+        self.historical_net_worth_chart.setVisible(show_history)
+        self.net_worth_chart.setVisible(not show_history)
+        for btn, active in (
+            (self.nw_history_btn, show_history),
+            (self.nw_composition_btn, not show_history),
+        ):
+            btn.setChecked(active)
+            btn.setProperty("active", "true" if active else "false")
+            self._repolish(btn)
+
+    def _saved_historical_benchmark(self) -> tuple[HistoricalBenchmark | None, bool]:
+        value = self.repo.setting(_HISTORICAL_BENCHMARK_SETTING, "")
+        if not value:
+            return None, False
+        try:
+            data = json.loads(value)
+            if not isinstance(data, dict) or not isinstance(data.get("series"), str):
+                raise ValueError("Invalid saved benchmark")
+            return HistoricalBenchmark.from_setting(data["series"]), data.get("active") is True
+        except (ValueError, RecursionError) as exc:
+            log_exception("PortfolioPage._saved_historical_benchmark", exc)
+            return None, False
+
+    def _save_historical_benchmark(
+        self, benchmark: HistoricalBenchmark | None, active: bool
+    ) -> None:
+        value = (
+            json.dumps({"series": benchmark.to_setting(), "active": active})
+            if benchmark is not None
+            else ""
+        )
+        self.repo.set_setting(_HISTORICAL_BENCHMARK_SETTING, value)
+
+    def _update_benchmark_options(self) -> None:
+        blocked = self.quant_benchmark.blockSignals(True)
+        try:
+            history_index = self.quant_benchmark.findData("historical")
+            has_history = self._quant_history is not None
+            if has_history and history_index < 0:
+                self.quant_benchmark.addItem("Índice histórico por CSV", "historical")
+                history_index = self.quant_benchmark.count() - 1
+            elif not has_history and history_index >= 0:
+                was_selected = self.quant_benchmark.currentIndex() == history_index
+                self.quant_benchmark.removeItem(history_index)
+                if was_selected:
+                    self.quant_benchmark.setCurrentIndex(0)
+            if self._quant_history_active:
+                self.quant_benchmark.setCurrentIndex(history_index)
+            elif self.quant_benchmark.currentData() == "historical":
+                self.quant_benchmark.setCurrentIndex(0)
+            self.quant_remove_history.setEnabled(has_history)
+        finally:
+            self.quant_benchmark.blockSignals(blocked)
+
+    def _select_quant_benchmark(self, _index: int) -> None:
+        active = self.quant_benchmark.currentData() == "historical"
+        if active != self._quant_history_active:
+            try:
+                self._save_historical_benchmark(self._quant_history, active)
+            except Exception as exc:
+                QMessageBox.warning(self, APP_TITLE, f"Não foi possível guardar a referência: {exc}")
+                self._update_benchmark_options()
+                return
+            self._quant_history_active = active
+        self._refresh_quant_cockpit()
+
+    def _replace_historical_benchmark(self, benchmark: HistoricalBenchmark | None) -> None:
+        active = benchmark is not None
+        try:
+            self._save_historical_benchmark(benchmark, active)
+        except Exception as exc:
+            QMessageBox.warning(self, APP_TITLE, f"Não foi possível guardar a referência: {exc}")
+            return
+        self._quant_history = benchmark
+        self._quant_history_active = active
+        self._update_benchmark_options()
+        self._refresh_quant_cockpit()
+
+    def _load_benchmark_csv(self) -> None:
+        path, _ = QFileDialog.getOpenFileName(
+            self, "Carregar série histórica do benchmark", "", "CSV (*.csv)"
+        )
+        if not path:
+            return
+        try:
+            benchmark = load_historical_benchmark_csv(path)
+        except OSError:
+            QMessageBox.warning(self, APP_TITLE, "Não foi possível ler o ficheiro CSV.")
+            return
+        except ValueError as exc:
+            QMessageBox.warning(self, APP_TITLE, f"Não foi possível carregar a série: {exc}")
+            return
+        self._replace_historical_benchmark(benchmark)
+
+    def _refresh_quant_cockpit(self) -> None:
+        if not self.should_compute_card(self.quant_cockpit_card):
+            return
+        history = self._quant_history if self._quant_history_active else None
+        privacy = bool(getattr(self.app.theme, "privacy", False))
+        bench_rate = safe_float(self.quant_benchmark.currentData(), 7.0)
+        bench_label = f"Simulada · {self.quant_benchmark.currentText()}"
+        self.quant_reference_label.setText(
+            "Referência histórica" if history is not None else "Taxa de referência simulada"
+        )
+        quant = self.analytics_service.portfolio_quant_metrics(
+            benchmark_annual_pct=bench_rate,
+            benchmark_label=bench_label,
+            historical_benchmark=history,
+        )
+        self._quant_metrics = dict(quant)
+        self.benchmark_drawdown_chart.set_data(
+            dict(quant, benchmark_label="Referência histórica")
+            if privacy and history is not None else quant
+        )
+        status = [str(quant.get("status_note") or "")]
+        if history is not None:
+            status.append(str(quant.get("benchmark_status") or ""))
+            if not privacy:
+                status.append(f"{history.name} · Fonte: {history.source}")
+        self.quant_status_label.setText("\n".join(filter(None, status)))
+
+        while self.quant_metrics_grid.count():
+            item = self.quant_metrics_grid.takeAt(0)
+            widget = item.widget() if item is not None else None
+            if widget is not None:
+                widget.hide()
+                widget.setParent(None)
+                widget.deleteLater()
+
+        xirr_val = quant.get("xirr_pct")
+        twr_val = quant.get("twrr_pct")
+        cagr_val = quant.get("cagr_pct")
+        sharpe_val = quant.get("sharpe_ratio")
+        sortino_val = quant.get("sortino_ratio")
+        calmar_val = quant.get("calmar_ratio")
+        max_dd = safe_float(quant.get("max_drawdown_pct"))
+        var_val = quant.get("var_95_pct")
+        cvar_val = quant.get("cvar_95_pct")
+        alpha_val = quant.get("alpha_vs_benchmark_pp")
+
+        def _fmt_ratio(val: Any) -> str:
+            if val is None:
+                return "N/D"
+            if privacy:
+                return "•••"
+            return f"{safe_float(val):.2f}".replace(".", ",")
+
+        def _fmt_signed_pct(val: Any) -> str:
+            if val is None:
+                return "N/D"
+            if privacy:
+                return "•••%"
+            num = safe_float(val)
+            prefix = "+" if num > 0 else ""
+            return f"{prefix}{num:.1f}%".replace(".", ",")
+
+        xirr_main = _fmt_signed_pct(xirr_val) if xirr_val is not None else _fmt_signed_pct(twr_val)
+        xirr_title = "XIRR (Ponderado €)" if xirr_val is not None else "TWR (Ponderado Tempo)"
+        xirr_sub = (
+            f"TWR {_fmt_signed_pct(twr_val)}"
+            + (f" · CAGR {_fmt_signed_pct(cagr_val)}" if cagr_val is not None else "")
+            if xirr_val is not None
+            else (
+                f"Alpha vs bench: {_fmt_signed_pct(alpha_val)}"
+                if alpha_val is not None
+                else "Regista datas de aquisição para XIRR"
+            )
+        )
+        sharpe_sub = (
+            f"Sortino {_fmt_ratio(sortino_val)} · Calmar {_fmt_ratio(calmar_val)}"
+            if sharpe_val is not None
+            else "Ativo após variação entre snapshots"
+        )
+        dd_sub = (
+            f"Pico {quant.get('drawdown_peak_date') or '—'} → Fundo {quant.get('drawdown_trough_date') or '—'}"
+            if max_dd > 0.0
+            else "Sem recuos face ao pico registados"
+        )
+        var_text = (
+            f"−{safe_float(var_val):.1f}%".replace(".", ",")
+            if var_val is not None and not privacy
+            else ("•••%" if var_val is not None else "N/D")
+        )
+        cvar_sub = (
+            f"CVaR (Expected Shortfall): {'•••%' if privacy else f'−{safe_float(cvar_val):.1f}%'.replace('.', ',')}"
+            if cvar_val is not None
+            else "Requer ≥5 snapshots com variação"
+        )
+
+        quant_cards = [
+            MetricCard(
+                xirr_title,
+                xirr_main,
+                xirr_sub,
+                GREEN if safe_float(xirr_val if xirr_val is not None else twr_val) >= 0 else RED,
+                "⚡",
+            ),
+            MetricCard(
+                "Sharpe Ratio",
+                _fmt_ratio(sharpe_val),
+                sharpe_sub,
+                GREEN if safe_float(sharpe_val) >= 1.0 else (BLUE if sharpe_val is not None else ORANGE),
+                "⚖️",
+            ),
+            MetricCard(
+                "Max Drawdown",
+                "•••%" if privacy else f"−{abs(max_dd):.1f}%".replace(".", ","),
+                dd_sub,
+                RED if max_dd >= 15.0 else (ORANGE if max_dd > 0.0 else GREEN),
+                "📉",
+            ),
+            MetricCard(
+                "VaR 95% (Cornish-Fisher)",
+                var_text,
+                cvar_sub,
+                ORANGE if var_val is not None else BLUE,
+                "🛡️",
+            ),
+        ]
+        for idx, card in enumerate(quant_cards):
+            self.quant_metrics_grid.addWidget(card, 0, idx)
+        self.reflow_responsive_grid(self.quant_metrics_grid)
+
     def clear_summary(self):
         while self.summary.count():
             item = self.summary.takeAt(0)
-            if item.widget():
-                item.widget().deleteLater()
+            widget = item.widget() if item is not None else None
+            if widget is not None:
+                widget.hide()
+                widget.setParent(None)
+                widget.deleteLater()
 
     def _refresh_net_worth_bridge(self) -> None:
         if not self.should_compute_card(self.net_worth_bridge_card):
@@ -781,12 +1306,187 @@ class PortfolioPage(BasePage):
             "metrics": metrics,
         }
 
-    def _open_tax_dialog(self) -> None:
-        dialog = PortugueseTaxDialog(self.repo, self)
+    def _open_tax_dialog(self, initial_tab: int = 0) -> None:
+        dialog = PortugueseTaxDialog(self.repo, self, initial_tab=initial_tab)
         try:
             dialog.exec()
         finally:
             dialog.deleteLater()
+
+    def open_tax_dialog(self, initial_tab: int = 0) -> None:
+        self._open_tax_dialog(initial_tab=initial_tab)
+        self._refresh_received_dividends()
+
+    def _refresh_received_dividends(self) -> None:
+        today = date.today()
+        start = date(today.year, 1, 1).isoformat()
+        end = today.isoformat()
+        rows = self.repo.dividends(fiscal_year=today.year)
+        gross = fsum(
+            safe_float(row_get(row, "gross_amount_eur"))
+            for row in rows
+            if start <= str(row_get(row, "payment_date")) <= end
+        )
+        self.received_dividends.setText(
+            "Dividendos recebidos este ano · "
+            f"{eur(gross, self.app.theme.privacy)} brutos"
+        )
+
+    def _refresh_debt_optimizer(self, liabilities: list[Any] | None = None) -> None:
+        from services.debt_optimizer import (
+            compare_avalanche_vs_snowball,
+            debts_from_liability_rows,
+        )
+
+        rows = list(liabilities) if liabilities is not None else list(self.repo.liabilities())
+        debts = debts_from_liability_rows(rows)
+        comp = compare_avalanche_vs_snowball(
+            debts,
+            extra_monthly_payment=self.debt_extra_payment.value(),
+        )
+        self._debt_comparison = comp
+        self.debt_payoff_chart.set_data(comp)
+
+        while self.debt_metrics_grid.count():
+            item = self.debt_metrics_grid.takeAt(0)
+            widget = item.widget() if item is not None else None
+            if widget is not None:
+                widget.hide()
+                widget.setParent(None)
+                widget.deleteLater()
+
+        privacy = bool(getattr(self.app.theme, "privacy", False))
+        av = comp["avalanche"]
+        sn = comp["snowball"]
+        if not debts:
+            cards = (
+                ("Dívidas ativas", "0", "sem passivos registados", GREEN, "✅"),
+                ("Estratégia", "Avalanche", "ataca juro mais alto primeiro", BLUE, "⚡"),
+                ("Reforço simulado", eur(self.debt_extra_payment.value(), privacy), "ajustável acima", PURPLE, "💶"),
+                ("Poupança de juros", eur(0.0, privacy), "adiciona dívidas para simular", ORANGE, "📉"),
+            )
+            self.debt_order_label.setText(
+                "Regista os teus créditos (habitação, automóvel, cartões) em «＋ Nova dívida» "
+                "para simular o calendário de liquidação Avalanche vs. Bola de Neve."
+            )
+        else:
+            months_saved = int(comp["months_saved_vs_baseline"])
+            int_saved = safe_float(comp["interest_saved_vs_baseline"])
+            int_vs_sn = safe_float(comp["interest_saved_vs_snowball"])
+            cards = (
+                (
+                    "Livre de dívidas (Avalanche)",
+                    f"{av.months_to_free} meses",
+                    f"previsão {av.payoff_date[:7]} · poupa {months_saved}m vs. mínimo",
+                    GREEN,
+                    "🏁",
+                ),
+                (
+                    "Juros poupados vs. mínimo",
+                    eur(int_saved, privacy),
+                    f"vs. Bola de Neve: {eur(int_vs_sn, privacy)}",
+                    GREEN if int_saved > 0 else BLUE,
+                    "💰",
+                ),
+                (
+                    "Juros totais (Avalanche)",
+                    eur(av.total_interest_paid, privacy),
+                    f"Bola de Neve: {eur(sn.total_interest_paid, privacy)}",
+                    ORANGE,
+                    "📊",
+                ),
+                (
+                    "Estratégia recomendada",
+                    str(comp["recommended_strategy"]).split("(")[0].strip(),
+                    f"{len(debts)} crédito(s) · total {eur(av.starting_balance, privacy)}",
+                    BLUE,
+                    "⚡",
+                ),
+            )
+            order_steps = "  →  ".join(
+                f"{idx + 1}.º {'Dívida' if privacy else item['name']} (Mês {item['month']})"
+                for idx, item in enumerate(av.payoff_order[:6])
+            )
+            self.debt_order_label.setText(
+                f"Ordem ótima (Avalanche): {order_steps}."
+                if order_steps
+                else "A simulação excedeu 480 meses; aumenta o reforço mensal para acelerar a amortização."
+            )
+        for idx, m in enumerate(cards):
+            self.debt_metrics_grid.addWidget(MetricCard(*m), 0, idx)
+        self.reflow_responsive_grid(self.debt_metrics_grid)
+
+        # Auto-prefill Portuguese Mortgage simulator once from a Crédito Habitação liability if present
+        if not self._ch_prefilled_from_db:
+            for d in debts:
+                if "habita" in d.liability_type.casefold() or "casa" in d.name.casefold() or "hipotec" in d.name.casefold():
+                    self._ch_prefilled_from_db = True
+                    b1 = self.ch_principal.blockSignals(True)
+                    self.ch_principal.setValue(d.balance)
+                    self.ch_principal.blockSignals(b1)
+                    if d.annual_interest_pct > 0.5:
+                        b2 = self.ch_euribor.blockSignals(True)
+                        self.ch_euribor.setValue(max(0.0, d.annual_interest_pct - self.ch_spread.value()))
+                        self.ch_euribor.blockSignals(b2)
+                    break
+
+    def _refresh_mortgage_shock(self) -> None:
+        from services.debt_optimizer import simulate_portuguese_mortgage_euribor_shock
+
+        res = simulate_portuguese_mortgage_euribor_shock(
+            principal=self.ch_principal.value(),
+            remaining_years=self.ch_years.value(),
+            current_euribor_pct=self.ch_euribor.value(),
+            spread_pct=self.ch_spread.value(),
+            early_amortization_eur=self.ch_amortization.value(),
+            is_variable_rate=bool(self.ch_rate_type.currentData()),
+        )
+        self._mortgage_shock = res
+        privacy = bool(getattr(self.app.theme, "privacy", False))
+        self.ch_summary_lbl.setText(
+            f"<b>Prestação atual (TAN {res['base_tan_pct']:.2f}%):</b> {eur(res['base_monthly_payment'], privacy)}/mês  ·  "
+            f"<b>Após amortizar {eur(res['early_amortization_eur'], privacy)}:</b> "
+            f"{eur(res['monthly_payment_after_amort'], privacy)}/mês "
+            f"(−{eur(res['monthly_relief_eur'], privacy)}/mês)<br>"
+            f"<b>Comissão DL 74-A/2017 ({res['early_amortization_fee_pct']:.1f}%):</b> "
+            f"{eur(res['early_amortization_fee_eur'], privacy)}  ·  "
+            f"<b>Poupança líquida de juros:</b> <span style='color:{GREEN}; font-weight:700;'>"
+            f"{eur(res['net_interest_saved_eur'], privacy)}</span>."
+        )
+        rows = list(res["shock_rows"])
+        self.ch_shock_table.setRowCount(len(rows))
+        for idx, row in enumerate(rows):
+            delta_str = (
+                "••••• €"
+                if privacy
+                else (
+                    "0,00 €"
+                    if abs(row.delta_monthly) < 0.01
+                    else (f"+{eur(row.delta_monthly)}" if row.delta_monthly > 0 else eur(row.delta_monthly))
+                )
+            )
+            vals = [
+                row.label,
+                f"{row.euribor_pct:.2f}%".replace(".", ","),
+                f"{row.tan_pct:.2f}%".replace(".", ","),
+                eur(row.monthly_payment, privacy),
+                delta_str,
+                eur(row.total_interest_remaining, privacy),
+            ]
+            for col, val in enumerate(vals):
+                item = QTableWidgetItem(val)
+                if col >= 1:
+                    item.setTextAlignment(Qt.AlignRight | Qt.AlignVCenter)
+                if col == 4 and not privacy:
+                    if row.delta_monthly > 0.01:
+                        item.setForeground(QColor(RED))
+                    elif row.delta_monthly < -0.01:
+                        item.setForeground(QColor(GREEN))
+                self.ch_shock_table.setItem(idx, col, item)
+            self.ch_shock_table.setRowHeight(idx, 34)
+        total_h = self.ch_shock_table.horizontalHeader().height() + 34 * len(rows) + 10
+        self.ch_shock_table.setMinimumHeight(max(220, total_h))
+        self.ch_shock_table.setMaximumHeight(max(240, total_h + 12))
 
     @staticmethod
     def _rgba(color_value: str, alpha: int) -> str:
@@ -862,6 +1562,7 @@ class PortfolioPage(BasePage):
             self.projection_inflation,
             self.projection_tax,
             self.projection_fee,
+            self.projection_years,
         )
         previous = [widget.blockSignals(True) for widget in widgets]
         try:
@@ -879,6 +1580,7 @@ class PortfolioPage(BasePage):
             self.projection_inflation.setValue(2.0)
             self.projection_tax.setValue(28.0)
             self.projection_fee.setValue(0.0)
+            self.projection_years.setCurrentIndex(2)
             self.projection_amount_title.setText("Reforço mensal pretendido")
         finally:
             for widget, blocked in zip(widgets, previous):
@@ -916,6 +1618,7 @@ class PortfolioPage(BasePage):
             self.projection_inflation,
             self.projection_tax,
             self.projection_fee,
+            self.projection_years,
         ):
             input_widget.setStyleSheet(input_style)
         self.projection_effort_label.setStyleSheet(
@@ -1044,10 +1747,11 @@ class PortfolioPage(BasePage):
         amount = float(self.projection_slider.value())
         annual_rate = self.projection_rate.value()
         mode = self._projection_mode()
+        horizon_years = int(self.projection_years.currentData() or 5)
         projection = self.analytics_service.investment_projection(
             amount,
             annual_rate,
-            5,
+            horizon_years,
             mode=mode,
             initial_capital=self.projection_initial.value(),
             inflation_pct=self.projection_inflation.value(),
@@ -1222,15 +1926,34 @@ class PortfolioPage(BasePage):
             "Não foi possível calcular a simulação Monte Carlo."
         )
 
+    def _reflow_cards(self) -> None:
+        # Keep the distribution and holdings together. A narrow table must
+        # still have room for the pinned name and a complete monetary amount.
+        grid = self.holdings_grid
+        columns = self._responsive_column_count(
+            2, max(470, self.fontMetrics().height() * 26), 16
+        )
+        stacked = columns == 1
+        position = (1, 0) if stacked else (0, 1)
+        if grid.getItemPosition(grid.indexOf(self.table_card))[:2] != position:
+            grid.removeWidget(self.table_card)
+            grid.addWidget(self.table_card, *position)
+            grid.setColumnStretch(1, 0 if stacked else 2)
+
     def _portfolio_section_groups(self) -> dict[str, tuple[GlassCard, ...]]:
         return {
             "portfolio": (
                 self.net_worth_card,
                 self.net_worth_bridge_card,
+                self.quant_cockpit_card,
                 self.chart_card,
                 self.table_card,
                 self.portfolio_contribution_card,
                 self.evolution_card,
+            ),
+            "debt": (
+                self.debt_optimizer_card,
+                self.mortgage_shock_card,
             ),
             "projections": (
                 self.projection_card,
@@ -1266,14 +1989,71 @@ class PortfolioPage(BasePage):
             btn.setProperty("active", "true" if is_active else "false")
             self._repolish(btn)
         self._apply_portfolio_section_visibility()
+        if persist and section_key in ("portfolio", "all") and not getattr(self, "_quant_metrics", None):
+            self._refresh_quant_cockpit()
 
     def apply_card_preferences(self) -> None:
         super().apply_card_preferences()
         if hasattr(self, "section_buttons"):
             self._apply_portfolio_section_visibility()
 
+    def update_export_privacy_labels(self) -> None:
+        super().update_export_privacy_labels()
+        # Inactive pages refresh lazily. Mask provenance before the next navigation.
+        if self.app.theme.privacy and hasattr(self, "valuation_coverage"):
+            QToolTip.hideText()
+            if self.app.stack.currentWidget() is not self:
+                # The frozen viewport shares this model. Drop both private
+                # text and numeric sort roles until the lazy page refresh.
+                self.table.setRowCount(0)
+            self.valuation_coverage.setText("Avaliações · dados ocultos")
+            self.valuation_coverage.setToolTip("")
+            self.valuation_coverage.setAccessibleDescription("")
+            for index in range(self.summary.count()):
+                card = self.summary.itemAt(index).widget()
+                if card is not None:
+                    card.setToolTip("")
+                    card.setAccessibleDescription("")
+
+    def _refresh_portfolio_concentration(self, positions: list[dict[str, Any]]) -> None:
+        if self.app.theme.privacy:
+            self.portfolio_concentration.setText("Concentração da carteira · dados ocultos")
+            self.portfolio_concentration.show()
+            return
+
+        grouped: dict[int | tuple[str, str], tuple[str, float]] = {}
+        for position in positions:
+            value = safe_float(position["value"])
+            if value <= 0:
+                continue
+            company = self._holding_company_identities.get(position["entity_id"])
+            key = company or position["id"]
+            previous = grouped.get(key)
+            if previous is not None and company is not None:
+                grouped[key] = (" · ".join(company), previous[1] + value)
+            else:
+                grouped[key] = (position["label"], value)
+
+        if not grouped:
+            self.portfolio_concentration.clear()
+            self.portfolio_concentration.hide()
+            return
+
+        ordered = sorted(grouped.values(), key=lambda entry: entry[1], reverse=True)
+        total = fsum(value for _, value in ordered)
+        label, largest = ordered[0]
+        summary = f"Maior posição · {label} ({percent(largest / total * 100)})"
+        leading = ordered[:3]
+        if len(leading) > 1:
+            weight = fsum(value for _, value in leading) / total * 100
+            summary += f"\n{len(leading)} maiores posições · {percent(weight)}"
+        self.portfolio_concentration.setText(summary)
+        self.portfolio_concentration.show()
+
     def refresh(self):
         rows = self.repo.holdings()
+        valuations = self.repo.holding_valuations() if rows else {}
+        self._holding_company_identities = self.repo.holding_company_identities() if rows else {}
         self._holding_rows = list(rows)
         self._holdings_by_id = {
             int(row_get(row, "id") or 0): row
@@ -1341,8 +2121,11 @@ class PortfolioPage(BasePage):
                 "↕",
             ),
         ]
+        summary_cards = []
         for i, m in enumerate(cards):
-            self.summary.addWidget(MetricCard(*m), 0, i)
+            card = MetricCard(*m)
+            summary_cards.append(card)
+            self.summary.addWidget(card, 0, i)
         self.reflow_responsive_grid(self.summary)
 
         # Financial independence uses up to 12 complete observed months. The
@@ -1464,6 +2247,13 @@ class PortfolioPage(BasePage):
                     }
                 )
         self.investment_donut.set_data(donut_data)
+        self._refresh_portfolio_concentration(donut_data)
+        coverage, explanation = valuation_coverage(
+            donut_data, valuations, today=date.today(), privacy=self.app.theme.privacy
+        )
+        self.valuation_coverage.setText(coverage)
+        self.valuation_coverage.setToolTip(explanation)
+        self.valuation_coverage.setAccessibleDescription(explanation)
         fee_impact = safe_float(performance.get("fee_impact_pp"))
         fee_impact_text = (
             "••• p.p."
@@ -1488,11 +2278,37 @@ class PortfolioPage(BasePage):
             f"📊 Cobertura do custo de aquisição: {percent(performance_coverage, self.app.theme.privacy)} · "
             f"{performance_text}"
         )
+        self._refresh_received_dividends()
         self.portfolio_contribution_chart.set_data(performance)
         self.net_worth_chart.set_data(net_worth)
+        hist_nw = self.analytics_service.historical_net_worth_series(24)
+        self.historical_net_worth_chart.set_data(hist_nw)
+        if self._net_worth_view_mode == "auto":
+            self._set_net_worth_view("auto", auto_points=int(hist_nw.get("point_count") or 0))
+        else:
+            self._set_net_worth_view(self._net_worth_view_mode)
         quality = dict(net_worth.get("data_quality") or {})
         unknown_count = len(quality.get("unknown_accounts") or [])
         linked_count = len(quality.get("linked_holdings") or [])
+        if not self.app.theme.privacy:
+            account_count = len(net_worth.get("account_rows") or [])
+            reference = f"Cálculo em {date.today():%d/%m/%Y} · registos locais"
+            balances = (
+                f"{account_count - unknown_count}/{account_count} contas com saldo de referência."
+                if account_count else "Sem contas registadas."
+            )
+            assets = (
+                f"{balances} Ativos ligados a contas contam apenas na conta.\n"
+                f"Distribuição dos investimentos · {coverage}"
+            )
+            debt = "Dívidas registadas e saldos negativos das contas."
+            for card, info in zip(summary_cards, (
+                f"{assets}\n{debt}", assets, debt,
+                f"Custo de aquisição conhecido · {percent(performance_coverage)}\n{coverage}",
+            )):
+                hint = f"{reference}\n{info}"
+                card.setToolTip(hint)
+                card.setAccessibleDescription(hint)
         self.net_worth_status.setText(
             f"<b>Liquidez:</b> {eur(net_worth.get('liquid_assets', 0), self.app.theme.privacy)} · "
             f"<b>Investimentos:</b> {eur(net_worth.get('investment_assets', 0), self.app.theme.privacy)} · "
@@ -1524,6 +2340,9 @@ class PortfolioPage(BasePage):
                     item.setForeground(QColor(RED))
                 self.liability_table.setItem(liability_row, column, item)
         self._refresh_net_worth_bridge()
+        self._refresh_quant_cockpit()
+        self._refresh_debt_optimizer(liabilities)
+        self._refresh_mortgage_shock()
         evolution_rows = self.repo.investment_evolution()
         self._monte_carlo_history_points = len(evolution_rows)
         def _rate_val(item: Any) -> float:
@@ -1538,10 +2357,16 @@ class PortfolioPage(BasePage):
             for row in rows
             if safe_float(row_get(row, "value")) > 0
         ]
-        self.investment_evolution.set_data(evolution_rows, gross_ret)
+        self.investment_evolution.set_data(
+            evolution_rows,
+            ret if performance_available else gross_ret,
+        )
         self._refresh_projection_context()
         self._update_projection()
 
+        previous_id = self.selected_id()
+        portfolio_value = fsum(item["value"] for item in donut_data)
+        privacy = self.app.theme.privacy
         self.table.clearContents()
         self.table.setRowCount(len(rows))
         for row, r in enumerate(rows):
@@ -1555,38 +2380,66 @@ class PortfolioPage(BasePage):
             val_eur = safe_float(attribution.get("current_value", safe_float(r["value"]) * rate))
             cost_eur = safe_float(attribution.get("cost_basis", safe_float(r["cost_basis"]) * rate))
             fees_eur = safe_float(attribution.get("fees", safe_float(row_get(r, "fees")) * rate))
+            weight = 100 * max(0.0, val_eur) / portfolio_value if portfolio_value > 0 else None
+            return_label = percent(row_return, privacy)
+            if not privacy and row_return > 0 and return_label != percent(0):
+                return_label = "+" + return_label
             vals = [
                 r["id"],
                 "Dados ocultos" if self.app.theme.privacy else r["name"],
                 "Dados ocultos" if self.app.theme.privacy else r["asset_class"],
                 "Dados ocultos" if self.app.theme.privacy else r["account"],
-                eur(val_eur, self.app.theme.privacy),
-                eur(cost_eur, self.app.theme.privacy)
-                if row_available
-                else "N/D",
-                eur(fees_eur, self.app.theme.privacy),
-                eur(row_gain, self.app.theme.privacy) if row_available else "N/D",
-                percent(row_return, self.app.theme.privacy) if row_available else "N/D",
+                table_eur(val_eur, privacy),
+                table_eur(cost_eur, privacy) if row_available else "N/D",
+                table_eur(fees_eur, privacy),
+                table_eur(row_gain, privacy, signed=True) if row_available else "N/D",
+                return_label if row_available else "N/D",
                 (
                     "••• p.p."
                     if self.app.theme.privacy
-                    else f"{contribution:+.1f} p.p.".replace(".", ",")
+                    else f"{contribution:+.1f}".replace(".", ",") + " p.p."
                 )
                 if row_available
                 else "N/D",
+                percent(weight, privacy) if weight is not None else "N/D",
             ]
+            measures = (val_eur, cost_eur, fees_eur, row_gain, row_return, contribution, weight)
             for col, val in enumerate(vals):
                 item = QTableWidgetItem(str(val))
                 if col >= 4:
                     item.setTextAlignment(Qt.AlignRight | Qt.AlignVCenter)
-                if col in (7, 8, 9) and row_available:
-                    item.setForeground(QColor(GREEN if row_gain >= 0 else RED))
-                if col == 4 and curr != "EUR":
-                    # BUG-AUD-C100: Mask financial balances in tooltips under Privacy Mode
-                    privacy_active = bool(getattr(getattr(self.app, "theme", None), "privacy", False))
-                    val_str = "••••" if privacy_active else f"{safe_float(r['value']):,.2f}"
-                    item.setToolTip(f"{val_str} {curr} (câmbio: {rate:.4f})")
+                    if not privacy and val != "N/D":
+                        item.set_sort_value(measures[col - 4])
+                if col in (7, 8, 9) and row_available and row_gain and not privacy:
+                    item.setForeground(QColor(self.app.theme.positive if row_gain > 0 else self.app.theme.negative))
+                if col == 1 and not privacy:
+                    item.setToolTip(escape(str(val)))
+                if col == 4:
+                    source, as_of = valuations.get(
+                        str(row_get(r, "stable_id") or ""), ("manual", "")
+                    )
+                    origin = "Valor do extrato" if source == "statement" else "Valor manual"
+                    if as_of:
+                        stamp = (
+                            "data oculta" if self.app.theme.privacy
+                            else date.fromisoformat(as_of).strftime("%d/%m/%Y")
+                        )
+                    else:
+                        stamp = "data desconhecida"
+                    tooltip = f"{origin} · {stamp}"
+                    if curr != "EUR":
+                        val_str = (
+                            "••••" if self.app.theme.privacy
+                            else f"{safe_float(r['value']):,.2f}"
+                        )
+                        fx = "••••" if self.app.theme.privacy else f"{rate:.4f}"
+                        tooltip += f"\n{val_str} {curr} (câmbio: {fx})"
+                    item.setToolTip(tooltip)
+                    item.setData(Qt.ItemDataRole.AccessibleDescriptionRole, tooltip)
                 self.table.setItem(row, col, item)
+        self.table.fit_content(self.page_density)
+        if previous_id is not None:
+            self._select_id(previous_id)
 
     def selected_id(self) -> Optional[int]:
         row = self.table.currentRow()
@@ -1597,6 +2450,24 @@ class PortfolioPage(BasePage):
             return int(item.text()) if item else None
         except (AttributeError, TypeError, ValueError):
             return None
+
+    def _open_selected_holding_detail(self) -> None:
+        holding = getattr(self, "_holdings_by_id", {}).get(self.selected_id())
+        if holding is not None:
+            self.investment_donut.open_detail({
+                "id": row_get(holding, "id"),
+                "entity_id": row_get(holding, "stable_id"),
+                "label": row_get(holding, "name"),
+            })
+
+    def _company_analysis_section(self, item: dict) -> CompanyAnalysisSection | None:
+        if self.app.theme.privacy:
+            return None
+        holding = self._holdings_by_id.get(int(item.get("id") or 0))
+        if holding is None or not is_stock_asset_class(row_get(holding, "asset_class")):
+            return None
+        identity = self._holding_company_identities.get(str(row_get(holding, "stable_id") or ""))
+        return CompanyAnalysisSection(self.repo, identity, str(row_get(holding, "name") or ""))
 
     def _holding_detail_payload(self, item: dict) -> dict:
         name = str(item.get("label") or item.get("name") or "Investimento")
@@ -1717,7 +2588,7 @@ class PortfolioPage(BasePage):
                 {
                     "label": "Contribuição",
                     "value": (
-                        f"{contribution:+.1f} p.p.".replace(".", ",")
+                        f"{contribution:+.1f}".replace(".", ",") + " p.p."
                         if performance_available
                         else "N/D"
                     ),
@@ -1837,7 +2708,7 @@ class PortfolioPage(BasePage):
                 {
                     "label": "Contribuição total",
                     "value": (
-                        f"{contribution:+.1f} p.p.".replace(".", ",")
+                        f"{contribution:+.1f}".replace(".", ",") + " p.p."
                         if performance_available
                         else "N/D"
                     ),
@@ -1952,6 +2823,10 @@ class PortfolioPage(BasePage):
                     exchange_rate=data["exchange_rate"],
                     acquisition_date=data.get("acquisition_date", ""),
                     jurisdiction=data.get("jurisdiction", "PT"),
+                    valuation_source=data.get("valuation_source"),
+                    valuation_date=data.get("valuation_date", ""),
+                    company_ticker=data.get("company_ticker"),
+                    company_exchange=data.get("company_exchange"),
                 )
                 self.app.notify_data_changed("Investimento adicionado.")
             except Exception as exc:
@@ -2002,6 +2877,10 @@ class PortfolioPage(BasePage):
                     exchange_rate=data["exchange_rate"],
                     acquisition_date=data.get("acquisition_date", ""),
                     jurisdiction=data.get("jurisdiction", "PT"),
+                    valuation_source=data.get("valuation_source"),
+                    valuation_date=data.get("valuation_date", ""),
+                    company_ticker=data.get("company_ticker"),
+                    company_exchange=data.get("company_exchange"),
                 )
                 self.app.notify_data_changed("Investimento atualizado.")
                 self._select_id(hid)

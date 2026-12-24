@@ -178,7 +178,7 @@ class DataManagementPage(BasePage):
         )
         maintenance_hint.setObjectName("Subtle")
         maintenance_hint.setWordWrap(True)
-        self.optimize_btn = QPushButton("⚡ Otimizar & Compactar Base de Dados")
+        self.optimize_btn = QPushButton("⚡ Otimizar && Compactar Base de Dados")
         self.optimize_btn.setObjectName("Primary")
         self.optimize_btn.clicked.connect(self._optimize_database)
 

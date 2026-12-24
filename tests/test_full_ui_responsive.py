@@ -449,7 +449,7 @@ def _exercise_full_app_state(tmp_path, monkeypatch, visual_state):
             assert hasattr(portfolio, "liability_table")
             assert hasattr(budgets, "smart_budget_table")
             assert budgets.smart_budget_table.objectName() == "SmartBudgetTable"
-            assert window.repo.setting("smart_budget_columns_v303", "0") == "1"
+            assert window.repo.setting("smart_budget_columns_v500", "0") == "1"
             assert hasattr(reports, "period_comparison_chart")
             assert len(reports.period_comparison_chart.rows) == len(
                 window.repo.categories("expense")
@@ -635,6 +635,12 @@ def _exercise_full_app_state(tmp_path, monkeypatch, visual_state):
                 for table in managed_tables
                 for column in range(table.model().columnCount())
             )
+            # The pinned first column of the portfolio mirrors the holdings
+            # table, which is the one that owns and saves the layout.
+            pinned = portfolio.table.frozen
+            assert pinned in excluded_tables
+            assert not bool(pinned.property("columnPersistenceRegistered"))
+            excluded_tables.remove(pinned)
             assert excluded_tables
             assert all(
                 table.objectName() == "qt_calendar_calendarview"
@@ -1003,7 +1009,10 @@ def _exercise_full_app_state(tmp_path, monkeypatch, visual_state):
             assert budgets.smart_budget_table.verticalScrollBar().maximum() == 0
             smart_header = budgets.smart_budget_table.horizontalHeader()
             assert smart_header.offset() == 0
-            assert smart_header.sectionSize(0) >= 170
+            # Widths follow the content: category names must not be cut.
+            assert smart_header.sectionSize(0) >= min(
+                170, budgets.smart_budget_table.sizeHintForColumn(0)
+            )
             assert budgets.smart_budget_table.geometry().left() >= 0
             window.stack.setCurrentWidget(simulations)
             simulations.refresh()

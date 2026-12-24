@@ -37,6 +37,20 @@ from ui.components.charts.operational import (
     DataQualityTrendChart,
     RecurringCommitmentsTimelineChart,
 )
+from ui.components.charts.fire_lab import (
+    CompoundInterestChart,
+    CrisisBacktestChart,
+    FireTrajectoryChart,
+    SwrSensitivityHeatmapChart,
+)
+from ui.components.charts.fiscal_debt import (
+    DebtPayoffChart,
+    EfaturaProgressChart,
+)
+from ui.components.charts.quant_portfolio import (
+    BenchmarkDrawdownChart,
+    HistoricalNetWorthChart,
+)
 from ui.components.charts.waterfall import CashFlowWaterfallChart
 from ui.components.charts.wealth_bridge import NetWorthBridgeChart
 
@@ -72,6 +86,14 @@ def test_all_standard_charts_have_safe_bottom_margins():
         (RecurringCommitmentsTimelineChart(tp), 48),
         (CashFlowWaterfallChart(tp), 48),
         (NetWorthBridgeChart(tp), 48),
+        (HistoricalNetWorthChart(tp), 48),
+        (BenchmarkDrawdownChart(tp), 48),
+        (FireTrajectoryChart(tp), 48),
+        (SwrSensitivityHeatmapChart(tp), 48),
+        (CrisisBacktestChart(tp), 48),
+        (CompoundInterestChart(tp), 48),
+        (EfaturaProgressChart(tp), 48),
+        (DebtPayoffChart(tp), 48),
         (HeatmapChart(tp), 20),
     ]
 

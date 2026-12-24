@@ -108,6 +108,7 @@ def test_package_self_test_requires_real_operations(tmp_path):
     expected = {
         "numpy_simulation",
         "numpy_health",
+        "sqlite_wal_fts",
         "lgbk1_roundtrip",
         "lgbk2_roundtrip",
         "window_open_close",

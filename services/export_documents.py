@@ -129,17 +129,20 @@ def build_movements_pdf_html(
 
     for row in movement_rows:
         amount = safe_float(row_get(row, "amount"))
+        original = ""
+        if row_get(row, "split_contribution"):
+            original = "<br>Original " + _html_text(eur(row_get(row, "original_amount"), privacy))
         amount_color = "#334155" if privacy else "#15803d" if amount >= 0 else "#dc2626"
         parts.extend(
             [
                 "<tr>",
-                f"<td>{_html_text(row_get(row, 'date'))}</td>",
+                f"<td>{_html_text(row_get(row, 'financial_date') or row_get(row, 'date'))}</td>",
                 f"<td>{_html_text(privacy_export_cell(row_get(row, 'description'), 'description', privacy))}</td>",
                 f"<td>{_html_text(privacy_export_cell(row_get(row, 'category'), 'category', privacy, mask_categories=True))}</td>",
                 f"<td>{_html_text(privacy_export_cell(row_get(row, 'account'), 'account', privacy))}</td>",
                 (
                     f"<td class='amount' style='color:{amount_color};'>"
-                    f"{_html_text(eur(amount, privacy))}</td>"
+                    f"{_html_text(eur(amount, privacy))}{original}</td>"
                 ),
                 "</tr>",
             ]

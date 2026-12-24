@@ -10,6 +10,7 @@ from importlib import import_module
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
+    from .bill_calendar import BillCalendarWidget
     from .buttons import ChipButton
     from .cards import (
         Background,
@@ -23,20 +24,27 @@ if TYPE_CHECKING:
     from .charts import (
         BalanceChart,
         BarChart,
+        BenchmarkDrawdownChart,
         BudgetForecastChart,
         BudgetVarianceHeatmapChart,
         CashFlowWaterfallChart,
         CashRunwayProbabilityChart,
         CashflowTimelineChart,
         CategoryForecastAccuracyChart,
+        CompoundInterestChart,
+        CrisisBacktestChart,
         CumulativeCashflowChart,
         DataQualityTrendChart,
+        DebtPayoffChart,
         DonutChart,
+        EfaturaProgressChart,
+        FireTrajectoryChart,
         FixedCommitmentsChart,
         ForecastAccuracyChart,
         ForecastErrorCausesChart,
         HabitImpactChart,
         HabitPlanTrackingChart,
+        HistoricalNetWorthChart,
         InvestmentEvolutionChart,
         InvestmentProjectionChart,
         MerchantParetoChart,
@@ -55,6 +63,7 @@ if TYPE_CHECKING:
         SpendingSeasonalityChart,
         StableChart,
         StackedExpenseChart,
+        SwrSensitivityHeatmapChart,
     )
     from .decision_briefing import DecisionBriefingCard, DecisionPriorityRow
     from .expense_work_time import ExpenseWorkTimeCard
@@ -63,6 +72,7 @@ if TYPE_CHECKING:
     from .progress import CompactProgressPill, ProgressPill
 
 _LAZY_EXPORTS: dict[str, tuple[str, str]] = {
+    "BillCalendarWidget": (".bill_calendar", "BillCalendarWidget"),
     "ChipButton": (".buttons", "ChipButton"),
     "Background": (".cards", "Background"),
     "CompactMetricRow": (".cards", "CompactMetricRow"),
@@ -106,6 +116,14 @@ _LAZY_EXPORTS: dict[str, tuple[str, str]] = {
     "InvestmentEvolutionChart": (".charts.investment", "InvestmentEvolutionChart"),
     "InvestmentProjectionChart": (".charts.investment", "InvestmentProjectionChart"),
     "PortfolioContributionChart": (".charts.investment", "PortfolioContributionChart"),
+    "BenchmarkDrawdownChart": (".charts.quant_portfolio", "BenchmarkDrawdownChart"),
+    "HistoricalNetWorthChart": (".charts.quant_portfolio", "HistoricalNetWorthChart"),
+    "CompoundInterestChart": (".charts.fire_lab", "CompoundInterestChart"),
+    "CrisisBacktestChart": (".charts.fire_lab", "CrisisBacktestChart"),
+    "FireTrajectoryChart": (".charts.fire_lab", "FireTrajectoryChart"),
+    "SwrSensitivityHeatmapChart": (".charts.fire_lab", "SwrSensitivityHeatmapChart"),
+    "DebtPayoffChart": (".charts.fiscal_debt", "DebtPayoffChart"),
+    "EfaturaProgressChart": (".charts.fiscal_debt", "EfaturaProgressChart"),
     "MonteCarloChart": (".charts.advanced", "MonteCarloChart"),
     "NetWorthChart": (".charts.advanced", "NetWorthChart"),
     "PeriodComparisonChart": (".charts.advanced", "PeriodComparisonChart"),
@@ -134,6 +152,7 @@ __all__ = [
     "GlassCard",
     "MetricCard",
     "SubtleSectionPanel",
+    "BillCalendarWidget",
     "ChipButton",
     "ChartDetailDialog",
     "ProgressPill",
@@ -159,6 +178,14 @@ __all__ = [
     "InvestmentEvolutionChart",
     "InvestmentProjectionChart",
     "PortfolioContributionChart",
+    "BenchmarkDrawdownChart",
+    "HistoricalNetWorthChart",
+    "CompoundInterestChart",
+    "CrisisBacktestChart",
+    "FireTrajectoryChart",
+    "SwrSensitivityHeatmapChart",
+    "DebtPayoffChart",
+    "EfaturaProgressChart",
     "MonteCarloChart",
     "NetWorthChart",
     "NetWorthBridgeChart",

@@ -101,7 +101,7 @@ def test_supported_product_predecessors_upgrade_without_financial_rewrite(
         ).fetchone()[0]
         plan = migration_dry_run(before)
         assert [row["version"] for row in plan["pending_migrations"]] == list(
-            range(version + 1, 33)
+            range(version + 1, FinanceDB.CURRENT_SCHEMA_VERSION + 1)
         )
         assert (
             before.execute("SELECT MAX(version) FROM schema_migrations").fetchone()[0]
@@ -109,7 +109,7 @@ def test_supported_product_predecessors_upgrade_without_financial_rewrite(
         )
     upgraded = FinanceDB(path)
     try:
-        assert upgraded.schema_version() == 32
+        assert upgraded.schema_version() == 34
         assert [
             tuple(row)
             for row in upgraded.query(
@@ -153,7 +153,7 @@ def test_product_migration_interruption_retains_source_then_reopens(
         ).fetchone()
     reopened = FinanceDB(path)
     try:
-        assert reopened.schema_version() == 32
+        assert reopened.schema_version() == 34
         assert reopened.scalar("SELECT SUM(amount) FROM transactions") == -12.34
     finally:
         reopened.conn.close()

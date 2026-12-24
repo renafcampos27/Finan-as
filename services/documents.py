@@ -395,14 +395,6 @@ class DocumentService:
         )
 
     @classmethod
-    def requires_external_open_warning(cls, path: Path) -> bool:
-        return Path(path).suffix.casefold() in cls.ACTIVE_WARNING_EXTENSIONS
-
-    @classmethod
-    def supports_internal_preview(cls, path: Path) -> bool:
-        return Path(path).suffix.casefold() in cls.INTERNAL_PREVIEW_EXTENSIONS
-
-    @classmethod
     def _validate_office_container(cls, path: Path, expected_root: str) -> None:
         try:
             with zipfile.ZipFile(path, "r") as archive:
@@ -821,15 +813,6 @@ class DocumentService:
             )
         except OSError as exc:
             log_exception("Failed to remove empty transaction attachment folder", exc)
-        return removed
-
-    def remove_transaction_files(self, transaction_id: int) -> int:
-        stored_paths = [
-            str(row["stored_path"] or "")
-            for row in self.repo.transaction_attachments(int(transaction_id))
-        ]
-        removed = self._remove_managed_paths(int(transaction_id), stored_paths)
-        self.invalidate_audit_cache()
         return removed
 
     def delete_transaction(self, transaction_id: int) -> int:

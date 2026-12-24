@@ -39,9 +39,22 @@ from services.habit_personalization import (
     build_goal_impact,
     normalise_habit_audit_rules,
 )
+from motores_matematicos_simulacao import (
+    HISTORICAL_CRISES,
+    CrisisDrawdownManager,
+    run_timing_backtest_with_series,
+)
 from services.habit_plans import build_habit_plan_payload, scenario_plan_values
 from services.fire import FirePlanningEngine
-from ui.components import GlassCard, HabitImpactChart, MetricCard, SubtleSectionPanel
+from ui.components import (
+    CrisisBacktestChart,
+    FireTrajectoryChart,
+    GlassCard,
+    HabitImpactChart,
+    MetricCard,
+    SubtleSectionPanel,
+    SwrSensitivityHeatmapChart,
+)
 from ui.components.habit_audit import HabitAuditDialog
 from ui.components.habit_plans import HabitPlanDialog, HabitPlansCard
 from ui.core import (
@@ -52,7 +65,17 @@ from ui.core import (
     clear_layout_recursive,
 )
 from ui.core.smart_table import SmartTableWidgetItem as QTableWidgetItem
-from utils.helpers import BLUE, GREEN, ORANGE, PURPLE, eur, percent, safe_float
+from utils.helpers import (
+    BLUE,
+    GREEN,
+    ORANGE,
+    PURPLE,
+    RED,
+    TEAL,
+    eur,
+    percent,
+    safe_float,
+)
 from utils.app_logging import log_exception
 
 
@@ -89,7 +112,7 @@ class HabitSimulationsPage(BasePage):
         saved = self._saved_state()
         self._current_view = (
             str(saved.get("view") or "simulate")
-            if str(saved.get("view") or "simulate") in {"simulate", "plans"}
+            if str(saved.get("view") or "simulate") in {"simulate", "plans", "fire", "crisis"}
             else "simulate"
         )
         self._habit_audit_rules = self._saved_audit_rules()
@@ -128,7 +151,16 @@ class HabitSimulationsPage(BasePage):
         self.fire_view_btn.setCheckable(True)
         self.fire_view_btn.setProperty("viewKey", "fire")
         self.fire_view_btn.setObjectName("Secondary")
-        for button in (self.simulate_view_btn, self.plans_view_btn, self.fire_view_btn):
+        self.crisis_view_btn = QPushButton("⚡ Backtest de Crises")
+        self.crisis_view_btn.setCheckable(True)
+        self.crisis_view_btn.setProperty("viewKey", "crisis")
+        self.crisis_view_btn.setObjectName("Secondary")
+        for button in (
+            self.simulate_view_btn,
+            self.plans_view_btn,
+            self.fire_view_btn,
+            self.crisis_view_btn,
+        ):
             self.view_group.addButton(button)
             view_layout.addWidget(button)
         view_layout.addStretch(1)
@@ -643,26 +675,21 @@ class HabitSimulationsPage(BasePage):
         self.body.addWidget(self.plans_card)
 
         # -------------------------------------------------------------
-        # FIRE Planning Card
+        # FIRE Planning Card (Visual Lab 2.0)
         # -------------------------------------------------------------
         self.fire_card = GlassCard(
-            "🔥 Planeador de Independência Financeira (FIRE) & Guardrails Guyton-Klinger",
+            "🔥 Laboratório FIRE · 5 Marcos, Guardrails Guyton-Klinger & Stress SRR",
             strong=True,
             accent="#FF9500",
         )
         self.fire_card.setProperty("pageCardKey", "fire_planning")
         fire_intro = QLabel(
-            "Modela a tua data de independência financeira (FIRE), calcula os marcos de despesas "
-            "(Lean, Standard, Fat, Coast), testa a resiliência a quedas de mercado nos primeiros anos "
-            "e simula a taxa de levantamento dinâmico com regras de Guyton-Klinger."
+            "Modela os 5 marcos FIRE (Coast, Barista, Lean, Standard e Fat), analisa a matriz "
+            "de sensibilidade SWR e compara visualmente 30 anos de levantamentos sob crises históricas."
         )
         fire_intro.setObjectName("Subtle")
         fire_intro.setWordWrap(True)
         self.fire_card.v.addWidget(fire_intro)
-
-        fire_form = QGridLayout()
-        fire_form.setHorizontalSpacing(14)
-        fire_form.setVerticalSpacing(8)
 
         self.fire_capital_spin = EuroSpinBox(self)
         self.fire_capital_spin.setRange(0.0, 50_000_000.0)
@@ -692,53 +719,182 @@ class HabitSimulationsPage(BasePage):
         self.fire_swr_spin.setValue(4.0)
         self.fire_swr_spin.setSuffix(" %/ano")
 
-        fire_form.addWidget(QLabel("Capital Investido Atual:"), 0, 0)
-        fire_form.addWidget(self.fire_capital_spin, 0, 1)
-        fire_form.addWidget(QLabel("Despesa Anual Pretendida:"), 0, 2)
-        fire_form.addWidget(self.fire_expenses_spin, 0, 3)
+        self.fire_scenario_combo = QComboBox(self)
+        for label, key in (
+            ("Todos os cenários", "all"),
+            ("Guyton-Klinger (Dinâmico)", "guyton_klinger"),
+            ("Dot-com (2000)", "dotcom_2000"),
+            ("Crise 2008 (GFC)", "gfc_2008"),
+            ("Estagflação (1973)", "stagflation_1973"),
+            ("Estável (Base)", "baseline_steady"),
+        ):
+            self.fire_scenario_combo.addItem(label, key)
 
-        fire_form.addWidget(QLabel("Poupança Anual Prevista:"), 1, 0)
-        fire_form.addWidget(self.fire_savings_spin, 1, 1)
-        fire_form.addWidget(QLabel("Retorno Real Anual (%):"), 1, 2)
-        fire_form.addWidget(self.fire_growth_spin, 1, 3)
-
-        fire_form.addWidget(QLabel("Taxa Segura de Retirada (SWR):"), 2, 0)
-        fire_form.addWidget(self.fire_swr_spin, 2, 1)
-
+        fire_form = QGridLayout()
+        fire_form.setContentsMargins(0, 0, 0, 0)
+        fire_form.setHorizontalSpacing(10)
+        fire_form.setVerticalSpacing(6)
+        fire_inputs = [
+            ("Capital atual", self.fire_capital_spin),
+            ("Despesa anual", self.fire_expenses_spin),
+            ("Poupança anual", self.fire_savings_spin),
+            ("Retorno real", self.fire_growth_spin),
+            ("Taxa SWR", self.fire_swr_spin),
+            ("Cenário em foco", self.fire_scenario_combo),
+        ]
+        for idx, (caption_text, control) in enumerate(fire_inputs):
+            control.setMinimumHeight(40)
+            control.setMinimumWidth(0)
+            group = QWidget(self.fire_card)
+            gl = QVBoxLayout(group)
+            gl.setContentsMargins(0, 0, 0, 0)
+            gl.setSpacing(3)
+            lbl = QLabel(caption_text)
+            lbl.setObjectName("Subtle")
+            gl.addWidget(lbl)
+            gl.addWidget(control)
+            fire_form.addWidget(group, idx // 3, idx % 3)
+        self.register_responsive_grid(fire_form, max_columns=3, min_column_width=230)
         self.fire_card.v.addLayout(fire_form)
 
-        # Milestones grid
+        # Milestones grid (5 milestones: Coast, Barista, Lean, Standard, Fat)
         self.fire_milestones_grid = QGridLayout()
         self.fire_milestones_grid.setContentsMargins(0, 0, 0, 0)
         self.fire_milestones_grid.setSpacing(8)
         self.fire_card.v.addLayout(self.fire_milestones_grid)
         self.register_responsive_grid(
-            self.fire_milestones_grid, max_columns=4, min_column_width=180
+            self.fire_milestones_grid, max_columns=5, min_column_width=165
         )
 
-        # GK Guardrails flat recessed panel (avoids GlassCard inside GlassCard)
-        self.fire_gk_card = SubtleSectionPanel(
-            "🛡️ Guardrails Dinâmicos de Guyton-Klinger",
-            tone="accent",
-            parent=self.fire_card,
-        )
-        self.fire_gk_label = QLabel()
-        self.fire_gk_label.setWordWrap(True)
-        self.fire_gk_card.v.addWidget(self.fire_gk_label)
-        self.fire_card.v.addWidget(self.fire_gk_card)
-
-        # SRR Stress Test flat recessed panel
+        # SRR Stress Test & 30-Year Trajectory Panel (SubtleSectionPanel preserved)
         self.fire_srr_card = SubtleSectionPanel(
-            "💥 Stress Test: Risco de Sequência de Retornos (SRR - 30 anos)",
+            "💥 Trajetórias FIRE a 30 anos · Guyton-Klinger vs. Crises SRR",
             tone="warning",
             parent=self.fire_card,
         )
+        self.fire_trajectory_chart = FireTrajectoryChart(lambda: self.app.theme)
         self.fire_srr_label = QLabel()
         self.fire_srr_label.setWordWrap(True)
+        self.fire_srr_card.v.addWidget(self.fire_trajectory_chart)
         self.fire_srr_card.v.addWidget(self.fire_srr_label)
         self.fire_card.v.addWidget(self.fire_srr_card)
 
+        # GK Guardrails & SWR Sensitivity Matrix Panel (SubtleSectionPanel preserved)
+        self.fire_gk_card = SubtleSectionPanel(
+            "🛡️ Matriz de Sensibilidade SWR & Guardrails Dinâmicos de Guyton-Klinger",
+            tone="accent",
+            parent=self.fire_card,
+        )
+        self.swr_heatmap_chart = SwrSensitivityHeatmapChart(lambda: self.app.theme)
+        self.fire_gk_label = QLabel()
+        self.fire_gk_label.setWordWrap(True)
+        self.fire_gk_card.v.addWidget(self.swr_heatmap_chart)
+        self.fire_gk_card.v.addWidget(self.fire_gk_label)
+        self.fire_card.v.addWidget(self.fire_gk_card)
+
         self.body.addWidget(self.fire_card)
+
+        # -------------------------------------------------------------
+        # Crisis Backtester & Dry Powder Ladder Card
+        # -------------------------------------------------------------
+        self.crisis_card = GlassCard(
+            "⚡ Backtest de Crises Históricas & Escada de Liquidez (Crisis Alpha)",
+            strong=True,
+            accent="#FF3B30",
+        )
+        self.crisis_card.setProperty("pageCardKey", "crisis_backtester")
+        crisis_intro = QLabel(
+            "Compara 4 estratégias reais de entrada em mercado em queda (Lump Sum, Static DCA 24m, "
+            "Enhanced DCA e Crisis Alpha Ladder com 25% de reserva escalonada de −10% a −50%)."
+        )
+        crisis_intro.setObjectName("Subtle")
+        crisis_intro.setWordWrap(True)
+        self.crisis_card.v.addWidget(crisis_intro)
+
+        self.crisis_scenario_combo = QComboBox(self)
+        crisis_short_names = {
+            "Dot-com Crash (2000-2002)": "Dot-com (2000–2002)",
+            "Great Financial Crisis (2007-2009)": "Crise 2008 (2007–2009)",
+            "Covid-19 Flash Crash (2020)": "Covid-19 (2020)",
+            "Inflation Shock (2022)": "Choque Inflação (2022)",
+        }
+        for idx, scenario in enumerate(HISTORICAL_CRISES):
+            drop_str = f"{scenario.peak_to_trough_drop * 100:.1f}%".replace(".", ",")
+            short_name = crisis_short_names.get(scenario.name, scenario.name)
+            self.crisis_scenario_combo.addItem(f"{short_name} ({drop_str})", idx)
+        self.crisis_capital_spin = EuroSpinBox(self)
+        self.crisis_capital_spin.setRange(1_000.0, 50_000_000.0)
+        self.crisis_capital_spin.setSingleStep(5_000.0)
+        self.crisis_capital_spin.setValue(50_000.0)
+        self.crisis_monthly_spin = EuroSpinBox(self)
+        self.crisis_monthly_spin.setRange(0.0, 100_000.0)
+        self.crisis_monthly_spin.setSingleStep(100.0)
+        self.crisis_monthly_spin.setValue(500.0)
+
+        crisis_form = QGridLayout()
+        crisis_form.setContentsMargins(0, 0, 0, 0)
+        crisis_form.setHorizontalSpacing(10)
+        crisis_form.setVerticalSpacing(6)
+        for idx, (caption_text, ctrl) in enumerate(
+            (
+                ("Cenário de crise", self.crisis_scenario_combo),
+                ("Capital inicial", self.crisis_capital_spin),
+                ("Reforço mensal base", self.crisis_monthly_spin),
+            )
+        ):
+            ctrl.setMinimumHeight(40)
+            ctrl.setMinimumWidth(0)
+            grp = QWidget(self.crisis_card)
+            gl = QVBoxLayout(grp)
+            gl.setContentsMargins(0, 0, 0, 0)
+            gl.setSpacing(3)
+            lbl = QLabel(caption_text)
+            lbl.setObjectName("Subtle")
+            gl.addWidget(lbl)
+            gl.addWidget(ctrl)
+            crisis_form.addWidget(grp, 0, idx)
+        self.register_responsive_grid(crisis_form, max_columns=3, min_column_width=240)
+        self.crisis_card.v.addLayout(crisis_form)
+
+        self.crisis_backtest_chart = CrisisBacktestChart(lambda: self.app.theme)
+        self.crisis_card.v.addWidget(self.crisis_backtest_chart)
+
+        self.crisis_table = QTableWidget(0, 5)
+        self.crisis_table.setProperty("columnPersistenceId", "simulations.crisis_backtest")
+        self.crisis_table.setHorizontalHeaderLabels(
+            [
+                "Estratégia",
+                "Total investido",
+                "Valor final",
+                "Lucro líquido %",
+                "Max Drawdown",
+            ]
+        )
+        self.crisis_table.setEditTriggers(QAbstractItemView.NoEditTriggers)
+        self.crisis_table.setSelectionBehavior(QAbstractItemView.SelectRows)
+        self.crisis_table.setAlternatingRowColors(True)
+        self.crisis_table.verticalHeader().setVisible(False)
+        crisis_hdr = self.crisis_table.horizontalHeader()
+        crisis_hdr.setStretchLastSection(True)
+        crisis_hdr.setMinimumSectionSize(120)
+        for col, width in ((0, 260), (1, 185), (2, 185), (3, 175), (4, 175)):
+            crisis_hdr.setSectionResizeMode(col, QHeaderView.Interactive)
+            self.crisis_table.setColumnWidth(col, width)
+        self.crisis_table.setMinimumHeight(192)
+        self.crisis_table.setMaximumHeight(215)
+        self.crisis_card.v.addWidget(self.crisis_table)
+
+        self.crisis_ladder_panel = SubtleSectionPanel(
+            "🪜 Escada de Implantação de Reserva (25% Dry Powder · −10% a −50%)",
+            tone="accent",
+            parent=self.crisis_card,
+        )
+        self.crisis_ladder_label = QLabel()
+        self.crisis_ladder_label.setWordWrap(True)
+        self.crisis_ladder_panel.v.addWidget(self.crisis_ladder_label)
+        self.crisis_card.v.addWidget(self.crisis_ladder_panel)
+
+        self.body.addWidget(self.crisis_card)
 
         for spin in (
             self.fire_capital_spin,
@@ -751,6 +907,16 @@ class HabitSimulationsPage(BasePage):
             # instead of recomputing milestones and both 30-year simulations
             # on every tick (main-thread lock-up).
             spin.valueChanged.connect(self._queue_fire_recalc)
+        self.fire_scenario_combo.currentIndexChanged.connect(self._queue_fire_recalc)
+        self.crisis_scenario_combo.currentIndexChanged.connect(
+            lambda _i: self._update_crisis_backtest()
+        )
+        self.crisis_capital_spin.valueChanged.connect(
+            lambda _v: self._update_crisis_backtest()
+        )
+        self.crisis_monthly_spin.valueChanged.connect(
+            lambda _v: self._update_crisis_backtest()
+        )
 
         self._fire_recalc_timer = QTimer(self)
         self._fire_recalc_timer.setSingleShot(True)
@@ -890,13 +1056,15 @@ class HabitSimulationsPage(BasePage):
 
     def _set_internal_view(self, view_key: str) -> None:
         selected = str(view_key or "simulate")
-        if selected not in {"simulate", "plans", "fire"}:
+        if selected not in {"simulate", "plans", "fire", "crisis"}:
             selected = "simulate"
         self._current_view = selected
         if selected == "plans":
             self.plans_card.refresh()
         elif selected == "fire":
             self._update_fire_calculations()
+        elif selected == "crisis":
+            self._update_crisis_backtest()
         self._sync_internal_view()
         self._schedule_persist()
 
@@ -904,6 +1072,7 @@ class HabitSimulationsPage(BasePage):
         simulate_available = self.card_should_show(self.main_card)
         plans_available = self.card_should_show(self.plans_card)
         fire_available = self.card_should_show(self.fire_card)
+        crisis_available = self.card_should_show(self.crisis_card)
         if (
             self._current_view == "simulate"
             and not simulate_available
@@ -919,13 +1088,16 @@ class HabitSimulationsPage(BasePage):
         )
         self.plans_card.setVisible(plans_available and self._current_view == "plans")
         self.fire_card.setVisible(fire_available and self._current_view == "fire")
+        self.crisis_card.setVisible(crisis_available and self._current_view == "crisis")
         self.simulate_view_btn.setEnabled(simulate_available)
         self.plans_view_btn.setEnabled(plans_available)
         self.fire_view_btn.setEnabled(fire_available)
+        self.crisis_view_btn.setEnabled(crisis_available)
         for key, button in (
             ("simulate", self.simulate_view_btn),
             ("plans", self.plans_view_btn),
             ("fire", self.fire_view_btn),
+            ("crisis", self.crisis_view_btn),
         ):
             button.blockSignals(True)
             button.setChecked(self._current_view == key)
@@ -945,6 +1117,7 @@ class HabitSimulationsPage(BasePage):
         savings = self.fire_savings_spin.value()
         growth = self.fire_growth_spin.value()
         swr = self.fire_swr_spin.value()
+        focus_scenario = str(self.fire_scenario_combo.currentData() or "all")
 
         milestones = FirePlanningEngine.calculate_fire_milestones(
             current_invested=invested,
@@ -957,10 +1130,11 @@ class HabitSimulationsPage(BasePage):
         clear_layout_recursive(self.fire_milestones_grid)
 
         keys_and_meta = (
-            ("standard", BLUE, "🎯"),
-            ("lean", GREEN, "🥗"),
-            ("fat", PURPLE, "💎"),
             ("coast", ORANGE, "⛵"),
+            ("barista", TEAL, "☕"),
+            ("lean", GREEN, "🥗"),
+            ("standard", BLUE, "🎯"),
+            ("fat", PURPLE, "💎"),
         )
         for idx, (m_key, color, icon) in enumerate(keys_and_meta):
             m = milestones.get(m_key)
@@ -994,6 +1168,7 @@ class HabitSimulationsPage(BasePage):
                     icon,
                 )
                 self.fire_milestones_grid.addWidget(card, 0, idx)
+        self.reflow_responsive_grid(self.fire_milestones_grid)
 
         initial_withdrawal = expenses
         upper_limit = round(initial_withdrawal * 1.10, 2)
@@ -1002,11 +1177,6 @@ class HabitSimulationsPage(BasePage):
         swr_upper_trigger = guardrail_anchor * 1.20 if guardrail_anchor is not None else None
         swr_lower_trigger = guardrail_anchor * 0.80 if guardrail_anchor is not None else None
         fire_privacy = self.app.theme.privacy
-        # BUG-SIM-01: the Guyton-Klinger engine was never invoked by the UI;
-        # run the real drawdown simulation so the guardrails panel shows
-        # computed results instead of static rule descriptions only.
-        # The control supplies a real return. GK uses nominal cash/returns, so
-        # convert once; SRR below stays entirely in constant purchasing power.
         assumed_inflation_pct = 2.0
         nominal_growth = ((1.0 + growth / 100) * (1.0 + assumed_inflation_pct / 100) - 1.0) * 100
         gk_history = FirePlanningEngine.simulate_guyton_klinger_drawdown(
@@ -1015,6 +1185,18 @@ class HabitSimulationsPage(BasePage):
             annual_returns=[nominal_growth] * 30,
             annual_inflation_rates=[assumed_inflation_pct] * 30,
         )
+        sensitivity_grid = FirePlanningEngine.simulate_guyton_klinger_sensitivity_grid(
+            initial_capital=invested,
+            initial_annual_withdrawal=expenses,
+            annual_returns=[nominal_growth] * 30,
+            annual_inflation_rates=[assumed_inflation_pct] * 30,
+        )
+        self.swr_heatmap_chart.set_data(
+            sensitivity_grid,
+            initial_capital=invested,
+            selected_swr=swr,
+        )
+
         gk_depleted_year = next(
             (row["year"] for row in gk_history if row["ending_capital"] <= 0.0),
             None,
@@ -1035,57 +1217,121 @@ class HabitSimulationsPage(BasePage):
         lower_text = percent(swr_lower_trigger, fire_privacy) if swr_lower_trigger is not None else "N/D"
         activation_text = "•••" if fire_privacy else str(gk_activations)
         self.fire_gk_label.setText(
-            f"<b>Levantamento Base:</b> {eur(initial_withdrawal, fire_privacy)}/ano "
-            f"(taxa inicial efetiva {anchor_text}; SWR escolhido serve o objetivo FIRE).<br><br>"
-            f"• <b>Preservação:</b> Acima de {upper_text}, reduz o orçamento em 10% "
-            f"(exemplo inicial {eur(lower_limit, fire_privacy)}/ano). Esta regra termina nos últimos 15 anos.<br>"
-            f"• <b>Prosperidade:</b> Abaixo de {lower_text}, aumenta o orçamento em 10% "
-            f"(exemplo inicial {eur(upper_limit, fire_privacy)}/ano), incluindo os últimos 15 anos.<br>"
-            "• <b>Inflação:</b> Aplica a inflação do ano anterior; após retorno negativo, "
-            "omite o aumento apenas se a taxa proposta exceder a inicial. Sem recuperação posterior.<br>"
-            "Variante ilustrativa de uma carteira, com piso real de 80% para cortes; "
-            "não reproduz a gestão multiativo do estudo.<br>"
-            f"<b>Simulação Guyton-Klinger (30 anos, retorno real {growth}%/ano, "
-            f"nominal {nominal_growth:.2f}% e inflação {assumed_inflation_pct}%):</b> "
-            f"{gk_status} · Saldo nominal final: {eur(gk_final, fire_privacy)} · "
-            f"Guardrails acionados em {activation_text} ano(s)."
+            f"<b>Simulação Guyton-Klinger (30 anos, retorno real {growth:g}%/ano · inflação {assumed_inflation_pct:g}%):</b> "
+            f"{gk_status} · Saldo nominal final: <b>{eur(gk_final, fire_privacy)}</b> · "
+            f"Guardrails acionados em {activation_text} ano(s).<br>"
+            f"<b>Regras:</b> Taxa efetiva inicial {anchor_text} · Preservação (−10% → {eur(lower_limit, fire_privacy)}/ano) "
+            f"acima de {upper_text} (expira nos últimos 15 anos) · Prosperidade (+10% → {eur(upper_limit, fire_privacy)}/ano) "
+            f"abaixo de {lower_text}. Piso real de 80%."
         )
 
-        srr_stable = FirePlanningEngine.simulate_sequence_of_returns_risk(
+        srr_batch = FirePlanningEngine.simulate_sequence_of_returns_batch(
             initial_capital=invested,
             initial_annual_withdrawal=expenses,
             duration_years=30,
             average_real_return_pct=growth,
-            early_crash_scenario="baseline_steady",
         )
-        srr_crash = FirePlanningEngine.simulate_sequence_of_returns_risk(
+        self.fire_trajectory_chart.set_data(
+            srr_batch=srr_batch,
+            gk_history=gk_history,
             initial_capital=invested,
-            initial_annual_withdrawal=expenses,
-            duration_years=30,
-            average_real_return_pct=growth,
-            early_crash_scenario="dotcom_2000",
+            focus_scenario=focus_scenario,
         )
 
-        stable_status = (
-            "✅ Sobreviveu 30 anos"
-            if srr_stable.portfolio_survived
-            else f"⚠️ Esgotou no ano {srr_stable.depletion_year}"
+        srr_labels = (
+            ("baseline_steady", "Estável"),
+            ("dotcom_2000", "Dot-com 2000"),
+            ("gfc_2008", "Crise 2008"),
+            ("stagflation_1973", "Estagflação 1973"),
         )
-        crash_status = (
-            "✅ Sobreviveu 30 anos"
-            if srr_crash.portfolio_survived
-            else f"⚠️ Esgotou no ano {srr_crash.depletion_year}"
-        )
-        shock_text = ", ".join(f"{value:g}%" for value in srr_crash.scenario_returns_pct[:3])
+        summary_parts: list[str] = []
+        for s_key, s_title in srr_labels:
+            res = srr_batch[s_key]
+            status_txt = (
+                f"✅ {eur(res.final_capital_real, fire_privacy)}"
+                if res.portfolio_survived
+                else f"⚠️ Esgotou ano {res.depletion_year}"
+            )
+            summary_parts.append(f"<b>{s_title}:</b> {status_txt}")
         self.fire_srr_label.setText(
-            f"<b>Cenário A (Retorno real estável a {growth}%/ano):</b> {stable_status} · "
-            f"Saldo real aos 30 anos: <b>{eur(srr_stable.final_capital_real, fire_privacy)}</b>.<br><br>"
-            f"<b>Cenário B (Choques reais ilustrativos: {shock_text}):</b> {crash_status} · "
-            f"Saldo real residual: <b>{eur(srr_crash.final_capital_real, fire_privacy)}</b>.<br>"
-            "Levantamentos e saldos em euros de hoje; os choques inspiram-se em crises, "
-            "não são uma série histórica nominal auditada. A inflação converte apenas o saldo nominal final. "
-            "Uma reserva de liquidez pode reduzir vendas forçadas; a simulação não garante esse resultado."
+            " · ".join(summary_parts)
+            + "<br><span style='opacity: 0.85;'>Saldos SRR em euros de hoje (poder de compra constante); "
+            "a curva Guyton-Klinger mostra saldo nominal com losangos nos anos de disparo de guardrails "
+            "(↑ Prosperidade +10% / ↓ Preservação −10%).</span>"
         )
+
+    def _update_crisis_backtest(self) -> None:
+        idx = int(self.crisis_scenario_combo.currentData() or 0)
+        scenario = HISTORICAL_CRISES[max(0, min(len(HISTORICAL_CRISES) - 1, idx))]
+        capital = self.crisis_capital_spin.value()
+        monthly = self.crisis_monthly_spin.value()
+        privacy = bool(getattr(self.app.theme, "privacy", False))
+
+        payload = run_timing_backtest_with_series(
+            scenario,
+            initial_capital=capital,
+            monthly_savings=monthly,
+        )
+        self._last_crisis_payload = payload
+        self.crisis_backtest_chart.set_data(payload)
+
+        results = list(payload.get("results") or [])
+        self.crisis_table.clearContents()
+        self.crisis_table.setRowCount(len(results))
+        best_profit = max((r.net_profit_pct for r in results), default=0.0)
+        for row_i, res in enumerate(results):
+            profit_txt = (
+                "•••%"
+                if privacy
+                else f"{res.net_profit_pct:+.1f}%".replace(".", ",")
+            )
+            mdd_txt = (
+                "•••%"
+                if privacy
+                else f"{res.max_drawdown_pct:.1f}%".replace(".", ",")
+            )
+            vals = [
+                res.strategy_name,
+                eur(res.total_invested, privacy),
+                eur(res.final_portfolio_value, privacy),
+                profit_txt,
+                mdd_txt,
+            ]
+            for col_i, val in enumerate(vals):
+                item = QTableWidgetItem(str(val))
+                if col_i > 0:
+                    item.setTextAlignment(Qt.AlignRight | Qt.AlignVCenter)
+                if col_i == 3:
+                    item.setForeground(
+                        QColor(GREEN if res.net_profit_pct >= best_profit - 0.05 else BLUE)
+                    )
+                elif col_i == 4:
+                    item.setForeground(QColor(RED))
+                self.crisis_table.setItem(row_i, col_i, item)
+            self.crisis_table.setRowHeight(row_i, 36)
+
+        # CrisisDrawdownManager tactical deployment plan (25% dry powder reserve)
+        reserve = capital * 0.25
+        manager = CrisisDrawdownManager(total_reserve_cash=reserve, base_monthly_dca=monthly)
+        orders = manager.calculate_deployment_plan(scenario.peak_to_trough_drop)
+        if orders:
+            order_lines = [
+                f"<b>{int(round(o.drawdown_threshold * 100))}%:</b> "
+                f"implantar <b>{eur(o.deployed_amount, privacy)}</b> "
+                f"({int(round(o.tranche_pct * 100))}% reserva · EDCA {o.enhanced_dca_multiplier:.1f}× → "
+                f"{eur(monthly * o.enhanced_dca_multiplier, privacy)}/mês) — {o.action_note}"
+                for o in orders
+            ]
+            self.crisis_ladder_label.setText(
+                f"Reserva Dry Powder (25% do capital): <b>{eur(reserve, privacy)}</b> · "
+                f"Tranches disparadas neste crash ({len(orders)}/5):<br>"
+                + "<br>".join(order_lines)
+            )
+        else:
+            self.crisis_ladder_label.setText(
+                f"Reserva Dry Powder (25%): <b>{eur(reserve, privacy)}</b> · "
+                "Nenhuma tranche disparada para a queda selecionada."
+            )
 
     def _plan_count_changed(self, count: int) -> None:
         self.plans_view_btn.setText(f"📈 Planos ({max(0, int(count))})")
@@ -1628,6 +1874,10 @@ class HabitSimulationsPage(BasePage):
         self._apply_slider_theme()
         self._recalculate(persist=False)
         self.plans_card.refresh()
+        if self._current_view == "fire":
+            self._update_fire_calculations()
+        elif self._current_view == "crisis":
+            self._update_crisis_backtest()
         self._sync_internal_view()
 
     def _sync_content_height(self) -> None:

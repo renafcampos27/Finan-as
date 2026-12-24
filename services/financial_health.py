@@ -7,15 +7,20 @@ causes and actions without inventing transactions or relying on an external AI.
 
 from __future__ import annotations
 
+import copy
 import math
 import statistics
+from bisect import bisect_right
 from calendar import monthrange
 from collections import OrderedDict
 from datetime import date
 from typing import TYPE_CHECKING, Any, Optional, TypeVar
 
-from database.validation import sql_external_financial_flow
-from utils.helpers import add_months, eur, parse_month_key, row_get, safe_float, strict_float
+from database.validation import (
+    sql_external_financial_flow,
+    sql_transactions_dated_between,
+)
+from utils.helpers import add_months, cached_repo_read, eur, parse_month_key, row_get, safe_float, strict_float
 
 if TYPE_CHECKING:
     from database.repo import Repo
@@ -47,6 +52,7 @@ class BoundedLRUCache(OrderedDict[KT, VT]):
 
 
 _EXTERNAL_FLOW_SQL = sql_external_financial_flow("t.category")
+_DATED_BETWEEN_SQL = sql_transactions_dated_between("<=")
 
 
 def _clamp(value: float, low: float = 0.0, high: float = 100.0) -> float:
@@ -196,6 +202,8 @@ class FinancialHealthService:
         "data_quality": 10.0,
     }
 
+    _activity_days: list[str] | None = None
+
     def __init__(self, repo: "Repo", payments_service: "PaymentsService") -> None:
         self.repo = repo
         self.payments_service = payments_service
@@ -216,6 +224,7 @@ class FinancialHealthService:
         self._budget_cache.clear()
         self._quality_cache.clear()
         self._snapshot_cache.clear()
+        self._activity_days = None
 
     @staticmethod
     def _month_keys(end_key: str, count: int) -> list[str]:
@@ -346,7 +355,7 @@ class FinancialHealthService:
         if last_key == date.today().strftime("%Y-%m"):
             end = min(end, date.today().isoformat())
         counts = self.repo.q(
-            """
+            f"""
             SELECT COUNT(*) AS total,
 
                    COALESCE(SUM(CASE WHEN TRIM(IFNULL(t.category,''))=''
@@ -354,29 +363,31 @@ class FinancialHealthService:
                         THEN 1 ELSE 0 END), 0) AS uncategorized
             FROM transactions t
             LEFT JOIN transaction_meta m ON m.transaction_id=t.id
-            WHERE COALESCE(NULLIF(m.payment_date,''),t.date)>=?
+            WHERE {_DATED_BETWEEN_SQL}
+              AND COALESCE(NULLIF(m.payment_date,''),t.date)>=?
               AND COALESCE(NULLIF(m.payment_date,''),t.date)<=?
             """,
-            (start, end),
+            (start, end) * 3,
         )
         total = int(safe_float(counts[0]["total"])) if counts else 0
         uncategorized = int(safe_float(counts[0]["uncategorized"])) if counts else 0
         duplicate_groups = int(
             safe_float(
                 self.repo.scalar(
-                    """
+                    f"""
                     SELECT COUNT(*) FROM (
                         SELECT COALESCE(NULLIF(m.payment_date,''),t.date) AS financial_date,
                                t.description, t.amount
                         FROM transactions t
                         LEFT JOIN transaction_meta m ON m.transaction_id=t.id
-                        WHERE COALESCE(NULLIF(m.payment_date,''),t.date)>=?
+                        WHERE {_DATED_BETWEEN_SQL}
+                          AND COALESCE(NULLIF(m.payment_date,''),t.date)>=?
                           AND COALESCE(NULLIF(m.payment_date,''),t.date)<=?
                         GROUP BY financial_date, t.description, t.amount
                         HAVING COUNT(*)>1
                     )
                     """,
-                    (start, end),
+                    (start, end) * 3,
                 )
             )
         )
@@ -411,6 +422,24 @@ class FinancialHealthService:
         self._quality_cache[key] = res
         return res
 
+    def _latest_activity_day(self, cutoff: str) -> str:
+        """Return the last external movement date on or before ``cutoff``."""
+        if self._activity_days is None:
+            rows = self.repo.q(
+                f"""
+                SELECT DISTINCT COALESCE(NULLIF(m.payment_date,''),t.date) AS data_as_of
+                FROM transactions t
+                LEFT JOIN transaction_meta m ON m.transaction_id=t.id
+                WHERE {_EXTERNAL_FLOW_SQL}
+                  AND DATE(COALESCE(NULLIF(m.payment_date,''),t.date)) IS NOT NULL
+                """
+            )
+            self._activity_days = sorted(
+                str(row["data_as_of"]) for row in rows if row["data_as_of"]
+            )
+        position = bisect_right(self._activity_days, cutoff)
+        return self._activity_days[position - 1][:10] if position else ""
+
     def _score_snapshot(self, month_key: str) -> dict[str, Any]:
         key = _month_key(month_key)
         if key in self._snapshot_cache:
@@ -421,18 +450,7 @@ class FinancialHealthService:
         )
 
         data_cutoff = min(date.fromisoformat(month_end), date.today()).isoformat()
-        data_rows = self.repo.q(
-            f"""
-            SELECT MAX(COALESCE(NULLIF(m.payment_date,''),t.date)) AS data_as_of
-            FROM transactions t
-            LEFT JOIN transaction_meta m ON m.transaction_id=t.id
-            WHERE COALESCE(NULLIF(m.payment_date,''),t.date)<=?
-              AND {_EXTERNAL_FLOW_SQL}
-              AND DATE(COALESCE(NULLIF(m.payment_date,''),t.date)) IS NOT NULL
-            """,
-            (data_cutoff,),
-        )
-        data_as_of = str(data_rows[0]["data_as_of"] or "")[:10] if data_rows else ""
+        data_as_of = self._latest_activity_day(data_cutoff)
         totals = self._totals(key)
         rows = self._monthly_rows(key, 6)
         active_rows = [
@@ -763,8 +781,31 @@ class FinancialHealthService:
         self, month_key: str, history_months: int = 12
     ) -> dict[str, Any]:
         """Return Score 2.0, its trend, causes and prioritized actions."""
-        self.clear_cache()
         key = _month_key(month_key)
+        # Several pages show this score; recompute only after the data changes.
+        return copy.deepcopy(
+            cached_repo_read(
+                self.repo,
+                ("financial_score", key, history_months, date.today()),
+                lambda: self._compute_financial_score(key, history_months),
+            )
+        )
+
+    def _compute_financial_score(
+        self, key: str, history_months: int
+    ) -> dict[str, Any]:
+        self.clear_cache()
+        trend_keys = self._month_keys(key, max(3, min(24, history_months)))
+        if callable(getattr(type(self.repo), "prefetch_account_balances", None)):
+            self.repo.prefetch_account_balances(
+                [
+                    min(
+                        date(int(k[:4]), int(k[5:7]), monthrange(int(k[:4]), int(k[5:7]))[1]),
+                        date.today(),
+                    )
+                    for k in trend_keys
+                ]
+            )
 
         current = self._score_snapshot(key)
         previous_key = add_months(date(int(key[:4]), int(key[5:7]), 1), -1).strftime(
@@ -780,7 +821,7 @@ class FinancialHealthService:
         current["delta_1m"] = current["score"] - previous["score"]
         current["previous_score"] = previous["score"]
         current["trend"] = []
-        for trend_key in self._month_keys(key, max(3, min(24, history_months))):
+        for trend_key in trend_keys:
             snapshot = self._score_snapshot(trend_key)
             current["trend"].append(
                 {

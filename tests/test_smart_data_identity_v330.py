@@ -268,6 +268,7 @@ def test_chart_detail_receives_calculation_evidence(qapp: QApplication) -> None:
     dialog.close()
 
 
+@pytest.mark.finance_profile("demo")
 def test_every_base_page_exposes_freshness_and_management_page_is_responsive(
     repo: Repo,
     qapp: QApplication,

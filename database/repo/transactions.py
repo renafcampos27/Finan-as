@@ -12,15 +12,19 @@ import json
 import re
 import sqlite3
 import uuid
+from fractions import Fraction
 from datetime import date, timedelta
 from typing import Any, Iterable, Optional
 
-from database.read_only import CancellableReadOperation
+from database.repo.analysis_scope import AnalysisScope, contributions
+from database.broker_evidence import insert_evidence
+from database.read_only import CancellableReadOperation, CancellableReadSnapshot
 from database.validation import (
     sql_external_financial_flow,
     sql_finite_number,
     sql_iso_date,
 )
+from domain.models import effective_budget_bucket
 from services.category_taxonomy import canonical_category
 from services.account_identity import clean_account_name
 from utils.app_logging import log_exception
@@ -141,7 +145,9 @@ class TransactionsRepoMixin:
 
     def category_budget_buckets(self) -> dict[str, str]:
         return {
-            str(row["name"]): str(row["budget_bucket"] or "Desejos")
+            str(row["name"]): effective_budget_bucket(
+                str(row["name"]), row["budget_bucket"]
+            )
             for row in self.category_rows("expense")
         }
 
@@ -408,6 +414,8 @@ class TransactionsRepoMixin:
         attachments: str = "Todos",
         limit: Optional[int] = 2000,
         offset: int = 0,
+        *,
+        after: tuple[str, int] | None = None,
     ) -> tuple[str, tuple[Any, ...]]:
         where, params, date_expr = self._transaction_filter_parts(
             start,
@@ -433,6 +441,9 @@ class TransactionsRepoMixin:
         LEFT JOIN categories c ON c.name=t.category
         """
 
+        if after is not None:
+            where.append(f"({date_expr}, t.id) < (?, ?)")
+            params.extend(after)
         if where:
             sql += " WHERE " + " AND ".join(where)
         sql += f" ORDER BY {date_expr} DESC, t.id DESC"
@@ -470,28 +481,101 @@ class TransactionsRepoMixin:
         )
         valid_amount = sql_finite_number("t.amount", non_zero=True)
         valid_date = sql_iso_date(f"SUBSTR({date_expr}, 1, 10)")
-        valid_row = f"({valid_amount} AND {valid_date})"
-        external_flow = sql_external_financial_flow("t.category")
+        # Repeated ISO validation used to dominate the first page. Evaluate
+        # date and amount predicates once per row including invalid/null data.
+        conditions = " AND ".join(where) or "1"
         sql = f"""
+            WITH checked AS MATERIALIZED (
+                SELECT t.amount AS amount, {date_expr} AS day,
+                       {valid_amount} AS amount_ok, {valid_date} AS date_ok,
+                       {sql_external_financial_flow("t.category")} AS external
+                FROM transactions t
+                LEFT JOIN transaction_meta m ON m.transaction_id=t.id
+                WHERE {conditions}
+            )
             SELECT COUNT(*) AS movement_count,
-                   COALESCE(SUM(CASE WHEN {valid_row} AND {external_flow}
-                                               AND t.amount>0
-                                     THEN t.amount ELSE 0 END),0) AS income,
-                   COALESCE(SUM(CASE WHEN {valid_row} AND {external_flow}
-                                               AND t.amount<0
-                                     THEN ABS(t.amount) ELSE 0 END),0) AS expenses,
-                   SUM(CASE WHEN {valid_row} THEN 1 ELSE 0 END) AS valid_movement_count,
-                   SUM(CASE WHEN NOT {valid_amount} THEN 1 ELSE 0 END) AS invalid_amounts,
-                   SUM(CASE WHEN NOT {valid_date} THEN 1 ELSE 0 END) AS invalid_dates,
-                   SUM(CASE WHEN NOT {valid_row} THEN 1 ELSE 0 END) AS excluded_invalid_count,
-                   MIN(CASE WHEN {valid_date} THEN {date_expr} END) AS first_date,
-                   MAX(CASE WHEN {valid_date} THEN {date_expr} END) AS last_date
-            FROM transactions t
+                   COALESCE(SUM(CASE WHEN amount_ok AND date_ok AND external AND amount>0
+                                     THEN amount ELSE 0 END),0) AS income,
+                   COALESCE(SUM(CASE WHEN amount_ok AND date_ok AND external AND amount<0
+                                     THEN ABS(amount) ELSE 0 END),0) AS expenses,
+                   SUM(CASE WHEN amount_ok AND date_ok THEN 1 ELSE 0 END) AS valid_movement_count,
+                   SUM(CASE WHEN NOT amount_ok THEN 1 ELSE 0 END) AS invalid_amounts,
+                   SUM(CASE WHEN NOT date_ok THEN 1 ELSE 0 END) AS invalid_dates,
+                   SUM(CASE WHEN NOT (amount_ok AND date_ok) THEN 1 ELSE 0 END) AS excluded_invalid_count,
+                   MIN(CASE WHEN date_ok THEN day END) AS first_date,
+                   MAX(CASE WHEN date_ok THEN day END) AS last_date
+            FROM checked
+        """
+        return sql, tuple(params)
+
+    def _analysis_statements(
+        self, scope: AnalysisScope, search: str, category: str,
+        min_value: Optional[float], max_value: Optional[float],
+        attachments: str, limit: Optional[int], offset: int,
+        after: tuple[str, int] | None = None,
+    ) -> tuple[str, tuple[Any, ...], str, tuple[Any, ...]]:
+        source = contributions(scope.group, scope.basis, scope.kind)
+        keys = ",".join("?" for _ in scope.keys)
+        where, filters, _ = self._transaction_filter_parts(
+            "", "", search, "Todas", "Todos", None, None, attachments
+        )
+        selected = scope.keys
+        if category and category != "Todas":
+            if scope.group == "Categoria":
+                # Narrow an aggregate before summing its allocations per transaction.
+                if category not in selected:
+                    where.append("0")
+                else:
+                    selected = (category,)
+                    keys = "?"
+            else:
+                where.append("t.category=?")
+                filters.append(category)
+        for op, value in ((">=", min_value), ("<=", max_value)):
+            if value is not None:
+                where.append(f"ABS(p.amount){op}?")
+                filters.append(value)
+        conditions = " AND ".join(where) or "1"
+        effective = "p.display_name" if scope.group == "Categoria" else "t.category"
+        # Collapse repeated allocations before pagination and before joining metadata.
+        base = f"""
+            FROM (
+                SELECT tx, financial_date, SUM(contribution) AS amount,
+                       MAX(is_split) AS split_contribution,
+                       CASE WHEN COUNT(DISTINCT group_key)>1 THEN 'Várias categorias'
+                            ELSE MAX(display_name) END AS display_name
+                FROM ({source}) WHERE group_key IN ({keys}) GROUP BY tx
+            ) p JOIN transactions t ON t.id=p.tx
             LEFT JOIN transaction_meta m ON m.transaction_id=t.id
         """
-        if where:
-            sql += " WHERE " + " AND ".join(where)
-        return sql, tuple(params)
+        params = (scope.start or "0001-01-01", scope.end or "9999-12-31", *selected, *filters)
+        page_filter = "AND (p.financial_date,t.id)<(?,?)" if after is not None else ""
+        rows = f"""
+            SELECT t.id, t.date, t.description, t.account, t.account_id, t.kind, t.notes,
+                   t.transfer_group_id, COALESCE(c.stable_id,'') AS category_id,
+                   t.goal_id, t.goal_name_snapshot, t.created_at,
+                   p.amount, {effective} AS category, t.amount AS original_amount,
+                   p.financial_date, p.split_contribution,
+                   IFNULL(m.tags,'') AS tags, IFNULL(m.merchant,'') AS merchant,
+                   IFNULL(m.payment_method,'') AS payment_method, IFNULL(m.subcategory,'') AS subcategory,
+                   IFNULL(m.purchase_date,'') AS purchase_date, IFNULL(m.payment_date,'') AS payment_date,
+                   (SELECT COUNT(*) FROM transaction_attachments a WHERE a.transaction_id=t.id) AS attachment_count,
+                   IFNULL(c.kind,'') AS category_kind,
+                   CASE WHEN c.kind=CASE WHEN t.amount>0 THEN 'income' ELSE 'expense' END
+                        OR p.split_contribution THEN 0 ELSE 1 END AS category_inconsistent
+            {base} LEFT JOIN categories c ON c.name={effective}
+            WHERE {conditions} {page_filter} ORDER BY p.financial_date DESC, t.id DESC
+        """
+        summary = f"""
+            SELECT COUNT(*) AS movement_count, COUNT(*) AS valid_movement_count,
+                   COALESCE(SUM(MAX(p.amount,0)),0) AS income,
+                   COALESCE(SUM(MAX(-p.amount,0)),0) AS expenses,
+                   MIN(p.financial_date) AS first_date, MAX(p.financial_date) AS last_date,
+                   0 AS excluded_invalid_count, 0 AS invalid_amounts, 0 AS invalid_dates
+            {base} WHERE {conditions}
+        """
+        return (rows + " LIMIT ? OFFSET ?", (*params, *(after or ()), -1 if limit is None else max(0, limit),
+                max(0, offset)), summary, params)
 
     def transactions_filtered_payload_operation(
         self,
@@ -506,34 +590,44 @@ class TransactionsRepoMixin:
         limit: Optional[int] = 2000,
         offset: int = 0,
         *,
+        scope: AnalysisScope | None = None,
+        after: tuple[str, int] | None = None,
         context: Optional[dict[str, Any]] = None,
         include_rows: bool = True,
         include_summary: bool = True,
     ) -> CancellableReadOperation[dict[str, Any]]:
         """Build one cancellable snapshot for both visible rows and complete totals."""
 
-        rows_sql, rows_params = self._filtered_transactions_statement(
-            start,
-            end,
-            search,
-            category,
-            kind,
-            min_value,
-            max_value,
-            attachments,
-            limit,
-            offset,
-        )
-        summary_sql, summary_params = self._filtered_transactions_summary_statement(
-            start,
-            end,
-            search,
-            category,
-            kind,
-            min_value,
-            max_value,
-            attachments,
-        )
+        if after is not None and offset:
+            raise ValueError("Não combinar cursor com deslocamento.")
+        if scope is not None:
+            rows_sql, rows_params, summary_sql, summary_params = self._analysis_statements(
+                scope, search, category, min_value, max_value, attachments, limit, offset, after
+            )
+        else:
+            rows_sql, rows_params = self._filtered_transactions_statement(
+                start,
+                end,
+                search,
+                category,
+                kind,
+                min_value,
+                max_value,
+                attachments,
+                limit,
+                offset,
+                after=after,
+            )
+            summary_sql, summary_params = self._filtered_transactions_summary_statement(
+                start,
+                end,
+                search,
+                category,
+                kind,
+                min_value,
+                max_value,
+                attachments,
+            )
         payload_context = dict(context or {})
 
         def read_payload(connection) -> dict[str, Any]:
@@ -547,13 +641,36 @@ class TransactionsRepoMixin:
                 if include_summary
                 else None
             )
+            # Capture the database order before the GUI applies its own column sort.
+            cursor = None
+            if rows:
+                last = rows[-1]
+                day = last["financial_date"] if scope else (last["payment_date"] or last["date"])
+                cursor = (day, last["id"])
             return {
                 **payload_context,
+                "next_cursor": cursor,
                 "rows": rows,
                 "summary": dict(summary_row) if summary_row is not None else {},
             }
 
         return CancellableReadOperation(self.db.path, read_payload)
+
+    def iter_filtered_export(
+        self, start: str, end: str, search: str, category: str, kind: str,
+        attachments: str, *, scope: AnalysisScope | None = None,
+    ) -> Iterable[sqlite3.Row]:
+        """Stream a single snapshot, independent of the visible table prefix."""
+        if scope is None:
+            sql, params = self._filtered_transactions_statement(
+                start, end, search, category, kind, attachments=attachments, limit=None,
+            )
+        else:
+            sql, params, _, _ = self._analysis_statements(
+                scope, search, category, None, None, attachments, None, 0,
+            )
+        with CancellableReadSnapshot(self.db.path) as connection:
+            yield from connection.execute(sql, params)
 
     def transactions_filtered(
         self,
@@ -1319,6 +1436,7 @@ class TransactionsRepoMixin:
                     category, create=True, kind=existing_kind or resolved_kind,
                 )
             category_id, category = category_cache[category_key]
+            notes = str(row.get("notes") or "")
             cursor = connection.execute(
                 """
                 INSERT INTO transactions(
@@ -1333,12 +1451,28 @@ class TransactionsRepoMixin:
                     category,
                     account,
                     resolved_kind,
-                    str(row.get("notes") or ""),
+                    notes,
                     category_id,
                     account_id,
                 ),
             )
             tx_id = int(cursor.lastrowid)
+            if row.get("bind_import_provenance"):
+                prefix, separator, raw_evidence = notes.partition(" · ")
+                evidence = json.loads(raw_evidence)
+                # Bind to this ledger row so duplicating a movement does not
+                # transfer its import evidence to the new transaction.
+                evidence["import_transaction_id"] = tx_id
+                evidence["import_account_id"] = account_id
+                evidence["import_account"] = account
+                insert_evidence(connection, [(
+                    tx_id, evidence["broker_dialect"], account_id, account,
+                    transaction_date, evidence["source_sha256"],
+                )])
+                connection.execute(
+                    "UPDATE transactions SET notes=? WHERE id=?",
+                    (prefix + separator + json.dumps(evidence, ensure_ascii=False), tx_id),
+                )
             payment_date = str(row.get("date") or "")[:10]
             connection.execute(
                 """
@@ -1520,7 +1654,7 @@ class TransactionsRepoMixin:
                 "DELETE FROM transaction_splits WHERE transaction_id=?",
                 (int(tx_id),),
             )
-        elif "amount" in kwargs:
+        elif "amount" in kwargs and abs(float(kwargs["amount"])) != abs(float(current["amount"])):
             split_rows = self.db.conn.execute(
                 "SELECT id, category, category_id, percent, created_at "
                 "FROM transaction_splits WHERE transaction_id=? ORDER BY id ASC",
@@ -1909,15 +2043,15 @@ class TransactionsRepoMixin:
         if total_cents == 0:
             return [(cat, pct, 0.0) for cat, pct in normalized]
 
-        total_pct = sum(pct for _, pct in normalized)
+        # Preserve exact decimal ties in the largest-remainder ordering.
+        weights = [Fraction(str(pct)) for _, pct in normalized]
+        total_pct = sum(weights)
         if total_pct <= 0:
-            total_pct = 100.0
+            total_pct = Fraction(100)
 
         items: list[dict[str, Any]] = []
         for idx, (cat, pct) in enumerate(normalized):
-            share = total_cents * (pct / total_pct)
-            base = int(share)
-            rem = share - base
+            base, rem = divmod(total_cents * weights[idx], total_pct)
             items.append({
                 "idx": idx,
                 "category": cat,
@@ -2236,6 +2370,98 @@ class TransactionsRepoMixin:
             if commit:
                 self.db.conn.rollback()
             raise
+
+    def delete_category_rule(self, rule_id: int, *, commit: bool = True) -> None:
+        self.db.conn.execute(
+            "DELETE FROM category_rules WHERE id=?", (int(rule_id),)
+        )
+        if commit:
+            self.db.conn.commit()
+
+    def preview_category_rules(
+        self,
+        tx_ids: Optional[list[int]] = None,
+        *,
+        keyword: Optional[str] = None,
+        category: Optional[str] = None,
+        limit: int = 400,
+        sample_limit: int = 200,
+    ) -> dict[str, Any]:
+        """Read-only Dry-Run preview of saved rules or a proposed (keyword, category) rule."""
+        max_rows = max(1, min(2000, int(limit or 400)))
+        if tx_ids:
+            clean_ids = [int(x) for x in tx_ids if x][:max_rows]
+            placeholders = ",".join("?" for _ in clean_ids)
+            rows = self.q(
+                f"SELECT id, date, description, amount, category FROM transactions WHERE id IN ({placeholders}) ORDER BY date DESC, id DESC",
+                tuple(clean_ids),
+            )
+        else:
+            rows = self.q(
+                "SELECT id, date, description, amount, category FROM transactions ORDER BY date DESC, id DESC LIMIT ?",
+                (max_rows,),
+            )
+
+        proposed_kw = str(keyword or "").strip().lower()
+        proposed_cat = str(category or "").strip()
+        rules = (
+            [{"keyword": proposed_kw, "category": proposed_cat}]
+            if proposed_kw and proposed_cat
+            else [
+                {
+                    "keyword": str(r["keyword"] or "").strip().lower(),
+                    "category": str(r["category"] or "").strip(),
+                }
+                for r in self.category_rules("match")
+                if str(r["keyword"] or "").strip() and str(r["category"] or "").strip()
+            ]
+        )
+
+        matched_ids: list[int] = []
+        changed_ids: list[int] = []
+        sample_rows: list[dict[str, Any]] = []
+        already_matching = 0
+
+        for row in rows:
+            desc = str(row["description"] or "")
+            desc_lower = desc.lower()
+            old_cat = str(row["category"] or "")
+            hit = next(
+                (rule for rule in rules if rule["keyword"] in desc_lower),
+                None,
+            )
+            if hit is None:
+                continue
+            tx_id = int(row["id"])
+            matched_ids.append(tx_id)
+            new_cat = hit["category"]
+            will_change = new_cat != old_cat
+            if will_change:
+                changed_ids.append(tx_id)
+            else:
+                already_matching += 1
+            if len(sample_rows) < sample_limit:
+                sample_rows.append(
+                    {
+                        "id": tx_id,
+                        "date": str(row["date"] or "")[:10],
+                        "description": desc,
+                        "amount": float(row["amount"] or 0.0),
+                        "old_category": old_cat,
+                        "new_category": new_cat,
+                        "matched_keyword": hit["keyword"],
+                        "will_change": will_change,
+                    }
+                )
+
+        return {
+            "scanned_count": len(rows),
+            "matched_count": len(matched_ids),
+            "changed_count": len(changed_ids),
+            "already_matching_count": already_matching,
+            "changed_ids": changed_ids,
+            "sample_rows": sample_rows,
+        }
 
     def apply_category_rules_to_transactions(
         self, tx_ids: list[int], *, commit: bool = True

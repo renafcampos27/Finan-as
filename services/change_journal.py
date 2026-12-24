@@ -132,6 +132,7 @@ class ChangeJournalService:
             "transactions",
             "transaction_meta",
             "transaction_splits",
+            "broker_import_evidence",
             "transaction_attachments",
             "subscription_occurrences",
             "scheduled_payment_occurrences",
@@ -143,13 +144,38 @@ class ChangeJournalService:
         "goals": frozenset({"saved_amount"}),
     }
     _STATE_TABLES = frozenset(_STATE_COLUMNS)
-    _ALLOWED_JOURNAL_TABLES = _SNAPSHOT_TABLES | _STATE_TABLES | {"holdings"}
+    # table: (repository delete, rows deleted with it, rows that lose the link)
+    _PLANNING_ENTITIES: dict[
+        str, tuple[str, dict[str, str], dict[str, str]]
+    ] = {
+        "subscriptions": (
+            "delete_subscription",
+            {"subscription_occurrences": "subscription_id"},
+            {"subscription_price_reviews": "subscription_id"},
+        ),
+        "scheduled_payments": (
+            "delete_scheduled_payment",
+            {"scheduled_payment_occurrences": "scheduled_id"},
+            {},
+        ),
+        "goals": (
+            "delete_goal",
+            {},
+            {"transactions": "goal_id", "habit_change_plans": "goal_id"},
+        ),
+        "monthly_goals": ("delete_monthly_goal", {}, {}),
+        "planned_purchases": ("delete_planned_purchase", {}, {}),
+    }
+    _ALLOWED_JOURNAL_TABLES = (
+        _SNAPSHOT_TABLES | _STATE_TABLES | {"holdings"} | frozenset(_PLANNING_ENTITIES)
+    )
     _UNDO_KINDS = frozenset(
         {
             "delete_created",
             "restore_existing",
             "restore_deleted",
             "restore_deleted_holding",
+            "restore_deleted_planning",
             "restore_investment_disposal",
         }
     )
@@ -252,6 +278,9 @@ class ChangeJournalService:
             ),
             "transaction_splits": self._rows_for_ids(
                 "transaction_splits", "transaction_id", ids
+            ),
+            "broker_import_evidence": self._rows_for_ids(
+                "broker_import_evidence", "transaction_id", ids
             ),
             "transaction_attachments": (
                 self._rows_for_ids("transaction_attachments", "transaction_id", ids)
@@ -376,6 +405,10 @@ class ChangeJournalService:
             label,
             payload,
         )
+        if action_type == "import" and self._table_exists("broker_import_evidence"):
+            from database.broker_evidence import recover_rows
+
+            recover_rows(self.repo.db.conn, ids, legacy_only=True)
         if commit:
             self.repo.db.conn.commit()
         if prune_after is None:
@@ -639,6 +672,8 @@ class ChangeJournalService:
                         f"O histórico contém uma linha inválida em {table}."
                     )
                 self._validated_row_columns(self.repo.db.conn, table, row)
+                if table == "broker_import_evidence" and type(row.get("transaction_id")) is not int:
+                    raise RuntimeError("Histórico de corretora sem movimento válido.")
                 if table == "transactions":
                     try:
                         row_id = int(row.get("id") or 0)
@@ -677,7 +712,8 @@ class ChangeJournalService:
                         str(row.get("stored_name") or ""),
                     )
                 validated_rows.append(dict(row))
-            result[table] = validated_rows
+            if table != "broker_import_evidence" or table in value:
+                result[table] = validated_rows
         return result
 
     def _validated_payload(
@@ -701,6 +737,9 @@ class ChangeJournalService:
             "restore_existing": {"undo_kind", "snapshot"},
             "restore_deleted": {"undo_kind", "snapshot", "files"},
             "restore_deleted_holding": {"undo_kind", "holding"},
+            "restore_deleted_planning": {
+                "undo_kind", "table", "row", "children", "links",
+            },
             "restore_investment_disposal": {
                 "undo_kind", "holding", "after_holding", "event_key", "event_value", "snapshot",
             },
@@ -754,6 +793,8 @@ class ChangeJournalService:
                     "event_value": payload["event_value"],
                     "snapshot": self._validated_snapshot(payload.get("snapshot")),
                 })
+        elif kind == "restore_deleted_planning":
+            validated.update(self._validated_planning_payload(payload))
         else:
             validated["snapshot"] = self._validated_snapshot(payload.get("snapshot"))
         if "files" in payload or kind == "restore_deleted":
@@ -1166,6 +1207,142 @@ class ChangeJournalService:
 
         self.prune()
 
+    def delete_planning_entity(
+        self, table: str, entity_id: int, *, label: str
+    ) -> None:
+        """Delete a planning record, keeping it and its links recoverable."""
+        method, children, links = self._PLANNING_ENTITIES[table]
+        entity_id = int(entity_id)
+        rows = self._rows_for_ids(table, "id", [entity_id])
+        if not rows:
+            raise RuntimeError("O registo selecionado já não existe.")
+        link_columns = {"transactions": ("id", "goal_name_snapshot")}
+        payload = {
+            "undo_kind": "restore_deleted_planning",
+            "table": table,
+            "row": rows[0],
+            "children": {
+                child: self._rows_for_ids(child, column, [entity_id])
+                for child, column in children.items()
+            },
+            "links": {
+                linked: [
+                    {key: row[key] for key in link_columns.get(linked, ("id",))}
+                    for row in self._rows_for_ids(linked, column, [entity_id])
+                ]
+                for linked, column in links.items()
+            },
+        }
+        connection = self.repo.db.conn
+        connection.commit()
+        connection.execute("SAVEPOINT reversible_delete_planning")
+        try:
+            self._insert_journal(method, label, payload)
+            # The open savepoint makes the repository join this transaction.
+            getattr(self.repo, method)(entity_id)
+            connection.execute("RELEASE SAVEPOINT reversible_delete_planning")
+            connection.commit()
+        except Exception:
+            connection.execute("ROLLBACK TO SAVEPOINT reversible_delete_planning")
+            connection.execute("RELEASE SAVEPOINT reversible_delete_planning")
+            connection.rollback()
+            raise
+        self.prune()
+
+    def _validated_planning_payload(self, payload: dict[str, Any]) -> dict[str, Any]:
+        damaged = "O registo de alterações do planeamento está danificado."
+        table = payload.get("table")
+        row = payload.get("row")
+        children = payload.get("children")
+        links = payload.get("links")
+        if (
+            not isinstance(table, str)
+            or table not in self._PLANNING_ENTITIES
+            or not isinstance(row, dict)
+            or type(row.get("id")) is not int
+            or not isinstance(children, dict)
+            or not isinstance(links, dict)
+        ):
+            raise RuntimeError(damaged)
+        _method, child_columns, link_columns = self._PLANNING_ENTITIES[table]
+        if set(children) - set(child_columns) or set(links) - set(link_columns):
+            raise RuntimeError(damaged)
+        connection = self.repo.db.conn
+        self._validated_row_columns(connection, table, row)
+        total = 0
+        for name, rows in children.items():
+            if not isinstance(rows, list):
+                raise RuntimeError(damaged)
+            total += len(rows)
+            for child in rows:
+                if (
+                    not isinstance(child, dict)
+                    or child.get(child_columns[name]) != row["id"]
+                ):
+                    raise RuntimeError(damaged)
+                self._validated_row_columns(connection, name, child)
+        for name, rows in links.items():
+            allowed = {"id"} | ({"goal_name_snapshot"} if name == "transactions" else set())
+            if not isinstance(rows, list):
+                raise RuntimeError(damaged)
+            total += len(rows)
+            for linked in rows:
+                if (
+                    not isinstance(linked, dict)
+                    or type(linked.get("id")) is not int
+                    or set(linked) - allowed
+                ):
+                    raise RuntimeError(damaged)
+        if total > self._MAX_UNDO_ROWS:
+            raise RuntimeError("O histórico contém demasiados registos.")
+        return {"table": table, "row": row, "children": children, "links": links}
+
+    def _restore_deleted_planning(self, payload: dict[str, Any]) -> None:
+        connection = self.repo.db.conn
+        table = str(payload["table"])
+        _method, child_columns, link_columns = self._PLANNING_ENTITIES[table]
+
+        def insert(name: str, row: dict[str, Any]) -> int:
+            columns = self._validated_row_columns(connection, name, row)
+            cursor = connection.execute(
+                f"INSERT INTO {self._quote_identifier(name)}("
+                + ",".join(self._quote_identifier(column) for column in columns)
+                + f") VALUES({','.join('?' for _ in columns)})",
+                tuple(row[column] for column in columns),
+            )
+            return int(cursor.lastrowid)
+
+        row = dict(payload["row"])
+        # Creating planning records is not journalled, so a newer one may have
+        # taken this ID. Give the restored record a fresh ID in that case.
+        if self._rows_for_ids(table, "id", [row["id"]]):
+            del row["id"]
+        entity_id = insert(table, row)
+        for name, rows in payload["children"].items():
+            for original in rows:
+                child = {key: value for key, value in original.items() if key != "id"}
+                child[child_columns[name]] = entity_id
+                transaction_id = child.get("transaction_id")
+                if transaction_id is not None and not self._rows_for_ids(
+                    "transactions", "id", [int(transaction_id)]
+                ):
+                    child["transaction_id"] = None
+                insert(name, child)
+        for name, rows in payload["links"].items():
+            column = link_columns[name]
+            for linked in rows:
+                connection.execute(
+                    f"UPDATE {name} SET {column}=? WHERE id=? AND {column} IS NULL",
+                    (entity_id, linked["id"]),
+                )
+                if "goal_name_snapshot" in linked:
+                    connection.execute(
+                        "UPDATE transactions SET goal_name_snapshot=? "
+                        "WHERE id=? AND goal_id=?",
+                        (linked["goal_name_snapshot"], linked["id"], entity_id),
+                    )
+        self.repo._capture_planning_state(commit=False)
+
     def record_investment_disposal_undo(
         self, holding: dict[str, Any], after_holding: dict[str, Any] | None,
         event_key: str, event_value: str, transaction_id: int | None,
@@ -1377,8 +1554,13 @@ class ChangeJournalService:
             "transaction_meta",
             "transaction_splits",
             "transaction_attachments",
+            "broker_import_evidence",
         ):
             self._insert_rows(connection, table, list(snapshot.get(table, [])))
+        if "broker_import_evidence" not in snapshot and self._table_exists("broker_import_evidence"):
+            from database.broker_evidence import recover_rows
+
+            recover_rows(connection, [row["id"] for row in snapshot["transactions"]])
         for row in snapshot.get("transactions", []):
             gid = row.get("goal_id")
             if gid is not None:
@@ -1517,6 +1699,8 @@ class ChangeJournalService:
                     self._restore_deleted_snapshot(dict(payload.get("snapshot") or {}))
                 elif kind == "restore_deleted_holding":
                     self._restore_deleted_holding(dict(payload.get("holding") or {}))
+                elif kind == "restore_deleted_planning":
+                    self._restore_deleted_planning(payload)
                 elif kind == "restore_investment_disposal":
                     self._restore_investment_disposal(payload)
                 else:

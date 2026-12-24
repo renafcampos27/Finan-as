@@ -13,6 +13,7 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
 )
 
+from ui.components.buttons import WrappedTextButton
 from ui.components import (
     GlassCard,
     MetricCard,
@@ -433,14 +434,12 @@ class RiskResiliencePage(BasePage):
         intro.setWordWrap(True)
         self.actions_content.addWidget(intro)
         for action in data.get("actions", []):
-            button = QPushButton(
+            button = WrappedTextButton(
                 f"{action.get('icon', '•')}  {action.get('title', '')}\n"
-                f"     {action.get('message', '')}  →"
+                f"{action.get('message', '')}  →"
             )
             button.setObjectName("Secondary")
             button.setMinimumHeight(62)
-            button.setCursor(Qt.PointingHandCursor)
-            button.setStyleSheet("text-align:left; padding:9px 12px;")
             target_page = str(action.get("page") or "dashboard")
             button.clicked.connect(
                 lambda _checked=False, page=target_page: self.app.goto(page)

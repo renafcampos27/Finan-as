@@ -728,12 +728,6 @@ class StartupSecurityService:
         finally:
             temporary.unlink(missing_ok=True)
 
-    def _legacy_database_exists(self) -> bool:
-        return (
-            self._inspect_database_protection()
-            == DatabaseProtectionInspection.CONFIRMED_LEGACY
-        )
-
     def load_envelope(self) -> SecurityEnvelope:
         try:
             return read_envelope(self.envelope_path)

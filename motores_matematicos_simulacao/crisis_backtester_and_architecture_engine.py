@@ -111,23 +111,26 @@ def _safe_net_profit_pct(final_val: float, total_invested: float) -> float:
     return ((final_val - total_invested) / total_invested) * 100.0
 
 
-def run_timing_backtest(
+def run_timing_backtest_with_series(
     scenario: CrisisScenario,
     initial_capital: float = 100000.0,
     monthly_savings: float = 1000.0,
-) -> list[BacktestResult]:
-    """Executa a simulação comparativa das 4 estratégias de timing."""
+) -> dict[str, Any]:
+    """Executa o backtest comparativo devolvendo os resultados e as séries mensais exatas."""
     prices = generate_market_path(scenario)
-    results = []
+    results: list[BacktestResult] = []
+    series_by_strategy: dict[str, list[float]] = {}
+    capital = max(0.0, float(initial_capital))
+    monthly = max(0.0, float(monthly_savings))
 
     # 1. PURE LUMP SUM (100% Investido no Mês 0 + Aportes Mensais Fixos)
-    shares = initial_capital / prices[0] if (prices and prices[0] > 1e-12) else 0.0
-    total_invested = initial_capital
+    shares = capital / prices[0] if (prices and prices[0] > 1e-12) else 0.0
+    total_invested = capital
     portfolio_values = [shares * prices[0]] if prices else [0.0]
 
     for p in prices[1:]:
-        shares += monthly_savings / p if p > 1e-12 else 0.0
-        total_invested += monthly_savings
+        shares += monthly / p if p > 1e-12 else 0.0
+        total_invested += monthly
         portfolio_values.append(shares * p)
 
     final_val = portfolio_values[-1]
@@ -143,12 +146,13 @@ def run_timing_backtest(
             shares,
         )
     )
+    series_by_strategy["1. Pure Lump Sum"] = portfolio_values
 
     # 2. STATIC DCA (Capital inicial dividido por 24 meses + Aporte mensal fixo)
-    dca_tranche = initial_capital / 24.0
-    cash = initial_capital
+    dca_tranche = capital / 24.0
+    cash = capital
     shares = 0.0
-    total_invested = initial_capital
+    total_invested = capital
 
     # Mês 0: primeira tranche do capital inicial
     m0_alloc = min(cash, dca_tranche)
@@ -158,8 +162,8 @@ def run_timing_backtest(
 
     for p in prices[1:]:
         # Aporte mensal regular
-        shares += monthly_savings / p if p > 1e-12 else 0.0
-        total_invested += monthly_savings
+        shares += monthly / p if p > 1e-12 else 0.0
+        total_invested += monthly
         # Alocação de capital inicial em 24 meses
         if cash > 0:
             invest_amount = min(cash, dca_tranche)
@@ -180,10 +184,11 @@ def run_timing_backtest(
             shares,
         )
     )
+    series_by_strategy["2. Static DCA (24m)"] = dca_portfolio_values
 
     # 3. ENHANCED DCA (Aporte mensal multiplicado por M = 1 + 2*|DD|)
-    shares = initial_capital / prices[0] if (prices and prices[0] > 1e-12) else 0.0
-    total_invested = initial_capital
+    shares = capital / prices[0] if (prices and prices[0] > 1e-12) else 0.0
+    total_invested = capital
     edca_values = [shares * prices[0]] if prices else [0.0]
     peak_price = prices[0] if prices else 100.0
 
@@ -191,7 +196,7 @@ def run_timing_backtest(
         peak_price = max(peak_price, p)
         current_dd = (p - peak_price) / peak_price if peak_price > 1e-12 else 0.0
         m = 1.0 + 2.0 * abs(min(0.0, current_dd))
-        monthly_amount = monthly_savings * m
+        monthly_amount = monthly * m
         shares += monthly_amount / p if p > 1e-12 else 0.0
         total_invested += monthly_amount
         edca_values.append(shares * p)
@@ -209,15 +214,16 @@ def run_timing_backtest(
             shares,
         )
     )
+    series_by_strategy["3. Enhanced DCA"] = edca_values
 
     # 4. CRISIS ALPHA LADDER (75% Inicial + 25% Dry Powder escalonado a -10%, -20%, -30%, -40%, -50%)
-    dry_powder = initial_capital * 0.25
+    dry_powder = capital * 0.25
     shares = (
-        (initial_capital * 0.75) / prices[0]
+        (capital * 0.75) / prices[0]
         if (prices and prices[0] > 1e-12)
         else 0.0
     )
-    total_invested = initial_capital
+    total_invested = capital
     ladder_values = [shares * prices[0] + dry_powder] if prices else [0.0]
 
     tranches = [
@@ -236,7 +242,7 @@ def run_timing_backtest(
         # Verificar gatilhos de tranches de crise
         for threshold, pct_alloc in tranches:
             if current_dd <= threshold and threshold not in triggered_tranches:
-                alloc_val = (initial_capital * 0.25) * pct_alloc
+                alloc_val = (capital * 0.25) * pct_alloc
                 if dry_powder >= alloc_val:
                     shares += alloc_val / p if p > 1e-12 else 0.0
                     dry_powder -= alloc_val
@@ -244,8 +250,8 @@ def run_timing_backtest(
 
         # Aporte mensal com multiplicador
         m = 1.0 + 2.0 * abs(min(0.0, current_dd))
-        shares += (monthly_savings * m) / p if p > 1e-12 else 0.0
-        total_invested += monthly_savings * m
+        shares += (monthly * m) / p if p > 1e-12 else 0.0
+        total_invested += monthly * m
         ladder_values.append(shares * p + dry_powder)
 
     final_val = ladder_values[-1]
@@ -261,8 +267,30 @@ def run_timing_backtest(
             shares,
         )
     )
+    series_by_strategy["4. Crisis Alpha Ladder"] = ladder_values
 
-    return results
+    return {
+        "scenario": scenario,
+        "prices": prices,
+        "results": results,
+        "series": series_by_strategy,
+        "triggered_thresholds": sorted(triggered_tranches, reverse=True),
+    }
+
+
+def run_timing_backtest(
+    scenario: CrisisScenario,
+    initial_capital: float = 100000.0,
+    monthly_savings: float = 1000.0,
+) -> list[BacktestResult]:
+    """Executa a simulação comparativa das 4 estratégias de timing."""
+    return list(
+        run_timing_backtest_with_series(
+            scenario,
+            initial_capital=initial_capital,
+            monthly_savings=monthly_savings,
+        )["results"]
+    )
 
 
 run_crisis_backtest = run_timing_backtest

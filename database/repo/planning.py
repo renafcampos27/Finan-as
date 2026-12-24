@@ -8,6 +8,7 @@ Mantém a base de dados e a app clássica intactas; esta é apenas uma camada vi
 
 from __future__ import annotations
 
+import json
 import uuid
 from contextlib import contextmanager
 from datetime import date, timedelta
@@ -15,6 +16,7 @@ from typing import Any, Iterator, Optional
 
 
 from database.validation import sql_finite_number
+from utils.company_identity import is_stock_asset_class, normalize_holding_company_identity
 from utils.helpers import (
     require_eur_cent_precision,
     require_iso_date,
@@ -22,6 +24,23 @@ from utils.helpers import (
     row_get,
     safe_float,
 )
+
+
+_HOLDING_VALUATION_PREFIX = "holding_valuation_v1:"
+_HOLDING_COMPANY_PREFIX = "holding_company_v1:"
+
+
+def _valuation_provenance(source: str, as_of: str) -> tuple[str, str]:
+    if source not in ("manual", "statement"):
+        raise ValueError("Seleciona uma origem válida para o valor atual.")
+    if not isinstance(as_of, str):
+        raise ValueError("Indica a data da avaliação no formato AAAA-MM-DD.")
+    as_of = as_of.strip()
+    if as_of:
+        as_of = require_iso_date(as_of, field_name="data da avaliação")
+        if as_of > date.today().isoformat():
+            raise ValueError("A data da avaliação não pode ser futura.")
+    return source, as_of
 
 
 class PlanningRepoMixin:
@@ -46,7 +65,12 @@ class PlanningRepoMixin:
         include_investments: bool = False,
         capture_state: bool = True,
     ) -> Iterator[Any]:
-        """Commit a planning edit and its historical state as one unit."""
+        """Commit a planning edit and its historical state as one unit.
+
+        Resolve accounts and categories inside the block: creating one opens a
+        transaction, and outside the block it would look like the caller's own,
+        so nothing here would be committed.
+        """
 
         if not savepoint.replace("_", "").isalnum():
             raise ValueError("Invalid planning savepoint name")
@@ -77,6 +101,108 @@ class PlanningRepoMixin:
 
     def holdings(self) -> list[Any]:
         return self.q("SELECT * FROM holdings ORDER BY asset_class, name")
+
+    def holding_company_identities(self) -> dict[str, tuple[str, str]]:
+        """Return ticker/exchange pairs entered for currently held stocks."""
+        rows = self.q(
+            """
+            SELECT h.stable_id, h.asset_class, s.value AS identity
+            FROM holdings h JOIN settings s ON s.key=? || h.stable_id
+            WHERE h.stable_id<>''
+            """,
+            (_HOLDING_COMPANY_PREFIX,),
+        )
+        result: dict[str, tuple[str, str]] = {}
+        for row in rows:
+            if not is_stock_asset_class(row["asset_class"]):
+                continue
+            try:
+                data = json.loads(row["identity"])
+                if not isinstance(data, list) or len(data) != 2:
+                    continue
+                identity = normalize_holding_company_identity(*data)
+            except (TypeError, ValueError, RecursionError):
+                continue
+            if identity is not None:
+                result[row["stable_id"]] = identity
+        return result
+
+    @staticmethod
+    def _write_holding_company_identity(
+        connection: Any, stable_id: str, identity: tuple[str, str] | None
+    ) -> None:
+        if not stable_id:
+            if identity is not None:
+                raise ValueError("Não foi possível identificar este investimento.")
+            return
+        key = _HOLDING_COMPANY_PREFIX + stable_id
+        if identity is None:
+            connection.execute("DELETE FROM settings WHERE key=?", (key,))
+            return
+        connection.execute(
+            "INSERT INTO settings(key,value) VALUES(?,?) "
+            "ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+            (key, json.dumps(identity)),
+        )
+
+    def holding_valuations(self) -> dict[str, tuple[str, str]]:
+        """Return confirmed valuation provenance keyed by stable holding ID."""
+        rows = self.q(
+            """
+            SELECT h.stable_id, h.value, h.currency, h.exchange_rate, s.value AS provenance
+            FROM holdings h JOIN settings s ON s.key=? || h.stable_id
+            WHERE h.stable_id<>''
+            """,
+            (_HOLDING_VALUATION_PREFIX,),
+        )
+        result: dict[str, tuple[str, str]] = {}
+        for row in rows:
+            try:
+                details = json.loads(row["provenance"])
+                if (
+                    details["value"] != row["value"]
+                    or details["currency"] != row["currency"]
+                    or details["exchange_rate"] != row["exchange_rate"]
+                ):
+                    continue
+                result[row["stable_id"]] = _valuation_provenance(
+                    details["source"], details["date"]
+                )
+            except (TypeError, ValueError, KeyError):
+                continue
+        return result
+
+    @staticmethod
+    def _write_holding_valuation(
+        connection: Any,
+        stable_id: str,
+        provenance: tuple[str, str],
+        value: float,
+        currency: str,
+        exchange_rate: float,
+    ) -> None:
+        # Keep the evidence in the database backup without changing the
+        # protected schema or the holding rows used by the undo journal.
+        key = _HOLDING_VALUATION_PREFIX + stable_id
+        if provenance == ("manual", ""):
+            connection.execute("DELETE FROM settings WHERE key=?", (key,))
+            return
+        source, as_of = provenance
+        details = json.dumps(
+            {
+                "source": source,
+                "date": as_of,
+                "value": value,
+                "currency": currency,
+                "exchange_rate": exchange_rate,
+            },
+            allow_nan=False,
+        )
+        connection.execute(
+            "INSERT INTO settings(key,value) VALUES(?,?) "
+            "ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+            (key, details),
+        )
 
     def record_investment_disposal(
         self,
@@ -228,7 +354,19 @@ class PlanningRepoMixin:
         exchange_rate: float = 1.0,
         acquisition_date: str = "",
         jurisdiction: str = "PT",
+        historical_exchange_rate: Optional[float] = None,
+        *,
+        valuation_source: str | None = None,
+        valuation_date: str = "",
+        company_ticker: str | None = None,
+        company_exchange: str | None = None,
     ) -> int:
+        identity = normalize_holding_company_identity(company_ticker, company_exchange)
+        if identity is not None and not is_stock_asset_class(asset_class):
+            raise ValueError("A análise da empresa está disponível para investimentos do tipo Ações.")
+        provenance = _valuation_provenance(
+            "manual" if valuation_source is None else valuation_source, valuation_date
+        )
         basis_known = (
             bool(cost_basis_known)
             if cost_basis_known is not None
@@ -242,6 +380,11 @@ class PlanningRepoMixin:
         rate = float(exchange_rate or 1.0)
         if rate <= 0:
             rate = 1.0
+        hist_rate: Optional[float] = None
+        if historical_exchange_rate is not None:
+            parsed_hr = float(historical_exchange_rate)
+            if parsed_hr > 0:
+                hist_rate = parsed_hr
         acq_date = str(acquisition_date or "").strip()[:10]
         if acq_date:
             try:
@@ -250,23 +393,23 @@ class PlanningRepoMixin:
                 acq_date = ""
         juris = str(jurisdiction or "PT").strip().upper()[:2] or "PT"
         stable_id = self._new_stable_id("ast")
-        linked_account_id = ""
-        linked_account_name = ""
-        if str(linked_account or "").strip():
-            linked_account_id, linked_account_name = self.account_identity(
-                linked_account
-            )
         with self._planning_write(
             "add_holding", include_investments=True
         ) as connection:
+            linked_account_id = ""
+            linked_account_name = ""
+            if str(linked_account or "").strip():
+                linked_account_id, linked_account_name = self.account_identity(
+                    linked_account
+                )
             cur = connection.execute(
                 """
                 INSERT INTO holdings(
                     name, asset_class, account, value, cost_basis,
                     cost_basis_known, fees, linked_account, linked_account_id,
                     stable_id, notes, currency, exchange_rate,
-                    acquisition_date, jurisdiction
-                ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+                    acquisition_date, jurisdiction, historical_exchange_rate
+                ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
                 """,
                 (
                     name.strip(),
@@ -284,8 +427,15 @@ class PlanningRepoMixin:
                     rate,
                     acq_date,
                     juris,
+                    hist_rate,
                 ),
             )
+            if provenance != ("manual", ""):
+                self._write_holding_valuation(
+                    connection, stable_id, provenance, float(value or 0), curr, rate
+                )
+            if identity is not None:
+                self._write_holding_company_identity(connection, stable_id, identity)
         return int(cur.lastrowid)
 
     def update_holding(
@@ -304,7 +454,24 @@ class PlanningRepoMixin:
         exchange_rate: float = 1.0,
         acquisition_date: str = "",
         jurisdiction: str = "PT",
+        historical_exchange_rate: Optional[float] = None,
+        *,
+        valuation_source: str | None = None,
+        valuation_date: str = "",
+        company_ticker: str | None = None,
+        company_exchange: str | None = None,
     ) -> None:
+        identity = normalize_holding_company_identity(company_ticker, company_exchange)
+        stock = is_stock_asset_class(asset_class)
+        if identity is not None and not stock:
+            raise ValueError("A análise da empresa está disponível para investimentos do tipo Ações.")
+        provenance = (
+            _valuation_provenance(
+                "manual" if valuation_source is None else valuation_source, valuation_date
+            )
+            if valuation_source is not None or valuation_date
+            else None
+        )
         basis_known = (
             bool(cost_basis_known)
             if cost_basis_known is not None
@@ -318,6 +485,11 @@ class PlanningRepoMixin:
         rate = float(exchange_rate or 1.0)
         if rate <= 0:
             rate = 1.0
+        hist_rate: Optional[float] = None
+        if historical_exchange_rate is not None:
+            parsed_hr = float(historical_exchange_rate)
+            if parsed_hr > 0:
+                hist_rate = parsed_hr
         acq_date = str(acquisition_date or "").strip()[:10]
         if acq_date:
             try:
@@ -325,22 +497,29 @@ class PlanningRepoMixin:
             except ValueError:
                 acq_date = ""
         juris = str(jurisdiction or "PT").strip().upper()[:2] or "PT"
-        linked_account_id = ""
-        linked_account_name = ""
-        if str(linked_account or "").strip():
-            linked_account_id, linked_account_name = self.account_identity(
-                linked_account
-            )
         with self._planning_write(
             "update_holding", include_investments=True
         ) as connection:
-            cur = connection.execute(
+            linked_account_id = ""
+            linked_account_name = ""
+            if str(linked_account or "").strip():
+                linked_account_id, linked_account_name = self.account_identity(
+                    linked_account
+                )
+            previous = connection.execute(
+                "SELECT stable_id,value,currency,exchange_rate FROM holdings WHERE id=?",
+                (int(holding_id),),
+            ).fetchone()
+            if previous is None:
+                raise ValueError(f"Holding not found: {holding_id}")
+            connection.execute(
                 """
                 UPDATE holdings
                 SET name=?, asset_class=?, account=?, value=?, cost_basis=?,
                     cost_basis_known=?, fees=?, linked_account=?,
                     linked_account_id=?, notes=?, currency=?, exchange_rate=?,
-                    acquisition_date=?, jurisdiction=?
+                    acquisition_date=?, jurisdiction=?,
+                    historical_exchange_rate=COALESCE(?, historical_exchange_rate)
                 WHERE id=?
                 """,
                 (
@@ -358,17 +537,87 @@ class PlanningRepoMixin:
                     rate,
                     acq_date,
                     juris,
+                    hist_rate,
                     int(holding_id),
                 ),
             )
-            if cur.rowcount == 0:
-                raise ValueError(f"Holding not found: {holding_id}")
+            valuation_changed = (
+                previous["value"] != float(value or 0)
+                or previous["currency"] != curr
+                or previous["exchange_rate"] != rate
+            )
+            if provenance is not None or valuation_changed:
+                self._write_holding_valuation(
+                    connection,
+                    previous["stable_id"],
+                    provenance or ("manual", ""),
+                    float(value or 0),
+                    curr,
+                    rate,
+                )
+            if company_ticker is not None or company_exchange is not None or not stock:
+                self._write_holding_company_identity(connection, previous["stable_id"], identity)
 
     def delete_holding(self, holding_id: int) -> None:
         with self._planning_write(
             "delete_holding", include_investments=True
         ) as connection:
             connection.execute("DELETE FROM holdings WHERE id=?", (int(holding_id),))
+
+    def dividends(self, fiscal_year: Optional[int] = None) -> list[Any]:
+        if fiscal_year is not None:
+            prefix = f"{int(fiscal_year):04d}-%"
+            return self.q(
+                "SELECT * FROM dividends WHERE payment_date LIKE ? ORDER BY payment_date DESC, id DESC",
+                (prefix,),
+            )
+        return self.q("SELECT * FROM dividends ORDER BY payment_date DESC, id DESC")
+
+    def add_dividend(
+        self,
+        *,
+        asset_symbol: str,
+        payment_date: str,
+        gross_amount_eur: float,
+        foreign_tax_withheld_eur: float = 0.0,
+        domestic_tax_withheld_eur: float = 0.0,
+        country_code: str = "US",
+        has_treaty_form: bool = True,
+        asset_name: str = "",
+        notes: str = "",
+    ) -> int:
+        sym = str(asset_symbol or "").strip().upper()
+        if not sym:
+            raise ValueError("O símbolo do ativo é obrigatório.")
+        pay_date = str(payment_date or date.today().isoformat())[:10]
+        date.fromisoformat(pay_date)
+        country = str(country_code or "US").strip().upper()[:2] or "US"
+        with self._planning_write("add_dividend") as connection:
+            cur = connection.execute(
+                """
+                INSERT INTO dividends(
+                    asset_symbol, asset_name, payment_date, gross_amount_eur,
+                    foreign_tax_withheld_eur, domestic_tax_withheld_eur,
+                    country_code, has_treaty_form, notes
+                ) VALUES(?,?,?,?,?,?,?,?,?)
+                """,
+                (
+                    sym,
+                    str(asset_name or sym).strip(),
+                    pay_date,
+                    max(0.0, float(gross_amount_eur or 0.0)),
+                    max(0.0, float(foreign_tax_withheld_eur or 0.0)),
+                    max(0.0, float(domestic_tax_withheld_eur or 0.0)),
+                    country,
+                    1 if has_treaty_form else 0,
+                    str(notes or "").strip(),
+                ),
+            )
+        return int(cur.lastrowid)
+
+    def delete_dividend(self, dividend_id: int) -> None:
+        with self._planning_write("delete_dividend") as connection:
+            connection.execute("DELETE FROM dividends WHERE id=?", (int(dividend_id),))
 
     def liabilities(self) -> list[Any]:
         return self.q(
@@ -389,11 +638,11 @@ class PlanningRepoMixin:
         monthly_payment: float,
         notes: str = "",
     ) -> int:
-        account_id = ""
-        account_name = account.strip()
-        if account_name:
-            account_id, account_name = self.account_identity(account_name)
         with self._planning_write("add_liability") as connection:
+            account_id = ""
+            account_name = account.strip()
+            if account_name:
+                account_id, account_name = self.account_identity(account_name)
             cur = connection.execute(
                 """
                 INSERT INTO liabilities(
@@ -425,11 +674,11 @@ class PlanningRepoMixin:
         monthly_payment: float,
         notes: str = "",
     ) -> None:
-        account_id = ""
-        account_name = account.strip()
-        if account_name:
-            account_id, account_name = self.account_identity(account_name)
         with self._planning_write("update_liability") as connection:
+            account_id = ""
+            account_name = account.strip()
+            if account_name:
+                account_id, account_name = self.account_identity(account_name)
             cur = connection.execute(
                 """
                 UPDATE liabilities
@@ -472,19 +721,6 @@ class PlanningRepoMixin:
         rows = self.q("SELECT * FROM subscriptions WHERE id=?", (int(subscription_id),))
         return rows[0] if rows else None
 
-    def active_subscription_upcoming(self, limit: int = 8) -> list[Any]:
-        from services.payments import PaymentsService
-
-        service = PaymentsService(self)
-        rows = []
-        for source in self.subscriptions(active_only=True):
-            row = dict(source)
-            row["day"] = int(row_get(source, "renewal_day", 1) or 1)
-            row["next_date"] = service.next_subscription_due_date(source).isoformat()
-            rows.append(row)
-        rows.sort(key=lambda row: (row["next_date"], str(row.get("name") or "")))
-        return rows[: max(0, int(limit))]
-
     def add_subscription(
         self,
         name: str,
@@ -501,13 +737,13 @@ class PlanningRepoMixin:
         payment_method: str = "",
     ) -> int:
         amount = abs(require_nonzero_eur(amount, field_name="valor da subscrição"))
-        category_id, category = self.category_identity(
-            category.strip() or "Outros",
-            create=True,
-            kind="expense",
-        )
-        account_id, account = self.account_identity(account)
         with self._planning_write("add_subscription") as connection:
+            category_id, category = self.category_identity(
+                category.strip() or "Outros",
+                create=True,
+                kind="expense",
+            )
+            account_id, account = self.account_identity(account)
             cur = connection.execute(
                 "INSERT INTO subscriptions("
                 "name,amount,category,renewal_day,period,notes,active,"
@@ -570,13 +806,13 @@ class PlanningRepoMixin:
                 str(row_get(existing, "payment_method", "")) if existing else ""
             )
         amount = abs(require_nonzero_eur(amount, field_name="valor da subscrição"))
-        category_id, category = self.category_identity(
-            category.strip() or "Outros",
-            create=True,
-            kind="expense",
-        )
-        account_id, account = self.account_identity(account)
         with self._planning_write("update_subscription") as connection:
+            category_id, category = self.category_identity(
+                category.strip() or "Outros",
+                create=True,
+                kind="expense",
+            )
+            account_id, account = self.account_identity(account)
             cur = connection.execute(
                 """
                 UPDATE subscriptions
@@ -1143,9 +1379,9 @@ class PlanningRepoMixin:
             raise
 
     def delete_scheduled_payment(self, payment_id: int) -> None:
-        connection = self.db.conn
-        connection.execute("SAVEPOINT delete_scheduled_payment")
-        try:
+        with self._planning_write(
+            "delete_scheduled_payment", capture_state=False
+        ) as connection:
             connection.execute(
                 "DELETE FROM scheduled_payment_occurrences WHERE scheduled_id=?",
                 (int(payment_id),),
@@ -1155,12 +1391,6 @@ class PlanningRepoMixin:
             )
             if cursor.rowcount == 0:
                 raise ValueError(f"Scheduled payment not found: {payment_id}")
-            connection.execute("RELEASE SAVEPOINT delete_scheduled_payment")
-            connection.commit()
-        except Exception:
-            connection.execute("ROLLBACK TO SAVEPOINT delete_scheduled_payment")
-            connection.execute("RELEASE SAVEPOINT delete_scheduled_payment")
-            raise
 
     def scheduled_payment_occurrence_exists(
         self,
@@ -1558,10 +1788,7 @@ class PlanningRepoMixin:
         """Delete a goal without orphaning its historical transfer context."""
 
         goal_id = int(goal_id)
-        connection = self.db.conn
-        connection.execute("SAVEPOINT delete_goal")
-
-        try:
+        with self._planning_write("delete_goal") as connection:
             row = connection.execute(
                 "SELECT name FROM goals WHERE id=?", (goal_id,)
             ).fetchone()
@@ -1582,14 +1809,6 @@ class PlanningRepoMixin:
             cursor = connection.execute("DELETE FROM goals WHERE id=?", (goal_id,))
             if cursor.rowcount != 1:
                 raise RuntimeError("O objetivo não foi eliminado por completo.")
-            self._capture_planning_state(commit=False)
-            connection.execute("RELEASE SAVEPOINT delete_goal")
-            connection.commit()
-        except Exception:
-            connection.execute("ROLLBACK TO SAVEPOINT delete_goal")
-            connection.execute("RELEASE SAVEPOINT delete_goal")
-            connection.rollback()
-            raise
 
     def planned_purchases(self) -> list[Any]:
         return self.q(
@@ -1662,14 +1881,12 @@ class PlanningRepoMixin:
             raise
 
     def delete_planned_purchase(self, purchase_id: int) -> None:
-        try:
-            self.db.conn.execute(
+        with self._planning_write(
+            "delete_planned_purchase", capture_state=False
+        ) as connection:
+            connection.execute(
                 "DELETE FROM planned_purchases WHERE id=?", (int(purchase_id),)
             )
-            self.db.conn.commit()
-        except Exception:
-            self.db.conn.rollback()
-            raise
 
     def monthly_goals(self, ym: str) -> list[Any]:
         return self.q(
@@ -1685,15 +1902,15 @@ class PlanningRepoMixin:
         target: float,
         notes: str = "",
     ) -> None:
-        category_id = ""
-        category_name = category.strip()
-        if category_name:
-            category_id, category_name = self.category_identity(
-                category_name,
-                create=True,
-                kind="expense",
-            )
         with self._planning_write("add_monthly_goal", capture_state=True) as connection:
+            category_id = ""
+            category_name = category.strip()
+            if category_name:
+                category_id, category_name = self.category_identity(
+                    category_name,
+                    create=True,
+                    kind="expense",
+                )
             connection.execute(
                 "INSERT INTO monthly_goals("
                 "month,name,goal_type,category,category_id,target_value,notes"

@@ -19,6 +19,10 @@ from ui.components import (
 from ui.core.theme import Theme
 
 
+# These checks read the populated sample ledger, which is now opt-in.
+pytestmark = pytest.mark.finance_profile("demo")
+
+
 @pytest.fixture
 def repo(tmp_path: Path, monkeypatch):
     import utils.config as config

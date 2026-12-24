@@ -133,11 +133,13 @@ def test_v335_blocks_unsupported_search_overlay_without_changing_movements(
     damaged = sqlite3.connect(str(database_file))
     try:
         assert damaged.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
-        with pytest.raises(sqlite3.DatabaseError, match="malformed"):
+        with pytest.raises(sqlite3.DatabaseError) as damage:
             damaged.execute(
                 "UPDATE transactions SET description=? WHERE id=?",
                 ("Falha esperada", transaction_id),
             )
+        assert damage.value.sqlite_errorcode & 0xFF == sqlite3.SQLITE_CORRUPT
+        assert is_sqlite_corruption_error(damage.value)
         damaged.rollback()
     finally:
         damaged.close()

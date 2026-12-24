@@ -31,7 +31,9 @@ class MonteCarloChart(StableChart):
                 "year": "count",
                 "invested": "money",
                 "p10": "money",
+                "p25": "money",
                 "p50": "money",
+                "p75": "money",
                 "p90": "money",
                 "probability_target": "percent",
                 "probability_loss_real": "percent",
@@ -79,19 +81,21 @@ class MonteCarloChart(StableChart):
             super().mouseMoveEvent(event)
             return
         plot = QRectF(72, 42, max(100, self.width() - 94), max(100, self.height() - 92))
+        hovered = None
         if plot.contains(event.position()):
             ratio = (event.position().x() - plot.left()) / max(1.0, plot.width())
-            self.hover_index = max(
+            hovered = max(
                 0, min(len(self.rows) - 1, int(round(ratio * (len(self.rows) - 1))))
             )
-        else:
-            self.hover_index = None
-        self.invalidate_cache()
+        if hovered != self.hover_index:
+            self.hover_index = hovered
+            self.invalidate_cache()
         super().mouseMoveEvent(event)
 
     def leaveEvent(self, event):  # type: ignore[override]
-        self.hover_index = None
-        self.invalidate_cache()
+        if self.hover_index is not None:
+            self.hover_index = None
+            self.invalidate_cache()
         super().leaveEvent(event)
 
     def render_chart(self, painter: QPainter) -> None:
@@ -291,13 +295,22 @@ class MonteCarloChart(StableChart):
             row = self.rows[idx]
             anchor = pts_p50[idx]
             draw_crosshair_and_halo(painter, anchor, plot, acc_col, theme=theme)
-            draw_chart_tooltip(
-                painter,
-                anchor,
-                f"Ano {int(row['year'])}",
+            tooltip_rows: list[tuple[str, str, QColor | None]] = [
+                ("P90 (Otimista)", eur(row["p90"], theme.privacy), sec_col),
+            ]
+            if "p75" in row:
+                tooltip_rows.append(
+                    ("P75 (Quartil sup.)", eur(row["p75"], theme.privacy), acc_col)
+                )
+            tooltip_rows.append(
+                ("Mediana P50", eur(row["p50"], theme.privacy), acc_col)
+            )
+            if "p25" in row:
+                tooltip_rows.append(
+                    ("P25 (Quartil inf.)", eur(row["p25"], theme.privacy), _chart_muted(theme))
+                )
+            tooltip_rows.extend(
                 [
-                    ("P90 (Otimista)", eur(row["p90"], theme.privacy), sec_col),
-                    ("Mediana P50", eur(row["p50"], theme.privacy), acc_col),
                     (
                         "P10 (Conservador)",
                         eur(row["p10"], theme.privacy),
@@ -314,7 +327,13 @@ class MonteCarloChart(StableChart):
                         percent(row["probability_loss_real"], theme.privacy),
                         _chart_negative(theme),
                     ),
-                ],
+                ]
+            )
+            draw_chart_tooltip(
+                painter,
+                anchor,
+                f"Ano {int(row['year'])}",
+                tooltip_rows,
                 self.rect(),
                 theme=theme,
                 accent_color=acc_col,

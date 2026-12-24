@@ -8,6 +8,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(SPECPATH)))  # noqa: F821 - injected by PyInstaller
 from scripts.bundle_provenance import validate_binary_provenance
+from scripts.prepare_windows_sqlite import prepare_windows_sqlite
 
 
 page_hidden_imports = sorted(set(
@@ -15,6 +16,7 @@ page_hidden_imports = sorted(set(
     + collect_submodules("services")
     + collect_submodules("domain")
     + collect_submodules("ui.components")
+    + collect_submodules("motores_matematicos_simulacao")
     + [
         # Startup-security KDF: PyInstaller cannot see these through the
         # lazy `from argon2.low_level import ...` inside backup_crypto.
@@ -40,6 +42,16 @@ a = Analysis(  # noqa: F821 - injected by PyInstaller
     noarchive=False,
     optimize=0,
 )
+sqlite_dll = prepare_windows_sqlite(Path(SPECPATH) / "build" / "sqlite")  # noqa: F821
+sqlite_binaries = [entry for entry in a.binaries if entry[0].casefold() == "sqlite3.dll"]
+if len(sqlite_binaries) != 1:
+    raise ValueError(f"Expected one SQLite runtime in the bundle, found {len(sqlite_binaries)}")
+sqlite_entry = sqlite_binaries[0]
+a.binaries = [
+    (destination, str(sqlite_dll), kind) if destination == sqlite_entry[0] else
+    (destination, original, kind)
+    for destination, original, kind in a.binaries
+]
 binary_provenance = validate_binary_provenance(
     a.binaries,
     source_root=Path(SPECPATH),  # noqa: F821 - injected by PyInstaller
@@ -76,6 +88,6 @@ coll = COLLECT(  # noqa: F821 - injected by PyInstaller
     a.datas,
     strip=False,
     upx=True,
-    upx_exclude=[],
+    upx_exclude=["sqlite3.dll"],
     name='LiquidGlass',
 )

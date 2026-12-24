@@ -33,6 +33,13 @@ if TYPE_CHECKING:
         ScoreTrendChart,
     )
     from .financial_pulse import CumulativeCashflowChart, SavingsEfficiencyChart
+    from .fire_lab import (
+        CompoundInterestChart,
+        CrisisBacktestChart,
+        FireTrajectoryChart,
+        SwrSensitivityHeatmapChart,
+    )
+    from .fiscal_debt import DebtPayoffChart, EfaturaProgressChart
     from .habit_plan import HabitPlanTrackingChart
     from .habit_simulation import HabitImpactChart
     from .heatmap import HeatmapChart
@@ -48,6 +55,7 @@ if TYPE_CHECKING:
         RecurringCommitmentsTimelineChart,
     )
     from .radar import RadarChart
+    from .quant_portfolio import BenchmarkDrawdownChart, HistoricalNetWorthChart
     from .sankey import SankeyChart
     from .score import ScoreGauge
     from .treemap import TreemapChart
@@ -86,6 +94,14 @@ _LAZY_EXPORTS: dict[str, tuple[str, str]] = {
     "InvestmentEvolutionChart": (".investment", "InvestmentEvolutionChart"),
     "InvestmentProjectionChart": (".investment", "InvestmentProjectionChart"),
     "PortfolioContributionChart": (".investment", "PortfolioContributionChart"),
+    "BenchmarkDrawdownChart": (".quant_portfolio", "BenchmarkDrawdownChart"),
+    "HistoricalNetWorthChart": (".quant_portfolio", "HistoricalNetWorthChart"),
+    "CompoundInterestChart": (".fire_lab", "CompoundInterestChart"),
+    "CrisisBacktestChart": (".fire_lab", "CrisisBacktestChart"),
+    "FireTrajectoryChart": (".fire_lab", "FireTrajectoryChart"),
+    "SwrSensitivityHeatmapChart": (".fire_lab", "SwrSensitivityHeatmapChart"),
+    "DebtPayoffChart": (".fiscal_debt", "DebtPayoffChart"),
+    "EfaturaProgressChart": (".fiscal_debt", "EfaturaProgressChart"),
     "RadarChart": (".radar", "RadarChart"),
     "SankeyChart": (".sankey", "SankeyChart"),
     "ScoreGauge": (".score", "ScoreGauge"),
@@ -132,6 +148,14 @@ __all__ = [
     "InvestmentEvolutionChart",
     "InvestmentProjectionChart",
     "PortfolioContributionChart",
+    "BenchmarkDrawdownChart",
+    "HistoricalNetWorthChart",
+    "CompoundInterestChart",
+    "CrisisBacktestChart",
+    "FireTrajectoryChart",
+    "SwrSensitivityHeatmapChart",
+    "DebtPayoffChart",
+    "EfaturaProgressChart",
     "RadarChart",
     "SankeyChart",
     "ScoreGauge",

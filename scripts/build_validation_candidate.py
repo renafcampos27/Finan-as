@@ -28,6 +28,7 @@ from scripts.package_integrity import (
     verify_package,
 )
 from scripts.bundle_provenance import trusted_build_path
+from scripts.prepare_windows_sqlite import SQLITE_VERSION
 
 
 ROOT_INPUTS = (
@@ -46,6 +47,7 @@ ROOT_INPUTS = (
 SOURCE_DIRECTORIES = (
     "database",
     "domain",
+    "motores_matematicos_simulacao",
     "services",
     "ui",
     "utils",
@@ -297,6 +299,18 @@ def build_candidate(project: Path, output: Path) -> dict[str, Any]:
             raise ValueError(f"Candidate omits required PDF runtime: {name}")
     print("Executing real frozen operations from the retained bundle", flush=True)
     evidence = run_packaged_probe(bundle / "LiquidGlass.exe")
+    expected_runtime = {
+        "pyside6": pinned["PySide6"],
+        "qt": pinned["PySide6"],
+        "cryptography": pinned["cryptography"],
+        "sqlite": SQLITE_VERSION,
+    }
+    if any(evidence.get(name) != version for name, version in expected_runtime.items()):
+        raise ValueError(f"Frozen runtime does not match expected versions: {expected_runtime}")
+    if not evidence.get("sqlite_source_id") or not evidence["functional_checks"].get(
+        "sqlite_wal_fts", {}
+    ).get("passed"):
+        raise ValueError("Frozen SQLite source ID or WAL/FTS check missing")
     evidence_dir = bundle / "evidence"
     evidence_dir.mkdir()
     (evidence_dir / "package_self_test.json").write_text(
@@ -352,6 +366,7 @@ def build_candidate(project: Path, output: Path) -> dict[str, Any]:
             "bits": 64,
             "requires_python_on_target": False,
         },
+        "runtime": {name: evidence[name] for name in (*expected_runtime, "sqlite_source_id")},
         "self_test": {"passed": True, "report": "evidence/package_self_test.json"},
         "installation": {
             "requires_admin": False,

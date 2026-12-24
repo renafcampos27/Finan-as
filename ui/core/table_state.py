@@ -5,7 +5,7 @@ import json
 import re
 import unicodedata
 import weakref
-from typing import Any
+from typing import Any, Callable
 
 from PySide6.QtCore import QAbstractItemModel, QEvent, QObject, QTimer, Qt
 from PySide6.QtWidgets import (
@@ -33,6 +33,35 @@ class TableColumnWidthManager(QObject):
     STATE_PREFIX = "table_columns:v2"
     STATE_VERSION = 3
     COLUMN_IDS_BY_TABLE: dict[str, tuple[str, ...]] = {
+        # These IDs match the former title-derived ones, so layouts that users
+        # already saved for these three tables keep working.
+        "budgets.smart_forecast_v5": (
+            "categoria",
+            "gasto",
+            "orcamento",
+            "transitado",
+            "limite_efetivo",
+            "projecao",
+            "usado",
+            "sugestao",
+            "rutura_prevista",
+            "estado",
+        ),
+        "portfolio.mortgage_shock": (
+            "choque_euribor",
+            "euribor",
+            "tan_total",
+            "prestacao_mensal",
+            "impacto_mensal",
+            "juros_totais_restantes",
+        ),
+        "simulations.crisis_backtest": (
+            "estrategia",
+            "total_investido",
+            "valor_final",
+            "lucro_liquido",
+            "max_drawdown",
+        ),
         "ai.conversation_history": ("date", "month", "type", "model", "summary"),
         "budgets.assistant_categories": ("category", "suggested_budget"),
         "budgets.bucket_allocation": ("category", "bucket"),
@@ -150,6 +179,7 @@ class TableColumnWidthManager(QObject):
             "net_gain_loss",
             "net_return",
             "contribution_pp",
+            "weight",
         ),
         "portfolio.liabilities": (
             "id",
@@ -266,6 +296,9 @@ class TableColumnWidthManager(QObject):
             weakref.WeakKeyDictionary()
         )
         self._models: weakref.WeakKeyDictionary[QTableView, QAbstractItemModel] = (
+            weakref.WeakKeyDictionary()
+        )
+        self._fit_timers: weakref.WeakKeyDictionary[QTableView, QTimer] = (
             weakref.WeakKeyDictionary()
         )
         self._reapply_timers: weakref.WeakKeyDictionary[QTableView, QTimer] = (
@@ -634,6 +667,8 @@ class TableColumnWidthManager(QObject):
 
     def _legacy_state_key(self, table: QTableView) -> str:
         """Reproduce the pre-v2 key so existing preferences can be migrated."""
+        if table.property("skipLegacyColumnState"):
+            return self._state_key(table)
         explicit = str(table.objectName() or "").strip()
         page_name = "global"
         card_name = ""
@@ -661,7 +696,8 @@ class TableColumnWidthManager(QObject):
         model = table.model()
         headers: list[str] = []
         if model is not None:
-            for column in range(model.columnCount()):
+            count = int(table.property("legacyColumnCount") or model.columnCount())
+            for column in range(min(count, model.columnCount())):
                 value = model.headerData(column, Qt.Horizontal, Qt.DisplayRole)
                 headers.append(str(value or column))
         signature_source = "|".join(headers) or type(table).__name__
@@ -828,7 +864,12 @@ class TableColumnWidthManager(QObject):
             lambda position, target=table: self._show_column_menu(target, position)
         )
         header.sectionResized.connect(
-            lambda *_args, target=table: self._column_resized(target)
+            lambda _column, old, new, target=table: (
+                # Showing or hiding a column is not a width chosen by the user.
+                self._schedule_fit(target)
+                if old == 0 or new == 0
+                else self._column_resized(target)
+            )
         )
         header.sectionMoved.connect(
             lambda *_args, target=table: self._column_moved(target)
@@ -1096,9 +1137,29 @@ class TableColumnWidthManager(QObject):
                 table.setProperty("columnPersistenceRestoring", restoring)
             table.setProperty("columnWidthsCustomized", False)
             self.save_table(table)
+            self._schedule_fit(table)
             table.viewport().update()
         except (RuntimeError, TypeError, ValueError):
             return
+
+    def switch_layout(self, table: QTableView, configure: Callable[[], None]) -> None:
+        """Save the outgoing preset and establish independent reset defaults."""
+        timer = self._timers.get(table)
+        if timer is not None:
+            timer.stop()
+        self.save_table(table)
+        restoring = bool(table.property("columnPersistenceRestoring"))
+        table.setProperty("columnPersistenceRestoring", True)
+        try:
+            configure()
+            table.setProperty("columnPersistenceKey", self._state_key(table))
+            table.setProperty("columnPersistenceLegacyKey", self._legacy_state_key(table))
+            for attr in ("Widths", "Visibility", "Order", "Sort"):
+                table.setProperty(f"column{attr}Customized", False)
+            self._defaults[table] = self._snapshot_state(table)
+            self.restore_table(table)
+        finally:
+            table.setProperty("columnPersistenceRestoring", restoring)
 
     def reset_table_layout(self, table: QTableView) -> None:
         try:
@@ -1117,6 +1178,7 @@ class TableColumnWidthManager(QObject):
             table.setProperty("columnOrderCustomized", False)
             table.setProperty("columnSortCustomized", False)
             self.save_table(table)
+            self._schedule_fit(table)
             table.viewport().update()
         except (RuntimeError, TypeError, ValueError):
             return
@@ -1140,6 +1202,17 @@ class TableColumnWidthManager(QObject):
             if self._active and self._is_valid_qt_object(target):
                 timer.start()
 
+        def refit(*_args) -> None:
+            target = table_ref()
+            if self._active and self._is_valid_qt_object(target):
+                self._schedule_fit(target)
+
+        # Later pages of a long list must not move the columns while scrolling.
+        model.rowsInserted.connect(
+            lambda _parent, first, _last: refit() if first == 0 else None
+        )
+        if isinstance(table, QTableWidget):
+            model.dataChanged.connect(refit)
         model.modelReset.connect(reapply)
         model.columnsInserted.connect(reapply)
         model.columnsRemoved.connect(reapply)
@@ -1266,6 +1339,107 @@ class TableColumnWidthManager(QObject):
             except RuntimeError:
                 pass
 
+    # Qt's header hint reserves a sort arrow that only the sorted column draws.
+    HEADER_SPARE_WIDTH = 28
+    FIT_MAXIMUM_WIDTH = 360
+    FIT_IDENTITY_WIDTH = 200
+
+    def _schedule_fit(self, table: QTableView) -> None:
+        if not self._active or not self._is_valid_qt_object(table):
+            return
+        if bool(table.property("columnFitDisabled")):
+            return
+        timer = self._fit_timers.get(table)
+        if timer is None:
+            table_ref = weakref.ref(table)
+            timer = QTimer(table)
+            timer.setSingleShot(True)
+            timer.setInterval(0)
+            timer.timeout.connect(lambda ref=table_ref: self._fit_weak(ref))
+            self._fit_timers[table] = timer
+        timer.start()
+
+    def _fit_weak(self, reference: weakref.ReferenceType[QTableView]) -> None:
+        table = reference()
+        if self._active and self._is_valid_qt_object(table):
+            self.fit_columns_to_viewport(table)
+
+    def fit_columns_to_viewport(self, table: QTableView) -> None:
+        """Share the available width until the user picks their own widths.
+
+        Columns never get narrower than their title or, for right-aligned
+        amounts, their content. When even that does not fit, the table keeps
+        its horizontal scrollbar.
+        """
+        if (
+            not bool(table.property("columnPersistenceRegistered"))
+            or bool(table.property("columnWidthsCustomized"))
+            or bool(table.property("columnFitDisabled"))
+            or not table.isVisible()
+        ):
+            return
+        model = table.model()
+        header = table.horizontalHeader()
+        available = table.viewport().width()
+        if model is None or available < 100:
+            return
+        entries = self._column_entries(self._defaults.get(table, {}))
+        column_ids = self._column_ids(table)
+        needed: dict[int, int] = {}
+        preferred: dict[int, int] = {}
+        flexible: list[int] = []
+        for column in range(model.columnCount()):
+            if table.isColumnHidden(column):
+                continue
+            width = header.sectionSizeHint(column)
+            if column != header.sortIndicatorSection():
+                width -= self.HEADER_SPARE_WIDTH
+            width = max(header.minimumSectionSize(), width)
+            content = table.sizeHintForColumn(column)
+            alignment = model.data(
+                model.index(0, column), Qt.ItemDataRole.TextAlignmentRole
+            )
+            if alignment is not None and int(alignment) & int(
+                Qt.AlignmentFlag.AlignRight
+            ):
+                width = max(width, content)
+            else:
+                if not flexible:
+                    # The first text column says what each row is about.
+                    width = max(width, min(content, self.FIT_IDENTITY_WIDTH))
+                flexible.append(column)
+            needed[column] = width
+            if content <= 0 or model.rowCount() == 0:
+                details = entries.get(column_ids[column], {})
+                content = int(details.get("width", width))
+            # Room follows the content, so empty columns do not squeeze names.
+            preferred[column] = max(width, min(content, self.FIT_MAXIMUM_WIDTH))
+        if not needed:
+            return
+        minimum, wanted = sum(needed.values()), sum(preferred.values())
+        if wanted <= available:
+            widths = dict(preferred)
+            growing = flexible or list(preferred)
+            base = sum(preferred[column] for column in growing)
+            for column in growing:
+                widths[column] += (available - wanted) * preferred[column] // base
+        elif minimum < available:
+            ratio = (available - minimum) / (wanted - minimum)
+            widths = {
+                column: needed[column]
+                + int((preferred[column] - needed[column]) * ratio)
+                for column in needed
+            }
+        else:
+            widths = needed
+        restoring = bool(table.property("columnPersistenceRestoring"))
+        table.setProperty("columnPersistenceRestoring", True)
+        try:
+            for column, width in widths.items():
+                header.resizeSection(column, width)
+        finally:
+            table.setProperty("columnPersistenceRestoring", restoring)
+
     def _schedule_save(self, table: QTableView) -> None:
         if not self._is_valid_qt_object(table):
             return
@@ -1300,6 +1474,7 @@ class TableColumnWidthManager(QObject):
         self._schedule_save(table)
 
     def restore_table(self, table: QTableView) -> None:
+        self._schedule_fit(table)
         if not self._active or self.repo is None or not self._is_valid_qt_object(table):
             return
         try:
@@ -1402,6 +1577,13 @@ class TableColumnWidthManager(QObject):
             and event.type() == QEvent.Type.Show
         ):
             QTimer.singleShot(0, lambda table=watched: self.register_table(table))
+        elif (
+            event.type() == QEvent.Type.Resize
+            and watched.objectName() == "qt_scrollarea_viewport"
+            and isinstance(watched.parent(), QTableView)
+            and watched.parent() in self._tables
+        ):
+            self._schedule_fit(watched.parent())
         elif (
             isinstance(watched, QHeaderView) and watched.orientation() == Qt.Horizontal
         ):

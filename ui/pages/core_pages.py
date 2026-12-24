@@ -388,6 +388,8 @@ class FinanceCenterPage(BasePage):
         mov_page = self.app.pages.get("movimentos")
         if not mov_page:
             return
+        if hasattr(mov_page, "set_analysis_scope"):
+            mov_page.set_analysis_scope(None)
         mov_page.period.setCurrentText("Personalizado")
         mov_page.start.blockSignals(True)
         mov_page.end.blockSignals(True)
@@ -866,6 +868,8 @@ class FinanceCenterPage(BasePage):
         if page == "movimentos":
             movements = self.app.pages.get("movimentos")
             if movements is not None:
+                if hasattr(movements, "set_analysis_scope"):
+                    movements.set_analysis_scope(None)
                 movements.search.setText(str(alert.get("search") or ""))
                 qdate = QDate.fromString(
                     str(alert.get("start") or alert.get("date") or "")[:10], "yyyy-MM-dd"

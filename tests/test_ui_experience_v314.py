@@ -11,12 +11,10 @@ from PySide6.QtWidgets import (
     QComboBox,
     QHBoxLayout,
     QPushButton,
-    QWidget,
 )
 
 from ui.components.cards import GlassCard
 from ui.components.charts import BalanceChart, PeriodComparisonChart
-from ui.components.page_tools import PageToolsBar
 from ui.core import BasePage, Theme, apply_combo_theme
 from utils.helpers import format_period_variation
 from utils.output_security import privacy_export_row
@@ -211,25 +209,3 @@ def test_every_chart_can_open_a_representative_detail(qapp) -> None:
     )
     assert "87,2×" in variation["value"]
     assert "anterior:" in variation["value"]
-
-
-def test_floating_page_tools_stay_inside_the_viewport(qapp) -> None:
-    parent = QWidget()
-    parent.resize(960, 640)
-    calls: list[str] = []
-    tools = PageToolsBar(
-        parent,
-        on_top=lambda: calls.append("top"),
-        on_filters=lambda: calls.append("filters"),
-        on_reset=lambda: calls.append("reset"),
-    )
-    tools.set_context(filter_available=True, scroll_available=True)
-    parent.show()
-    qapp.processEvents()
-    tools.reposition()
-
-    assert tools.isVisible()
-    assert parent.rect().contains(tools.geometry())
-    tools.filters_button.click()
-    tools.reset_button.click()
-    assert calls == ["filters", "reset"]

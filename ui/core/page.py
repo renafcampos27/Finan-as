@@ -18,6 +18,7 @@ from functools import wraps
 from typing import TYPE_CHECKING, Any
 
 from utils.app_logging import log_exception
+from utils.helpers import APP_TITLE
 from utils.qt_runtime import configure_qt_runtime, is_qt_valid
 from .responsive import ResponsivePolicy
 from .read_scope import settings_read_scope, read_setting, invalidate_setting_read
@@ -723,6 +724,19 @@ class BasePage(QWidget):
 
     def refresh(self) -> None:
         pass
+
+    def delete_with_undo(self, table: str, entity_id: int, label: str) -> bool:
+        """Delete a planning record so that Ctrl+Z can bring it back."""
+        try:
+            self.app.change_journal_service.delete_planning_entity(
+                table, entity_id, label=label
+            )
+        except Exception as exc:
+            log_exception(f"{type(self).__name__} delete failed", exc)
+            QMessageBox.critical(self, APP_TITLE, f"Não foi possível eliminar: {exc}")
+            return False
+        self.app.refresh_undo_actions()
+        return True
 
     def flush_pending_state(self) -> bool:
         """Persist page-owned debounced state before the application closes."""

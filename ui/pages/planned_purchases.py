@@ -203,9 +203,10 @@ class PlanningPage(BasePage):
         for monthly_change in (25, 50, 100, 150):
             annual = (monthly_savings + monthly_change) * 12
             label = QLabel(
-                f"Cortar/aumentar <b>{eur(monthly_change, self.app.theme.privacy)}</b> "
-                f"por mês → potencial anual: "
-                f"<b>{eur(annual, self.app.theme.privacy)}</b>"
+                f"Poupar mais <b>{eur(monthly_change, self.app.theme.privacy)}</b> "
+                f"por mês → <b>+{eur(monthly_change * 12, self.app.theme.privacy)}</b> "
+                f"por ano (total de {eur(annual, self.app.theme.privacy)} "
+                "ao ritmo deste mês)"
             )
             label.setWordWrap(True)
             self.scenarios.v.addWidget(label)
@@ -283,9 +284,12 @@ class PlanningPage(BasePage):
         name_item = self.table.item(current_row, 1) if current_row >= 0 else None
         name = name_item.text() if name_item else "esta compra"
         if (
-            QMessageBox.question(self, APP_TITLE, f"Eliminar {name}?")
+            QMessageBox.question(self, APP_TITLE, f"Eliminar {name}?\n\nEsta ação pode ser desfeita com Ctrl+Z.")
             != QMessageBox.Yes
         ):
             return
-        self.repo.delete_planned_purchase(purchase_id)
+        if not self.delete_with_undo(
+            "planned_purchases", purchase_id, f"Eliminar compra planeada · {name}"
+        ):
+            return
         self.app.notify_data_changed("Compra planeada eliminada.")

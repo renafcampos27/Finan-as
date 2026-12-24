@@ -310,14 +310,3 @@ def system_private_parent() -> Path:
     parent.mkdir(parents=True, exist_ok=True, mode=0o700)
     _restrict_permissions(parent, directory=True)
     return parent
-
-
-def create_private_file(path: Path) -> Path:
-    """Create parent directories and mark an existing/new file owner-only."""
-
-    target = Path(path)
-    target.parent.mkdir(parents=True, exist_ok=True)
-    if not target.exists():
-        target.touch(exist_ok=False)
-    _restrict_permissions(target, directory=False)
-    return target

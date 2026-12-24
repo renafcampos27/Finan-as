@@ -319,9 +319,6 @@ class ProductReviewService:
         values[key] = _day(until).isoformat()
         self.repo.save_administrative_snoozes(values)
 
-    def clear_snoozes(self) -> None:
-        self.repo.save_administrative_snoozes({})
-
     def dismiss(self, key: str) -> None:
         if not isinstance(key, str) or not key or len(key) > 1024:
             raise ValueError("Seleciona uma pendência válida.")

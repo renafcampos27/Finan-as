@@ -155,7 +155,8 @@ class Theme:
             self.combo_text = "#F8FAFC"
             self.combo_popup = "#111827"
             self.combo_border = "rgba(148,163,184,0.42)"
-            self.combo_arrow = ARROW_LIGHT
+            self.combo_arrow = ARROW_DARK
+            self.button_surface = "#172033"
             self.topbar_surface = "#111827"
             self.topbar_text = "#F8FAFC"
             self.topbar_placeholder = "#A7B2C4"
@@ -205,7 +206,8 @@ class Theme:
             self.combo_text = "#142035"
             self.combo_popup = "#FFFFFF"
             self.combo_border = "rgba(20,32,53,0.24)"
-            self.combo_arrow = ARROW_DARK
+            self.combo_arrow = ARROW_LIGHT
+            self.button_surface = self.input
             self.topbar_surface = "#FFFFFF"
             self.topbar_text = "#142035"
             self.topbar_placeholder = "#627288"
@@ -245,6 +247,7 @@ class Theme:
                 "surface_subtle_border": self.surface_subtle_border,
                 "sidebar": self.sidebar,
                 "input": self.input,
+                "button_surface": self.button_surface,
                 "input_popup": self.input_popup,
                 "input_text": self.input_text,
                 "input_border": self.input_border,
@@ -555,7 +558,7 @@ def apply_tooltip_theme(theme: Theme) -> None:
         # with the selected app theme before any popup is constructed.
         app.setPalette(_popup_fallback_palette(theme, app.palette()))
         _install_message_box_theme_filter(app, theme)
-        app.setStyleSheet(f"""
+        popup_stylesheet = f"""
             QToolTip {{
                 background-color: #FFFFFF;
                 color: #0F172A;
@@ -566,8 +569,12 @@ def apply_tooltip_theme(theme: Theme) -> None:
                 font-weight: 520;
                 opacity: 255;
             }}
-            {_message_box_stylesheet(theme)}
-        """)
+        """
+        # Reinstalling the application sheet repolishes every widget, so it
+        # holds only the tooltip rules, which do not change between light and
+        # dark. The filter above themes each message box individually.
+        if app.styleSheet() != popup_stylesheet:
+            app.setStyleSheet(popup_stylesheet)
 
 
 def apply_menu_theme(menu: QMenu, theme: Theme) -> None:
@@ -673,6 +680,8 @@ def apply_calendar_theme(calendar: QCalendarWidget, theme: Theme) -> None:
     an opaque palette and a per-widget stylesheet to the calendar and its internal
     children so the Centro Financeiro calendar stays coherent with the other cards.
     """
+    # Qt's Portuguese locale starts on Sunday; the app's own calendar on Monday.
+    calendar.setFirstDayOfWeek(Qt.DayOfWeek.Monday)
     primary_rgb = getattr(theme, "primary_rgb", rgb_triplet(theme.primary_color))
     selected = QColor(theme.primary_color)
     if theme.dark:

@@ -135,11 +135,6 @@ def rgba(color: str, alpha: float) -> str:
     return f"rgba({triplet(color)},{max(0.0, min(1.0, float(alpha))):.2f})"
 
 
-def quantise_alpha(alpha: float) -> str:
-    """Degrau do ramp mais próximo de um alfa legado."""
-    return min(ALPHA, key=lambda name: abs(ALPHA[name] - float(alpha)))
-
-
 # --------------------------------------------------------------------------- #
 # 5. WCAG 2.x: luminância, contraste e derivação de tons legíveis
 # --------------------------------------------------------------------------- #
@@ -216,11 +211,6 @@ def accent_on_tint(accent: str, mode: str, step: str = "tint") -> str:
     """Tom do accent legível por cima de `rgba(accent, ALPHA[step])`."""
     surface = blend_alpha(accent, TEXT_SURFACE[mode], ALPHA[step])
     return ensure_contrast(accent, surface, MIN_TEXT_CONTRAST)
-
-
-def accent_mark(accent: str, mode: str) -> str:
-    """Tom do accent para marcas de gráfico (>= 3:1)."""
-    return ensure_contrast(accent, CARD_SURFACE[mode], MIN_MARK_CONTRAST)
 
 
 # --------------------------------------------------------------------------- #
@@ -374,11 +364,6 @@ def qss_tokens(
     tokens.update(type_tokens(TYPE, factor))
     tokens.update(radius_tokens())
     return tokens
-
-
-def series_color(index: int, mode: str) -> str:
-    palette = SERIES[mode]
-    return palette[index % len(palette)]
 
 
 # --------------------------------------------------------------------------- #

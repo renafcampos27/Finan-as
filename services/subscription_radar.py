@@ -97,30 +97,44 @@ class SubscriptionRadarService:
         decisions = {
             row["evidence_key"]: row for row in self.repo.subscription_price_reviews()
         }
+        names = {
+            identity: normalized_subscription_text(row["name"])
+            for identity, row in subscriptions.items()
+        }
+        # Statements repeat the same descriptions; normalise each one once.
+        normalized: dict[Any, str] = {}
+
+        def normalize(value: Any) -> str:
+            text = normalized.get(value)
+            if text is None:
+                text = normalized[value] = normalized_subscription_text(value)
+            return text
+
+        def match_text(description: str, merchant: str) -> tuple[frozenset[int], str]:
+            matched = terms.get(description, set()) | terms.get(merchant, set())
+            if matched:
+                return frozenset(matched), "exact" if len(matched) == 1 else "ambiguous"
+            matched = {
+                identity
+                for identity, name in names.items()
+                if len(name) >= 4 and (name in description or name in merchant)
+            }
+            return frozenset(matched), "possible" if len(matched) == 1 else "ambiguous"
+
+        text_matches: dict[tuple[str, str], tuple[frozenset[int], str]] = {}
         result = []
         seen = set()
         for transaction, linked_ids in grouped.values():
-            description = normalized_subscription_text(transaction["description"])
-            merchant = normalized_subscription_text(transaction["merchant"])
-            matched: set[int] = set()
+            description = normalize(transaction["description"])
+            merchant = normalize(transaction["merchant"])
             if linked_ids:
-                matched = linked_ids.intersection(subscriptions)
+                matched = frozenset(linked_ids.intersection(subscriptions))
                 quality = "occurrence" if len(linked_ids) == 1 else "ambiguous"
             else:
-                matched.update(terms.get(description, set()))
-                matched.update(terms.get(merchant, set()))
-                quality = "exact" if len(matched) == 1 else "ambiguous"
-                if not matched:
-                    matched = {
-                        identity
-                        for identity, row in subscriptions.items()
-                        if len(normalized_subscription_text(row["name"])) >= 4
-                        and (
-                            normalized_subscription_text(row["name"]) in description
-                            or normalized_subscription_text(row["name"]) in merchant
-                        )
-                    }
-                    quality = "possible" if len(matched) == 1 else "ambiguous"
+                text_key = (description, merchant)
+                if text_key not in text_matches:
+                    text_matches[text_key] = match_text(description, merchant)
+                matched, quality = text_matches[text_key]
             for subscription_id in sorted(matched):
                 if latest_only and subscription_id in seen:
                     continue

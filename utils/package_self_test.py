@@ -335,6 +335,17 @@ def create_package_self_test_report() -> dict[str, Any]:
                     )
                 repo.set_setting("package_self_test_marker", "synthetic-acceptance")
                 functional = _functional_financial_checks(repo)
+                journal_mode = database.conn.execute("PRAGMA journal_mode").fetchone()[0]
+                matched = database.conn.execute(
+                    "SELECT COUNT(*) FROM transaction_search_fts "
+                    "WHERE transaction_search_fts MATCH ?",
+                    ('"hetic exp"',),
+                ).fetchone()[0]
+                functional["sqlite_wal_fts"] = {
+                    "passed": journal_mode.casefold() == "wal" and matched == 6,
+                    "journal_mode": journal_mode,
+                    "matched_transactions": matched,
+                }
                 attachments = database_path.parent / "anexos"
                 attachments.mkdir(parents=True, exist_ok=True)
                 receipt = attachments / "receipt.txt"
@@ -391,6 +402,7 @@ def create_package_self_test_report() -> dict[str, Any]:
 
             reopened = sqlite3.connect(database_path)
             try:
+                sqlite_source_id = reopened.execute("SELECT sqlite_source_id()").fetchone()[0]
                 reopened_check = str(
                     reopened.execute("PRAGMA quick_check(1)").fetchone()[0]
                 )
@@ -409,6 +421,8 @@ def create_package_self_test_report() -> dict[str, Any]:
         "pyside6": PySide6.__version__,
         "qt": qVersion(),
         "cryptography": cryptography.__version__,
+        "sqlite": sqlite3.sqlite_version,
+        "sqlite_source_id": sqlite_source_id,
         "numpy": numpy.__version__,
         "bundle_root": str(Path(sys._MEIPASS).resolve())
         if getattr(sys, "frozen", False)

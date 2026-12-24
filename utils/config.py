@@ -136,24 +136,8 @@ def db_path() -> Path:
     return paths_for_database().database
 
 
-def backups_dir() -> Path:
-    folder = paths_for_database().backups
-    folder.mkdir(parents=True, exist_ok=True)
-    return folder
-
-
 def attachments_dir() -> Path:
     folder = paths_for_database().attachments
-    folder.mkdir(parents=True, exist_ok=True)
-    return folder
-
-
-def backup_preferences_path(database_file: Path | None = None) -> Path:
-    return paths_for_database(database_file).backup_preferences
-
-
-def history_dir(database_file: Path | None = None) -> Path:
-    folder = paths_for_database(database_file).history
     folder.mkdir(parents=True, exist_ok=True)
     return folder
 
@@ -199,23 +183,11 @@ def parse_date(value: str) -> date:
         text = str(value).strip()
         if len(text) != 10:
             raise ValueError
+        if text.isascii() and text[4] == text[7] == "-":
+            return date.fromisoformat(text)  # Far cheaper than strptime.
         return datetime.strptime(text, "%Y-%m-%d").date()
     except (AttributeError, TypeError, ValueError) as exc:
         raise ValueError(f"Data inválida: {value!r}. Esperado AAAA-MM-DD.") from exc
-
-
-def month_bounds(day: date | None = None) -> tuple[str, str]:
-    d = day or date.today()
-    start = d.replace(day=1)
-    if start.month == 12:
-        end = start.replace(year=start.year + 1, month=1)
-    else:
-        end = start.replace(month=start.month + 1)
-    return start.isoformat(), end.isoformat()
-
-
-def short_month_year(day: date) -> str:
-    return f"{day.month:02d}/{str(day.year)[-2:]}"
 
 
 def backup_stamp() -> str:

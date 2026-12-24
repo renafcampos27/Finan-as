@@ -81,6 +81,25 @@ def sql_external_financial_flow(column: str = "t.category") -> str:
     return f"COALESCE({expression},'') NOT IN ({values})"
 
 
+def sql_transactions_dated_between(end_operator: str) -> str:
+    """Narrow ``t`` to a date range through the existing date indexes.
+
+    The financial date is the payment date or, without one, the movement date,
+    and no index covers that expression. This selects every row that either
+    date could place in the range, so it must be combined with the exact
+    condition. Parameters: start, end, start, end.
+    """
+
+    if end_operator not in {"<", "<="}:
+        raise ValueError("Operador de datas inválido.")
+    return (
+        "t.id IN ("
+        f"SELECT id FROM transactions WHERE date>=? AND date{end_operator}? "
+        "UNION ALL SELECT transaction_id FROM transaction_meta "
+        f"WHERE payment_date>=? AND payment_date{end_operator}?)"
+    )
+
+
 VALID_TRANSACTION_AMOUNT_SQL = sql_finite_number("t.amount", non_zero=True)
 VALID_TRANSACTION_DATE_SQL = sql_valid_transaction_date()
 
@@ -94,5 +113,6 @@ __all__ = [
     "sql_external_financial_flow",
     "sql_iso_date",
     "sql_month_key",
+    "sql_transactions_dated_between",
     "sql_valid_transaction_date",
 ]

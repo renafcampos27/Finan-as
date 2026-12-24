@@ -252,7 +252,7 @@ def test_inv_01_close_position_dialog_gain_calculation(qapp):
     # Net gain = 1500 - 1000 - (15 + 25) = +460.0
     assert data2["total_fees"] == 40.0
     assert data2["net_gain"] == 460.0
-    assert "460,00 €" in dlg.gain_summary.text()
+    assert "+460 €" in dlg.gain_summary.text()
     assert "Mais-valia" in dlg.gain_summary.text()
 
     # Test loss scenario

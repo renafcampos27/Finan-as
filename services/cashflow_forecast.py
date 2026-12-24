@@ -18,6 +18,7 @@ from services.payments import next_business_day
 from utils.config import parse_date
 from utils.helpers import (
     add_months,
+    cached_repo_read,
     iso,
     parse_flexible_date,
     row_get,
@@ -512,6 +513,11 @@ class CashflowForecastService:
         """Determine observation coverage start independently of expense occurrence."""
         if first_tx_date is not None:
             return first_tx_date
+        return cached_repo_read(
+            self.repo, "cashflow_coverage_start", self._load_coverage_start
+        )
+
+    def _load_coverage_start(self) -> date | None:
         try:
             rows = self.repo.q(
                 f"""

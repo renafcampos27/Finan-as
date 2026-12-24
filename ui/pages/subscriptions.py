@@ -85,11 +85,6 @@ def _monthly_subscription_amount(row) -> float:
     return amount / divisors.get(str(row["period"]), 1)
 
 
-def _subscription_history_costs(repo, rows) -> tuple[float, float]:
-    summary = subscription_history_linkage(repo, rows)
-    return summary.year_to_date, summary.all_time
-
-
 class SubscriptionsPage(BasePage):
     def __init__(self, app: "LiquidFinanceApp"):
         super().__init__(
@@ -147,14 +142,14 @@ class SubscriptionsPage(BasePage):
                 "Valor",
                 "Categoria",
                 "Conta",
-                "Forma de pagamento",
+                "Pagamento",
                 "Dia",
-                "Próxima renovação",
+                "Renovação",
                 "Período",
                 "Esforço (%)",
                 "Estado",
                 "Notas",
-                "Nomes no extrato",
+                "No extrato",
             ]
         )
         self.table.setColumnHidden(0, True)
@@ -467,12 +462,15 @@ class SubscriptionsPage(BasePage):
             QMessageBox.question(
                 self,
                 APP_TITLE,
-                f"Eliminar subscrição {name}?",
+                f"Eliminar subscrição {name}?\n\nEsta ação pode ser desfeita com Ctrl+Z.",
             )
             != QMessageBox.Yes
         ):
             return
-        self.repo.delete_subscription(subscription_id)
+        if not self.delete_with_undo(
+            "subscriptions", subscription_id, f"Eliminar subscrição · {name}"
+        ):
+            return
         self.refresh()
         self.app.notify_data_changed()
 

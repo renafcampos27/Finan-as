@@ -91,7 +91,6 @@ try:
         QComboBox,
         QDateEdit,
         QDialog,
-        QDialogButtonBox,
         QFileDialog,
         QFrame,
         QGraphicsDropShadowEffect,
@@ -100,8 +99,6 @@ try:
         QInputDialog,
         QLabel,
         QLineEdit,
-        QListWidget,
-        QListWidgetItem,
         QMainWindow,
         QMenu,
         QMessageBox,
@@ -139,6 +136,7 @@ from services.imports import ImportService
 from services.payments import PaymentsService
 from ui.components import Background
 from ui.components.page_tools import PageToolsBar
+from ui.core.standard_text import install_portuguese_standard_text
 from ui.core import (
     AccessibilityManager,
     BasePage,
@@ -189,6 +187,9 @@ def is_sqlite_corruption_error(error: BaseException) -> bool:
 
     if not isinstance(error, sqlite3.DatabaseError):
         return False
+    code = getattr(error, "sqlite_errorcode", None)
+    if code is not None:
+        return code & 0xFF in {sqlite3.SQLITE_CORRUPT, sqlite3.SQLITE_NOTADB}
     detail = str(error or "").strip().casefold()
     return any(marker in detail for marker in SQLITE_CORRUPTION_MARKERS)
 
@@ -324,6 +325,7 @@ class LiquidFinanceApp(QMainWindow):
         self._shutdown_poll_timer.setInterval(80)
         self._shutdown_poll_timer.timeout.connect(self._continue_shutdown_when_ready)
         QApplication.instance().setApplicationVersion(APP_VERSION)
+        install_portuguese_standard_text(QApplication.instance())
         self._sidebar_compact = False
         self._sidebar_contextual = False
         self._sidebar_manual_override = False
@@ -571,19 +573,25 @@ class LiquidFinanceApp(QMainWindow):
         self.content_scroll.setWidgetResizable(True)
         self.content_scroll.setFrameShape(QFrame.NoFrame)
         self.content_scroll.setAutoFillBackground(False)
+        self.content_scroll.viewport().setObjectName("ContentScrollViewport")
         self.content_scroll.viewport().setAutoFillBackground(False)
-        self.content_scroll.viewport().setStyleSheet("background: transparent;")
+        self.content_scroll.viewport().setStyleSheet(
+            "QWidget#ContentScrollViewport { background: transparent; }"
+        )
         self.content_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         self.content_scroll.setVerticalScrollBarPolicy(Qt.ScrollBarAsNeeded)
         self.content_scroll.verticalScrollBar().setSingleStep(24)
         self.content_scroll.setWidget(self.stack)
         self.content_scroll.viewport().installEventFilter(self)
+        # In the status bar the shortcuts never cover a button or an amount.
         self.page_tools = PageToolsBar(
-            self.content_scroll.viewport(),
+            status,
             on_top=self._page_tools_top,
             on_filters=self._page_tools_filters,
             on_reset=self._page_tools_reset,
         )
+        status.addPermanentWidget(self.page_tools)
+        self.page_tools.hide()
         self.content_scroll.verticalScrollBar().valueChanged.connect(
             self._update_dashboard_sticky_summary
         )
@@ -629,6 +637,8 @@ class LiquidFinanceApp(QMainWindow):
         self._page_refreshed_at: dict[str, float] = {}
         self._page_scroll_positions: dict[str, int] = {}
         self._current_page_key = ""
+        # Route names only, scoped to this window and its current profile.
+        self._recent_pages: list[str] = []
         # Tests that monkeypatch QMessageBox may opt out of the global
         # testing-mode modal suppression so the abort path is still exercised.
         self._suppress_error_modals_in_testing = True
@@ -779,7 +789,7 @@ class LiquidFinanceApp(QMainWindow):
                     f"{names}. Confirma os valores e as datas na área de Subscrições.",
                     "📅",
                     tone="warning",
-                    duration_ms=24000,
+                    duration_ms=10000,
                 )
         except Exception as e:
             from utils.app_logging import log_exception
@@ -797,11 +807,10 @@ class LiquidFinanceApp(QMainWindow):
                 QKeySequence("Ctrl+F"),
                 lambda: (self.search.setFocus(), self.search.selectAll()),
             ),
-            (
-                QKeySequence("Ctrl+K"),
-                lambda: (self.search.setFocus(), self.search.selectAll()),
-            ),
+            (QKeySequence("Ctrl+K"), self.open_command_palette),
             (QKeySequence("Ctrl+P"), self.open_command_palette),
+            (QKeySequence("Ctrl+B"), self.toggle_sidebar),
+            (QKeySequence("Ctrl+Z"), self._handle_undo_shortcut),
             (QKeySequence("F1"), lambda: self.goto("dashboard")),
             (QKeySequence("F2"), lambda: self.goto("movimentos")),
             (QKeySequence("F3"), lambda: self.goto("objetivos")),
@@ -1006,8 +1015,6 @@ class LiquidFinanceApp(QMainWindow):
             and obj == self.content_scroll.viewport()
             and event.type() == event.Type.Resize
         ):
-            if hasattr(self, "page_tools"):
-                self.page_tools.reposition()
             if hasattr(self, "_content_sync_timer"):
                 self._content_sync_timer.start(16)
         return super().eventFilter(obj, event)
@@ -1045,6 +1052,8 @@ class LiquidFinanceApp(QMainWindow):
         tone: str = "info",
         duration_ms: int = 7000,
     ) -> None:
+        if getattr(self, "_current_page_key", "") not in {"", "dashboard"}:
+            return  # The data arrived after the user opened another page.
         dashboard = getattr(self, "pages", {}).get("dashboard")
         anchor = getattr(dashboard, "config_btn", None)
         self.show_toast(
@@ -1055,6 +1064,17 @@ class LiquidFinanceApp(QMainWindow):
             tone=tone,
             anchor_widget=anchor,
         )
+
+    def _dismiss_dashboard_notices(self) -> None:
+        """Dashboard notices would cover the action buttons of other pages."""
+        from ui.components.animations import ToastNotification
+
+        root = getattr(self, "root", None)
+        if root is None:
+            return
+        for toast in ToastNotification._visible_group(root):
+            if toast.anchor_widget is not None:
+                toast.fade_out()
 
     def play_click(self):
         self.click_sound.play()
@@ -1490,6 +1510,7 @@ class LiquidFinanceApp(QMainWindow):
         except Exception as exc:
             log_exception("Failed to close database before reloading services", exc)
         self.repo = Repo()
+        self._recent_pages.clear()
         self._shutdown_integrity_error = False
         self._database_closed = False
         try:
@@ -1719,8 +1740,9 @@ class LiquidFinanceApp(QMainWindow):
                     8,
                 )
             self.brand_label.setVisible(self._sidebar_contextual)
+            compact_major = f"v{str(APP_VERSION).split('.', 1)[0]}"
             self.version_badge.setText(
-                APP_VERSION_LABEL if self._sidebar_contextual else "v3"
+                APP_VERSION_LABEL if self._sidebar_contextual else compact_major
             )
             self.version_badge.setMinimumWidth(64 if self._sidebar_contextual else 38)
             self.version_badge.setMaximumWidth(76 if self._sidebar_contextual else 38)
@@ -1843,7 +1865,9 @@ class LiquidFinanceApp(QMainWindow):
             group.setVisible(name not in collapsed)
         header = self.nav_group_headers.get(name)
         if header is not None:
-            header.setText(f"{'▸' if name in collapsed else '▾'}  {name}")
+            header.setText(
+                f"{'▸' if name in collapsed else '▾'}  {name.replace('&', '&&')}"
+            )
 
     def _toggle_nav_favorite(self, key: str) -> None:
         favorites = self._setting_list("sidebar_favorites", [])
@@ -1872,7 +1896,7 @@ class LiquidFinanceApp(QMainWindow):
         self.nav_group_widgets: dict[str, QWidget] = {}
 
         groups = navigation_groups()
-        labels = {key: label for _name, items in groups for key, label in items}
+        labels = {item.key: item.label for item in all_navigation_items()}
         favorites = [
             key for key in self._setting_list("sidebar_favorites", []) if key in labels
         ]
@@ -1885,16 +1909,18 @@ class LiquidFinanceApp(QMainWindow):
         current_navigation_key = navigation_key_for_page(current_key)
 
         def create_button(key: str, label: str, favorite: bool) -> QPushButton:
-            btn = QPushButton(label)
+            btn = QPushButton(label.replace("&", "&&"))
             btn.setObjectName("Nav")
             btn.setCursor(Qt.PointingHandCursor)
-            full_text = f"★ {label}" if favorite else label
+            full_text = (f"★ {label}" if favorite else label).replace("&", "&&")
             btn.setProperty("full_text", full_text)
             # Preserve the complete emoji (including variation selectors) in compact mode.
             btn.setProperty("icon_text", label.split("  ", 1)[0])
             btn.setProperty(
                 "context_text",
-                contextual_navigation_label(key) or label.replace("  ", " "),
+                (contextual_navigation_label(key) or label.replace("  ", " ")).replace(
+                    "&", "&&"
+                ),
             )
             btn.setText(full_text)
             btn.setMinimumHeight(34)
@@ -1905,7 +1931,7 @@ class LiquidFinanceApp(QMainWindow):
             )
             btn.setProperty(
                 "active",
-                "true" if key == current_navigation_key else "false",
+                "true" if key in {current_key, current_navigation_key} else "false",
             )
 
             # Ambient Glow Effect
@@ -1948,7 +1974,9 @@ class LiquidFinanceApp(QMainWindow):
             if not filtered:
                 continue
             is_collapsed = group_name in collapsed
-            header = QPushButton(f"{'▸' if is_collapsed else '▾'}  {group_name}")
+            header = QPushButton(
+                f"{'▸' if is_collapsed else '▾'}  {group_name.replace('&', '&&')}"
+            )
             header.setObjectName("NavGroup")
             header.setCursor(Qt.PointingHandCursor)
             header.clicked.connect(
@@ -1984,12 +2012,42 @@ class LiquidFinanceApp(QMainWindow):
         self.search = QLineEdit()
         self.search.setObjectName("GlobalSearch")
         self.search.setPlaceholderText(
-            "🔍  Pesquisar movimentos, categorias, páginas... (Ctrl+K)"
+            "🔍  Pesquisar movimentos, categorias, páginas... (Ctrl+K paleta)"
         )
         self.search.setToolTip(
-            "Omnibar: pesquisa global e navegação rápida.\nAtalhos: Ctrl+K ou Ctrl+F"
+            "Omnibar: pesquisa global e navegação rápida.\nAtalhos: Ctrl+F focar pesquisa · Ctrl+K abrir Paleta de Comandos"
         )
         self.search.returnPressed.connect(self.global_search)
+
+        self.palette_btn = QPushButton("⌘")
+        self.palette_btn.setObjectName("Secondary")
+        self.palette_btn.setFixedSize(40, 40)
+        self.palette_btn.setStyleSheet("padding: 0px; font-size: 16px;")
+        self.palette_btn.setCursor(Qt.PointingHandCursor)
+        self.palette_btn.setAccessibleName("Abrir Paleta de Comandos")
+        self.palette_btn.setToolTip("Paleta de Comandos (páginas, ações e movimentos)  [Ctrl+K]")
+        self.palette_btn.clicked.connect(self.open_command_palette)
+
+        self.alerts_btn = QPushButton("🔔")
+        self.alerts_btn.setObjectName("TopbarAlertBtn")
+        self.alerts_btn.setMinimumWidth(40)
+        self.alerts_btn.setFixedHeight(40)
+        self.alerts_btn.setCursor(Qt.PointingHandCursor)
+        self.alerts_btn.setProperty("hasAlerts", "false")
+        self.alerts_btn.setAccessibleName("Abrir Centro de Alertas")
+        self.alerts_btn.setToolTip("Abrir Centro Financeiro e Alertas")
+        self.alerts_btn.clicked.connect(self.open_alerts_center)
+
+        self.theme_toggle_btn = QPushButton("☀️" if self.theme.dark else "🌙")
+        self.theme_toggle_btn.setObjectName("Secondary")
+        self.theme_toggle_btn.setFixedSize(40, 40)
+        self.theme_toggle_btn.setStyleSheet("padding: 0px; font-size: 15px;")
+        self.theme_toggle_btn.setCursor(Qt.PointingHandCursor)
+        self.theme_toggle_btn.setAccessibleName("Alternar tema claro ou escuro")
+        self.theme_toggle_btn.setToolTip(
+            "Mudar para tema claro" if self.theme.dark else "Mudar para tema escuro"
+        )
+        self.theme_toggle_btn.clicked.connect(self.toggle_dark_mode)
 
         self.quick_btn = QPushButton("＋  Novo movimento")
         self.quick_btn.setObjectName("Primary")
@@ -2021,6 +2079,9 @@ class LiquidFinanceApp(QMainWindow):
 
         top.addWidget(self.search, 1)
 
+        top.addWidget(self.palette_btn)
+        top.addWidget(self.alerts_btn)
+        top.addWidget(self.theme_toggle_btn)
         top.addWidget(self.undo_btn)
         top.addWidget(self.history_btn)
         top.addWidget(self.refresh_btn)
@@ -2101,12 +2162,20 @@ class LiquidFinanceApp(QMainWindow):
         )
         self.root.set_theme(self.theme)
         self.money_input_privacy.set_privacy(self.theme.privacy)
+        palette = getattr(self, "_active_palette", None)
+        if palette is not None and palette.isVisible():
+            palette.populate()
         self.tooltip_manager.set_accent(self.theme.primary_color)
         if hasattr(self, "aurora_bg"):
             self.aurora_bg.set_dark_mode(self.theme.dark)
         self.setStyleSheet(self.theme.stylesheet())
         if not first or popup_theme_changed:
             apply_tooltip_theme(self.theme)
+        if hasattr(self, "theme_toggle_btn"):
+            self.theme_toggle_btn.setText("☀️" if self.theme.dark else "🌙")
+            self.theme_toggle_btn.setToolTip(
+                "Mudar para tema claro" if self.theme.dark else "Mudar para tema escuro"
+            )
         if hasattr(self, "privacy_btn"):
             if self.theme.privacy:
                 self.privacy_btn.setText("🙈  Valores ocultos")
@@ -2116,8 +2185,19 @@ class LiquidFinanceApp(QMainWindow):
                 self.privacy_btn.setToolTip("Esconder todos os valores monetários")
             self._apply_topbar_density(self.width() < self.COMPACT_CHROME_BREAKPOINT)
         try:
-            self.content_scroll.viewport().setStyleSheet("background: transparent;")
-            self.stack.setStyleSheet("background: transparent;")
+            # These sheets never change; reinstalling them repolishes every page.
+            for container, sheet in (
+                (
+                    self.content_scroll.viewport(),
+                    "QWidget#ContentScrollViewport { background: transparent; }",
+                ),
+                (
+                    self.stack,
+                    "QStackedWidget#MainStack { background: transparent; }",
+                ),
+            ):
+                if container.styleSheet() != sheet:
+                    container.setStyleSheet(sheet)
         except Exception as exc:
             log_exception("Failed to apply transparent content styles", exc)
         for date_edit in self.findChildren(QDateEdit):
@@ -2178,49 +2258,55 @@ class LiquidFinanceApp(QMainWindow):
         QTimer.singleShot(120, self.sync_content_size)
 
     def open_command_palette(self) -> None:
-        dialog = QDialog(self)
-        dialog.setWindowTitle("Ir para")
-        dialog.setMinimumSize(460, 520)
-        dialog.setStyleSheet(self.styleSheet())
-        layout = QVBoxLayout(dialog)
-        search = QLineEdit()
-        search.setPlaceholderText("Pesquisar página...")
-        results = QListWidget()
-        layout.addWidget(search)
-        layout.addWidget(results, 1)
-        buttons = QDialogButtonBox(QDialogButtonBox.Open | QDialogButtonBox.Close)
-        buttons.accepted.connect(dialog.accept)
-        buttons.rejected.connect(dialog.reject)
-        layout.addWidget(buttons)
+        from ui.command_palette import CommandPaletteDialog
 
-        def populate() -> None:
-            query = search.text().strip().casefold()
-            results.clear()
-            for route in all_navigation_items():
-                key = route.key
-                label = route.label.replace("  ", " ")
-                if (
-                    query
-                    and query not in label.casefold()
-                    and query not in key.casefold()
-                ):
-                    continue
-                item = QListWidgetItem(label)
-                item.setData(Qt.UserRole, key)
-                results.addItem(item)
-            if results.count():
-                results.setCurrentRow(0)
-
-        results.itemDoubleClicked.connect(lambda *_: dialog.accept())
-        search.returnPressed.connect(dialog.accept)
-        search.textChanged.connect(populate)
-        populate()
-        search.setFocus()
-        if dialog.exec() != QDialog.Accepted:
+        if not self.palette_btn.isEnabled() or self._closing:
             return
-        item = results.currentItem()
-        if item is not None:
-            self.goto(str(item.data(Qt.UserRole)))
+        dialog = self._active_palette = CommandPaletteDialog(self)
+        try:
+            if dialog.exec() == QDialog.Accepted:
+                dialog.execute_selected()
+        finally:
+            self._active_palette = None
+            dialog.deleteLater()
+
+    def toggle_dark_mode(self) -> None:
+        self.repo.set_setting("liquid_dark", "0" if self.theme.dark else "1")
+        self.apply_theme()
+
+    def open_alerts_center(self) -> None:
+        self.goto("centro")
+
+    def refresh_alert_badge(self, count: int | None = None) -> None:
+        if not hasattr(self, "alerts_btn"):
+            return
+        total = max(0, int(count or 0))
+        if total > 0:
+            self.alerts_btn.setText(f"🔔 {total}")
+            self.alerts_btn.setProperty("hasAlerts", "true")
+            self.alerts_btn.setToolTip(
+                f"{total} alerta(s) ativo(s) · abrir Centro Financeiro"
+            )
+        else:
+            self.alerts_btn.setText("🔔")
+            self.alerts_btn.setProperty("hasAlerts", "false")
+            self.alerts_btn.setToolTip("Abrir Centro Financeiro e Alertas")
+        try:
+            self.alerts_btn.style().unpolish(self.alerts_btn)
+            self.alerts_btn.style().polish(self.alerts_btn)
+        except RuntimeError:
+            pass
+
+    def _handle_undo_shortcut(self) -> None:
+        from PySide6.QtWidgets import QAbstractSpinBox, QPlainTextEdit, QTextEdit
+
+        focused = QApplication.focusWidget()
+        if isinstance(focused, (QLineEdit, QTextEdit, QPlainTextEdit, QAbstractSpinBox)):
+            undo_fn = getattr(focused, "undo", None)
+            if callable(undo_fn):
+                undo_fn()
+                return
+        self.undo_latest_change()
 
     def toggle_privacy(self) -> None:
         self.repo.set_setting("liquid_privacy", "0" if self.theme.privacy else "1")
@@ -2285,8 +2371,12 @@ class LiquidFinanceApp(QMainWindow):
             QTimer.singleShot(0, self._update_page_tools)
             return
 
+        if previous_key == "dashboard":
+            self._dismiss_dashboard_notices()
         self.stack.setCurrentWidget(new_widget)
         self._current_page_key = key
+        if any(route.key == key for route in all_navigation_items()) and not self.theme.privacy:
+            self._recent_pages = [key, *(item for item in self._recent_pages if item != key)][:6]
         ws = workspace_for_page(key)
         if ws is not None and hasattr(new_widget, "configure_workspace_navigation"):
             new_widget.configure_workspace_navigation(ws, key)
@@ -2650,6 +2740,8 @@ class LiquidFinanceApp(QMainWindow):
 
         page = self.pages.get("movimentos")
         if isinstance(page, MovementsPage):
+            if hasattr(page, "set_analysis_scope"):
+                page.set_analysis_scope(None)
             page.search.setText(self.search.text())
             page.refresh()
 
@@ -2778,6 +2870,7 @@ def main() -> None:
         log_exception("Failed to enable software OpenGL", exc)
     app = QApplication(sys.argv)
     configure_portuguese_number_locale()
+    install_portuguese_standard_text(app)
     app.setApplicationName(APP_TITLE)
     app.setApplicationVersion(APP_VERSION)
     app.setStyle("Fusion")

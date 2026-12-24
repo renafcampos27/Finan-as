@@ -12,9 +12,10 @@ import zipfile
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from pathlib import Path
-from typing import Any, Iterator, Optional
+from typing import Any, Iterator, Optional, Sequence
 
 
+from domain.models import DEFAULT_NEED_CATEGORIES, DEFAULT_SAVINGS_CATEGORIES
 from database.protection import (
     DataIntegrityError,
     DataProtectionError,
@@ -87,7 +88,7 @@ class _LockedConnectionHandle:
 class FinanceDB:
     """Small SQLite wrapper for local personal finance data."""
 
-    CURRENT_SCHEMA_VERSION = 32
+    CURRENT_SCHEMA_VERSION = 34
     REQUIRED_SCHEMA_VERSIONS = tuple(range(1, CURRENT_SCHEMA_VERSION + 1))
 
     @classmethod
@@ -485,8 +486,10 @@ class FinanceDB:
             self._apply_pending_migrations(progress_callback=progress_callback)
             self.conn.execute(f"RELEASE SAVEPOINT {savepoint}")
         except Exception:
-            self.conn.execute(f"ROLLBACK TO SAVEPOINT {savepoint}")
-            self.conn.execute(f"RELEASE SAVEPOINT {savepoint}")
+            # SQLITE_FULL may already have rolled back the entire transaction.
+            if self.conn.in_transaction:
+                self.conn.execute(f"ROLLBACK TO SAVEPOINT {savepoint}")
+                self.conn.execute(f"RELEASE SAVEPOINT {savepoint}")
             self._validation_triggers_dirty = previous_dirty
             raise
 
@@ -585,6 +588,8 @@ class FinanceDB:
             ),
             (31, "subscription_price_reviews", self._migration_subscription_price_reviews),
             (32, "reimbursement_evidence", self._migration_reimbursement_evidence),
+            (33, "tax_dividends_and_historical_fx", self._migration_tax_dividends_and_historical_fx),
+            (34, "broker_import_evidence", self._migration_broker_import_evidence),
         ]
 
     def _migration_subscription_price_reviews(self) -> None:
@@ -596,6 +601,16 @@ class FinanceDB:
         from database.reimbursement_schema import create_reimbursement_schema
 
         create_reimbursement_schema(self)
+
+    def _migration_tax_dividends_and_historical_fx(self) -> None:
+        from database.tax_dividends_schema import install_tax_dividends_schema
+
+        install_tax_dividends_schema(self)
+
+    def _migration_broker_import_evidence(self) -> None:
+        from database.broker_evidence import install_broker_evidence
+
+        install_broker_evidence(self.conn)
 
     def _apply_pending_migrations(
         self,
@@ -821,25 +836,15 @@ class FinanceDB:
         except sqlite3.OperationalError as exc:
             if "duplicate column" not in str(exc).casefold():
                 raise
-        needs = (
-            "Casa e contas",
-            "Supermercado",
-            "Saúde",
-            "Transporte",
-            "Higiene",
-            "Educação",
-            "Animais",
-        )
-        savings = ("Investimentos",)
         self.conn.executemany(
             "UPDATE categories SET budget_bucket='Necessidades' "
             "WHERE name=? AND TRIM(budget_bucket)=''",
-            [(name,) for name in needs],
+            [(name,) for name in DEFAULT_NEED_CATEGORIES],
         )
         self.conn.executemany(
             "UPDATE categories SET budget_bucket='Poupança' "
             "WHERE name=? AND TRIM(budget_bucket)=''",
-            [(name,) for name in savings],
+            [(name,) for name in DEFAULT_SAVINGS_CATEGORIES],
         )
         self.conn.execute(
             "UPDATE categories SET budget_bucket='Desejos' "
@@ -3928,18 +3933,31 @@ class FinanceDB:
         reference, and movements whose account identity is missing, retain
         the full ledger history so imported legacy money never disappears.
         """
-        financial_date = "COALESCE(NULLIF(m.payment_date,''),t.date)"
+        return self.account_balances_on([as_of])[0]
+
+    @staticmethod
+    def balance_day(as_of: date | str | None) -> str:
+        """Normalise a balance date, defaulting to today."""
         reference_day = (
             as_of.isoformat() if isinstance(as_of, date) else str(as_of or "")[:10]
         )
         if not reference_day:
             reference_day = date.today().isoformat()
         try:
-            reference_day = date.fromisoformat(reference_day).isoformat()
+            return date.fromisoformat(reference_day).isoformat()
         except ValueError as exc:
             raise ValueError(
                 "A data do saldo tem de estar no formato AAAA-MM-DD."
             ) from exc
+
+    def account_balances_on(
+        self, dates: Sequence[date | str | None]
+    ) -> list[list[dict[str, Any]]]:
+        """Return ``account_balances`` for several dates with one ledger scan."""
+        financial_date = "COALESCE(NULLIF(m.payment_date,''),t.date)"
+        days = [self.balance_day(value) for value in dates]
+        if not days:
+            return []
 
         # Scan the ledger once, retaining the original ID-first/name-fallback
         # matching and the forward/backward reference-date decomposition.
@@ -3947,11 +3965,24 @@ class FinanceDB:
             "SELECT id,stable_id,name,reference_balance,reference_date,balance_known "
             "FROM financial_accounts WHERE is_active=1"
         )
+        movement_columns = ",".join(
+            f"""
+            SUM(CASE
+              WHEN balance_known<>0 AND reference_day<>'' THEN CASE
+                WHEN reference_day<=:day{index} THEN CASE
+                  WHEN financial_day>reference_day AND financial_day<=:day{index}
+                  THEN amount END
+                WHEN financial_day>:day{index} AND financial_day<=reference_day
+                THEN -amount END
+              WHEN financial_day<=:day{index} THEN amount
+            END) AS movements{index}"""
+            for index in range(len(days))
+        )
         ledger = self.query(
             f"""
             WITH resolved AS (
               SELECT COALESCE(by_id.id,by_name.id) AS matched_id,
-                     COALESCE(by_id.reference_date,by_name.reference_date,'') AS reference_date,
+                     SUBSTR(COALESCE(by_id.reference_date,by_name.reference_date,''),1,10) AS reference_day,
                      COALESCE(by_id.balance_known,by_name.balance_known,0) AS balance_known,
                      COALESCE(t.account_id,'') AS account_id,
                      COALESCE(NULLIF(TRIM(t.account),''),'Conta principal') AS account,
@@ -3967,21 +3998,25 @@ class FinanceDB:
             SELECT matched_id,
                    CASE WHEN matched_id IS NULL THEN account_id ELSE '' END AS orphan_id,
                    CASE WHEN matched_id IS NULL THEN account ELSE '' END AS orphan_name,
-                   SUM(CASE WHEN balance_known<>0 AND SUBSTR(reference_date,1,10)>:day
-                     THEN -amount ELSE amount END) AS movements
+                   {movement_columns}
             FROM resolved
-            WHERE (
-              (balance_known<>0 AND SUBSTR(reference_date,1,10)<>'' AND (
-                (SUBSTR(reference_date,1,10)<=:day AND financial_day>SUBSTR(reference_date,1,10) AND financial_day<=:day)
-                OR (SUBSTR(reference_date,1,10)>:day AND financial_day>:day AND financial_day<=SUBSTR(reference_date,1,10))
-              ))
-              OR ((balance_known=0 OR SUBSTR(reference_date,1,10)='') AND financial_day<=:day)
-            ) AND {sql_finite_number("amount")} AND {sql_iso_date("financial_day")}
+            WHERE {sql_finite_number("amount")} AND {sql_iso_date("financial_day")}
             GROUP BY matched_id,orphan_id,orphan_name
             """,
-            {"day": reference_day},
+            {f"day{index}": day for index, day in enumerate(days)},
         )
-        movements = {row["matched_id"]: float(row["movements"] or 0) for row in ledger if row["matched_id"] is not None}
+        return [
+            self._balances_from_ledger(active_accounts, ledger, f"movements{index}")
+            for index in range(len(days))
+        ]
+
+    @staticmethod
+    def _balances_from_ledger(
+        active_accounts: Sequence[Any], ledger: Sequence[Any], column: str
+    ) -> list[dict[str, Any]]:
+        # SUM is NULL when no movement of the group counts on that date.
+        ledger = [row for row in ledger if row[column] is not None]
+        movements = {row["matched_id"]: float(row[column] or 0) for row in ledger if row["matched_id"] is not None}
         balances: list[dict[str, Any]] = []
         for row in active_accounts:
             configured = str(row["reference_date"] or "")[:10]
@@ -4001,7 +4036,7 @@ class FinanceDB:
         balances.extend({
             "account": str(row["orphan_name"] or "Conta principal"),
             "account_id": str(row["orphan_id"] or ""),
-            "balance": float(row["movements"] or 0),
+            "balance": float(row[column] or 0),
             "balance_known": False,
             "reference_date": "",
             "source": "orphan_history",
@@ -4014,7 +4049,11 @@ class FinanceDB:
         return sum(float(row["balance"] or 0) for row in self.account_balances(as_of))
 
     def net_worth(self) -> float:
-        """Single canonical net worth definition for the whole app.
+        """Return net worth using the same calculation as the dashboard."""
+        return self.cash_and_net_worth()[1]
+
+    def cash_and_net_worth(self) -> tuple[float, float]:
+        """Calculate both metrics together, with one account ledger read per call.
 
         Cash comes from the per-account ledger (confirmed reference balance
         plus movements after it), so profiles with pre-history opening
@@ -4056,7 +4095,7 @@ class FinanceDB:
             "SELECT COALESCE(SUM(balance),0) FROM liabilities WHERE "
             + sql_finite_number("balance")
         )
-        return account_total + holdings_total - liabilities_total
+        return account_total, account_total + holdings_total - liabilities_total
 
     def suggest_split(
         self, description: str, amount: float = 0

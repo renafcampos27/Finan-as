@@ -130,8 +130,8 @@ def test_fire_calculations_clears_layout_recursively(qapp, tmp_path):
     for _ in range(3):
         page._update_fire_calculations()
 
-    # The grid should have exactly 4 cards (standard, lean, fat, coast)
-    assert page.fire_milestones_grid.count() == 4
+    # Exactly one card each: coast, barista, lean, standard and fat.
+    assert page.fire_milestones_grid.count() == 5
 
 
 # ============================================================================

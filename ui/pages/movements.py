@@ -10,11 +10,15 @@ from __future__ import annotations
 
 import csv
 import json
+import os
+import tempfile
 import sys
+from dataclasses import asdict, replace
 from datetime import date, datetime
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Callable, Optional
+from typing import TYPE_CHECKING, Any, Callable, Iterable, Optional
 
+from database.repo.analysis_scope import AnalysisScope
 from utils.qt_runtime import configure_qt_runtime, is_qt_valid
 from utils.output_security import privacy_export_row
 
@@ -62,7 +66,7 @@ except (
     print(exc)
     sys.exit(1)
 
-from ui.components import GlassCard, MetricCard
+from ui.components import ChipButton, GlassCard, MetricCard
 from ui.components.movement_table import MovementHoverCard, MovementsTableView
 from ui.core import (
     BasePage,
@@ -74,6 +78,7 @@ from ui.core import (
 from ui.core.smart_table import SmartTableWidgetItem as QTableWidgetItem
 from ui.dialogs import TransactionDialog
 from ui.models import MovementCategoryDelegate, MovementsTableModel
+from ui.movement_expansion import MovementExpansion
 from services.export_documents import (
     AsyncPdfExporter,
     export_movements_to_pdf_file,
@@ -105,14 +110,15 @@ class MovementsPage(BasePage):
         super().__init__(
             app, "Movimentos", "Pesquisa, filtros avançados, anexos e exportação"
         )
+        # MovementsPage already exposes its dedicated 3-level Vista selector.
+        self.density_btn.hide()
         filters = GlassCard(strong=True)
+        filters.v.setContentsMargins(14, 10, 14, 10)
+        filters.v.setSpacing(8)
         self.filters_card = filters
-        grid = QGridLayout()
-        grid.setSpacing(10)
-        filters.v.addLayout(grid)
         self.search = QLineEdit()
         self.search.setPlaceholderText(
-            "Pesquisa literal: descrição, categoria, conta, etiqueta..."
+            "🔍  Pesquisar descrição, categoria, conta, etiqueta…"
         )
         self.search.setToolTip(
             "Pesquisa imediatamente o texto escrito. Os sinais % e _ são tratados como texto normal."
@@ -132,6 +138,7 @@ class MovementsPage(BasePage):
                 "Tudo",
             ]
         )
+        self.period.setMinimumWidth(132)
         self.start = QDateEdit()
         prepare_date_edit(self.start, self.app.theme)
         self.start.setDate(to_qdate(date.today().replace(day=1)))
@@ -155,9 +162,12 @@ class MovementsPage(BasePage):
             self.repo.setting("movements_auto_refresh", "1") == "1"
         )
         self.saved_filter = QComboBox()
+        self.saved_filter.setMinimumWidth(135)
+        self.saved_filter.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
+        self.saved_filter.setToolTip("Escolhe um filtro guardado para o aplicar imediatamente")
         self.reload_saved_filters()
         self.apply_btn = QPushButton("Aplicar filtros")
-        self.apply_btn.setObjectName("Primary")
+        self.apply_btn.setObjectName("Secondary")
         self.export_btn = QPushButton("Exportar CSV")
         self.export_pdf_btn = QPushButton("Exportar PDF")
         self.new_btn = QPushButton("+ Novo movimento")
@@ -175,35 +185,76 @@ class MovementsPage(BasePage):
         self.save_filter_btn = QPushButton("Guardar filtro")
         self.load_filter_btn = QPushButton("Carregar filtro")
         self.delete_filter_btn = QPushButton("Eliminar filtro")
-        grid.addWidget(QLabel("Pesquisa"), 0, 0)
-        grid.addWidget(self.search, 0, 1, 1, 3)
-        grid.addWidget(QLabel("Período"), 1, 0)
-        grid.addWidget(self.period, 1, 1)
-        grid.addWidget(QLabel("Início"), 1, 2)
-        grid.addWidget(self.start, 1, 3)
-        grid.addWidget(QLabel("Fim"), 1, 4)
-        grid.addWidget(self.end, 1, 5)
-        grid.addWidget(QLabel("Categoria"), 2, 0)
-        grid.addWidget(self.category, 2, 1)
-        grid.addWidget(QLabel("Tipo"), 2, 2)
-        grid.addWidget(self.kind, 2, 3)
-        grid.addWidget(QLabel("Anexos"), 2, 4)
-        grid.addWidget(self.attach_filter, 2, 5)
-        grid.addWidget(QLabel("Vista"), 3, 0)
-        grid.addWidget(self.view_mode, 3, 1)
-        grid.addWidget(QLabel("Refresh"), 3, 2)
-        grid.addWidget(self.auto_refresh, 3, 3, 1, 2)
-        grid.addWidget(QLabel("Filtro guardado"), 4, 0)
-        grid.addWidget(self.saved_filter, 4, 1, 1, 3)
-        btns = FlowLayout(hspacing=8, vspacing=8)
-        for primary_button in (
-            self.apply_btn,
-            self.new_btn,
+        self._sync_filter_privacy()
+
+        # Row 0: Compact primary filter bar (frees ~400px above the fold)
+        self.advanced_filters_btn = QPushButton("🎛 Avançados ▾")
+        self.advanced_filters_btn.setObjectName("Secondary")
+        self.advanced_filters_btn.setCheckable(True)
+        self.advanced_filters_btn.setCursor(Qt.PointingHandCursor)
+        self.advanced_filters_btn.setToolTip(
+            "Mostrar ou recolher datas personalizadas, categoria, vista e atualização automática"
+        )
+        primary_bar = QHBoxLayout()
+        primary_bar.setContentsMargins(0, 0, 0, 0)
+        primary_bar.setSpacing(8)
+        primary_bar.addWidget(self.search, 1)
+        primary_bar.addWidget(self.period)
+        primary_bar.addWidget(self.saved_filter)
+        primary_bar.addWidget(self.advanced_filters_btn)
+        primary_bar.addWidget(self.new_btn)
+        filters.v.addLayout(primary_bar)
+
+        # Collapsible advanced filters drawer (collapsed by default)
+        self.advanced_filters_widget = QWidget(filters)
+        self.advanced_filters_widget.setObjectName("MovementsAdvancedFilters")
+        grid = QGridLayout(self.advanced_filters_widget)
+        grid.setContentsMargins(0, 4, 0, 2)
+        grid.setSpacing(8)
+        grid.addWidget(QLabel("Início"), 0, 0)
+        grid.addWidget(self.start, 0, 1)
+        grid.addWidget(QLabel("Fim"), 0, 2)
+        grid.addWidget(self.end, 0, 3)
+        grid.addWidget(QLabel("Categoria"), 0, 4)
+        grid.addWidget(self.category, 0, 5)
+        grid.addWidget(QLabel("Tipo"), 1, 0)
+        grid.addWidget(self.kind, 1, 1)
+        grid.addWidget(QLabel("Anexos"), 1, 2)
+        grid.addWidget(self.attach_filter, 1, 3)
+        grid.addWidget(QLabel("Vista"), 1, 4)
+        grid.addWidget(self.view_mode, 1, 5)
+        adv_footer = QHBoxLayout()
+        adv_footer.setContentsMargins(0, 0, 0, 0)
+        adv_footer.setSpacing(10)
+        adv_footer.addWidget(self.auto_refresh)
+        adv_footer.addStretch(1)
+        adv_footer.addWidget(self.apply_btn)
+        grid.addLayout(adv_footer, 2, 0, 1, 6)
+        self.advanced_filters_widget.setVisible(False)
+        filters.v.addWidget(self.advanced_filters_widget)
+
+        # Row 1: Quick filter chips + streamlined action controls
+        btns = FlowLayout(hspacing=7, vspacing=6)
+        self.quick_filter_chips: dict[str, ChipButton] = {}
+        for chip_key, chip_label in (
+            ("all", "Todos"),
+            ("income", "Receitas"),
+            ("expense", "Despesas"),
+            ("attachments", "Com anexos"),
+        ):
+            chip = ChipButton(chip_label, chip_key == "all")
+            chip.clicked.connect(
+                lambda _checked=False, k=chip_key: self._apply_quick_filter_chip(k)
+            )
+            self.quick_filter_chips[chip_key] = chip
+            btns.addWidget(chip)
+
+        for action_button in (
             self.new_transfer_btn,
             self.edit_btn,
             self.delete_btn,
         ):
-            btns.addWidget(primary_button)
+            btns.addWidget(action_button)
 
         def _bind_action_menu(
             menu: QMenu,
@@ -240,6 +291,13 @@ class MovementsPage(BasePage):
                 action.setToolTip(sec_btn.toolTip())
             more_pairs.append((action, sec_btn))
         more_menu.addSeparator()
+        self.rule_manager_btn = QPushButton("⚙️ Gerir regras (Dry-Run)…", filters)
+        self.rule_manager_btn.setVisible(False)
+        self.rule_manager_btn.clicked.connect(self.open_rule_manager)
+        rule_mgr_action = more_menu.addAction(
+            self.rule_manager_btn.text(), self.rule_manager_btn.click
+        )
+        more_pairs.append((rule_mgr_action, self.rule_manager_btn))
         self.pt_invoice_btn = QPushButton("🧾 Ler Fatura PT / QR AT…", filters)
         self.pt_invoice_btn.setVisible(False)
         self.pt_invoice_btn.clicked.connect(self.import_pt_invoice_or_qr)
@@ -252,7 +310,7 @@ class MovementsPage(BasePage):
         btns.addWidget(self.more_actions_btn)
 
         self.export_views_btn = QToolButton(self)
-        self.export_views_btn.setText("📤 Exportar & Filtros ▾")
+        self.export_views_btn.setText("📤 Exportar && Filtros ▾")
         self.export_views_btn.setObjectName("Secondary")
         self.export_views_btn.setPopupMode(QToolButton.InstantPopup)
         self.export_views_btn.setCursor(Qt.PointingHandCursor)
@@ -277,7 +335,7 @@ class MovementsPage(BasePage):
 
         filters.v.addLayout(btns)
         self.summary = QGridLayout()
-        self.summary.setSpacing(14)
+        self.summary.setSpacing(10)
         self.register_responsive_grid(
             self.summary, max_columns=4, min_column_width=190
         )
@@ -313,11 +371,23 @@ class MovementsPage(BasePage):
         detail_layout = QVBoxLayout(self.detail_panel)
         detail_layout.setContentsMargins(8, 4, 4, 4)
         detail_layout.setSpacing(8)
+        detail_head = QHBoxLayout()
+        detail_head.setContentsMargins(0, 0, 0, 0)
         title = QLabel("Detalhe")
         title.setObjectName("SectionTitle")
+        self.detail_close_btn = QPushButton("✕")
+        self.detail_close_btn.setObjectName("Secondary")
+        self.detail_close_btn.setFixedSize(28, 28)
+        self.detail_close_btn.setCursor(Qt.PointingHandCursor)
+        self.detail_close_btn.setToolTip("Fechar painel de detalhe")
+        self.detail_close_btn.setAccessibleName("Fechar painel de detalhe")
+        self.detail_close_btn.clicked.connect(self._close_detail_panel)
+        detail_head.addWidget(title, 1)
+        detail_head.addWidget(self.detail_close_btn)
         self.detail_text = QLabel(
             "Seleciona um movimento para ver detalhes, anexos, notas e ações rápidas."
         )
+        self.detail_text.setTextFormat(Qt.PlainText)
         self.detail_text.setWordWrap(True)
         self.detail_text.setTextInteractionFlags(Qt.TextSelectableByMouse)
         self.detail_actions = FlowLayout(hspacing=8, vspacing=8)
@@ -332,9 +402,10 @@ class MovementsPage(BasePage):
             self.detail_duplicate_btn,
         ]:
             self.detail_actions.addWidget(button)
-        detail_layout.addWidget(title)
+        detail_layout.addLayout(detail_head)
         detail_layout.addWidget(self.detail_text, 1)
         detail_layout.addLayout(self.detail_actions)
+        self.detail_panel.setVisible(False)
         table_area.addWidget(self.detail_panel, 1)
         table_card.v.addLayout(table_area, 1)
         self.table_status = QLabel("Sem dados carregados.")
@@ -347,12 +418,31 @@ class MovementsPage(BasePage):
         table_status_row.setContentsMargins(0, 0, 0, 0)
         table_status_row.setSpacing(12)
         table_status_row.addWidget(self.table_status, 0, Qt.AlignVCenter)
+        self.row_expansion = MovementExpansion(self)
+        self.movements_model.layoutChanged.connect(self.refresh_detail_panel)
+        table_status_row.addWidget(self.row_expansion.button, 0, Qt.AlignVCenter)
         table_status_row.addWidget(self.load_more_btn, 0, Qt.AlignVCenter)
         table_status_row.addStretch(1)
         table_card.v.addLayout(table_status_row)
 
-        self.register_filter_panel(filters)
+        filters.setProperty("filtersExpanded", False)
+        self.register_filter_panel(filters, expander=self.set_advanced_filters_expanded)
+        self.set_advanced_filters_expanded(False)
+        self.advanced_filters_btn.toggled.connect(self.set_advanced_filters_expanded)
+        self.saved_filter.activated.connect(self._on_saved_filter_activated)
+        self.kind.currentTextChanged.connect(lambda *_: self._sync_quick_filter_chips())
+        self.attach_filter.currentTextChanged.connect(
+            lambda *_: self._sync_quick_filter_chips()
+        )
         self.body.addWidget(filters)
+        self._analysis_scope: AnalysisScope | None = None
+        self.analysis_chip = QPushButton()
+        self.analysis_chip.setObjectName("Secondary")
+        self.analysis_chip.setMinimumWidth(0)
+        self.analysis_chip.hide()
+        self.kind.currentTextChanged.connect(lambda *_: self._update_analysis_chip())
+        self.analysis_chip.clicked.connect(self._remove_analysis_scope)
+        self.body.addWidget(self.analysis_chip)
         self.body.addLayout(self.summary)
         self.body.addWidget(table_card, 1)
         self.apply_btn.clicked.connect(self.refresh)
@@ -389,6 +479,8 @@ class MovementsPage(BasePage):
         self._loaded_limit = self._page_size
         self._total_filtered = 0
         self._current_summary: dict[str, Any] = {}
+        self._page_key: tuple[Any, ...] | None = None
+        self._next_cursor: tuple[str, int] | None = None
         self._load_generation = 0
         self._pending_load = False
         self._pending_reset_limit = False
@@ -405,6 +497,75 @@ class MovementsPage(BasePage):
     def showEvent(self, event):  # type: ignore[override]
         super().showEvent(event)
 
+    def set_advanced_filters_expanded(self, expanded: bool) -> None:
+        show = bool(expanded)
+        if hasattr(self, "advanced_filters_widget"):
+            self.advanced_filters_widget.setVisible(show)
+        if hasattr(self, "advanced_filters_btn"):
+            blocked = self.advanced_filters_btn.blockSignals(True)
+            try:
+                self.advanced_filters_btn.setChecked(show)
+                self.advanced_filters_btn.setText(
+                    "🎛 Avançados ▴" if show else "🎛 Avançados ▾"
+                )
+            finally:
+                self.advanced_filters_btn.blockSignals(blocked)
+
+    def _on_saved_filter_activated(self, _index: int) -> None:
+        name = self.saved_filter.currentText()
+        if name and name != "—":
+            self.load_selected_filter()
+
+    def _apply_quick_filter_chip(self, chip_key: str) -> None:
+        kind_blocked = self.kind.blockSignals(True)
+        attach_blocked = self.attach_filter.blockSignals(True)
+        try:
+            if chip_key == "all":
+                self.kind.setCurrentText("Todos")
+                self.attach_filter.setCurrentText("Todos")
+            elif chip_key == "income":
+                self.kind.setCurrentText("Receitas")
+                self.attach_filter.setCurrentText("Todos")
+            elif chip_key == "expense":
+                self.kind.setCurrentText("Despesas")
+                self.attach_filter.setCurrentText("Todos")
+            elif chip_key == "attachments":
+                self.attach_filter.setCurrentText(
+                    "Todos"
+                    if self.attach_filter.currentText() == "Com anexos"
+                    else "Com anexos"
+                )
+        finally:
+            self.kind.blockSignals(kind_blocked)
+            self.attach_filter.blockSignals(attach_blocked)
+        self._sync_quick_filter_chips()
+        self.refresh()
+
+    def _sync_quick_filter_chips(self) -> None:
+        chips = getattr(self, "quick_filter_chips", None)
+        if not chips:
+            return
+        kind_val = self.kind.currentText()
+        attach_val = self.attach_filter.currentText()
+        states = {
+            "all": kind_val == "Todos" and attach_val == "Todos",
+            "income": kind_val == "Receitas",
+            "expense": kind_val == "Despesas",
+            "attachments": attach_val == "Com anexos",
+        }
+        for key, btn in chips.items():
+            blocked = btn.blockSignals(True)
+            try:
+                btn.setChecked(bool(states.get(key, False)))
+            finally:
+                btn.blockSignals(blocked)
+
+    def _close_detail_panel(self) -> None:
+        self.row_expansion.collapse()
+        self.table.clearSelection()
+        if hasattr(self, "detail_panel"):
+            self.detail_panel.setVisible(False)
+
     def _movement_hover_index(self, index: QModelIndex, position: QPoint) -> None:
         row = self.movements_model.row_object(index.row()) if index.isValid() else None
         if row is None:
@@ -414,6 +575,9 @@ class MovementsPage(BasePage):
 
     def _show_movement_hover(self, row: Any, position) -> None:
         card = self._movement_hover_card
+        if self.app.theme.privacy or self.movements_model.expanded_row is not None:
+            self._hide_movement_hover()
+            return
         movement_id = int(row_get(row, "id", 0) or 0)
         if movement_id != self._hovered_movement_id:
             card.set_movement(row, self.app.theme.privacy)
@@ -439,12 +603,24 @@ class MovementsPage(BasePage):
             card.hide()
         self._hovered_movement_id = None
 
+    def _sync_filter_privacy(self) -> None:
+        private = self.app.theme.privacy
+        self.search.setEchoMode(QLineEdit.Password if private else QLineEdit.Normal)
+        for control in (self.saved_filter, self.load_filter_btn, self.delete_filter_btn, self.save_filter_btn):
+            control.setEnabled(not private)
+        if private or self.saved_filter.itemText(0) == "Filtros ocultos":
+            self.reload_saved_filters()
+
     def reload_saved_filters(self) -> None:
         if not hasattr(self, "saved_filter"):
             return
         current = self.saved_filter.currentText()
         self.saved_filter.blockSignals(True)
         self.saved_filter.clear()
+        if self.app.theme.privacy:
+            self.saved_filter.addItem("Filtros ocultos")
+            self.saved_filter.blockSignals(False)
+            return
         self.saved_filter.addItem("—")
         for row in self.repo.saved_filters():
             self.saved_filter.addItem(str(row["name"]))
@@ -489,7 +665,13 @@ class MovementsPage(BasePage):
         except (TypeError, ValueError, json.JSONDecodeError):
             QMessageBox.warning(self, APP_TITLE, "O filtro guardado está inválido.")
             return
-        self.apply_filter_state(state if isinstance(state, dict) else {})
+        if not isinstance(state, dict) or not state:
+            QMessageBox.warning(self, APP_TITLE, "O filtro guardado está inválido.")
+            return
+        if not self.apply_filter_state(state):
+            self.saved_filter.setCurrentIndex(0)
+            return
+        self._search_timer.stop()
         self.refresh()
 
     def delete_selected_filter(self) -> None:
@@ -527,6 +709,9 @@ class MovementsPage(BasePage):
 
     def apply_view_mode(self, mode: str) -> None:
         """Apply column density without rebuilding the table or losing filters."""
+        if self.movements_model.expanded_row is not None:
+            self.row_expansion.collapse()
+            self.refresh_detail_panel()
         mode = mode if mode in {"Compacta", "Normal", "Detalhada"} else "Normal"
         hidden_by_mode = {
             "Compacta": {0, 2, 5, 6, 7, 9, 10},
@@ -562,6 +747,7 @@ class MovementsPage(BasePage):
                 str(row_get(r, "purchase_date")),
                 str(row_get(r, "description")),
                 float(row_get(r, "amount", 0) or 0),
+                row_get(r, "original_amount"),
                 str(row_get(r, "category")),
                 str(row_get(r, "subcategory")),
                 str(row_get(r, "payment_method")),
@@ -574,9 +760,24 @@ class MovementsPage(BasePage):
             for r in rows
         )
 
+    def _movement_reader_closed(self) -> bool:
+        return (getattr(self.app, "_closing", False) is True
+                or getattr(self.app, "_database_closed", False) is True
+                or getattr(self.repo.db, "_closed", False) is True)
+
+    def _page_revision(self) -> tuple[Any, ...] | None:
+        # data_version is comparable only on this same connection and only
+        # detects other writers. total_changes covers our own commits.
+        conn = self.repo.db.conn
+        if conn.in_transaction:
+            return None
+        version = conn.execute("PRAGMA data_version").fetchone()[0]
+        return (id(conn), conn.total_changes - self.repo._layout_writes, version, self._filter_query_values(),
+                self._active_scope(), self.app.theme.privacy, self.app.theme.dark)
+
     def _live_refresh_if_visible(self) -> None:
         try:
-            if not self.auto_refresh.isChecked():
+            if self._movement_reader_closed() or not self.auto_refresh.isChecked():
                 return
             if (
                 getattr(self.app, "stack", None) is not None
@@ -584,6 +785,10 @@ class MovementsPage(BasePage):
             ):
                 return
             if QApplication.activeModalWidget() is not None:
+                return
+            if self._loader_task.is_running():
+                return
+            if self._page_key is not None and self._page_key == self._page_revision():
                 return
             self.refresh(reset_limit=False, force_replace=False)
         except Exception as exc:
@@ -601,11 +806,34 @@ class MovementsPage(BasePage):
         )
 
     def _apply_loaded_payload(self, payload: object) -> None:
-        if not isinstance(payload, dict):
+        if self._movement_reader_closed() or not isinstance(payload, dict):
             return
         if int(payload.get("generation", -1)) != self._load_generation:
             return
         rows = list(payload.get("rows") or [])
+        revision = payload.get("revision")
+        stable = revision is not None and revision == self._page_revision()
+        self._page_key = revision if stable else None
+        self._next_cursor = payload.get("next_cursor")
+        if payload.get("append"):
+            loaded = self.movements_model.rowCount()
+            if not stable or loaded + len(rows) != self._loaded_limit:
+                self._page_key = None
+                self.refresh(reset_limit=False)
+                return
+            selected = self.selected_ids()
+            position = self.table.verticalScrollBar().value()
+            contiguous = self.movements_model.append_page(rows)
+            if self.table.wordWrap():
+                for index in range(loaded if contiguous else 0, loaded + len(rows)):
+                    self.table.resizeRowToContents(index)
+            if not contiguous:
+                self._select_transaction_rows(selected)
+                self.table.verticalScrollBar().setValue(position)
+            self._last_rows_signature += self._rows_signature(rows)
+            self._update_table_status(loaded + len(rows), self._current_summary)
+            self.mark_data_updated()
+            return
         summary = dict(payload.get("summary") or {})
         force_replace = bool(payload.get("force_replace", True))
         if (
@@ -625,6 +853,8 @@ class MovementsPage(BasePage):
         self.mark_data_updated()
 
     def _movement_load_error(self, message: str) -> None:
+        self._page_key = None
+        self._loaded_limit = max(self._page_size, self.movements_model.rowCount())
         self.table_status.setText(
             "Não foi possível atualizar a lista de movimentos. Tenta novamente."
         )
@@ -632,6 +862,9 @@ class MovementsPage(BasePage):
         log_exception("Movements background load failed", RuntimeError(message))
 
     def _movement_loader_finished(self, _cancelled: bool) -> None:
+        if self._movement_reader_closed():
+            self._pending_load = False
+            return
         if not self._pending_load:
             return
         reset_limit = self._pending_reset_limit
@@ -678,7 +911,9 @@ class MovementsPage(BasePage):
         self._refresh_summary_from_rows(rows, summary)
         self.apply_view_mode(self.view_mode.currentText())
         self._select_transaction_row(selected_tx_id)
-        loaded = len(rows)
+        self._update_table_status(len(rows), summary)
+
+    def _update_table_status(self, loaded: int, summary: dict[str, Any]) -> None:
         total = int(summary.get("movement_count", loaded) or 0)
         self._total_filtered = total
         self._update_load_more_state(loaded, total)
@@ -731,6 +966,9 @@ class MovementsPage(BasePage):
         table.setEditTriggers(
             QAbstractItemView.DoubleClicked | QAbstractItemView.EditKeyPressed
         )
+        # Qt defaults the indicator to the hidden ID column, which would list
+        # imported movements by insertion order. Match the newest-first query.
+        header.setSortIndicator(1, Qt.DescendingOrder)
         table.setSortingEnabled(True)
         header.sortIndicatorChanged.connect(self._on_sort_indicator_changed)
         table.setWordWrap(False)
@@ -777,6 +1015,11 @@ class MovementsPage(BasePage):
         loader = getattr(self, "_loader_task", None)
         if loader is not None and loader.is_running():
             loader.cancel()
+        self._load_generation = getattr(self, "_load_generation", 0) + 1
+        self._page_key = None
+        self._next_cursor = None
+        if getattr(self, "_analysis_scope", None):
+            self._loaded_limit = self._page_size
         payload = self._query_payload(self._loaded_limit)
         rows = list(payload.get("rows") or [])
         summary = dict(payload.get("summary") or {})
@@ -873,8 +1116,60 @@ class MovementsPage(BasePage):
         self.app.invalidate_after_movement_change(selected_tx_id=int(tx_id))
         return dict(saved)
 
+    def set_analysis_scope(self, scope: AnalysisScope | None) -> None:
+        if not self._view_state_restored:
+            self.restore_page_view_state()
+        if self._analysis_scope != scope:
+            saldo = self.kind.findText("Saldo")
+            if scope is not None and saldo < 0:
+                self.kind.addItem("Saldo")
+            elif scope is None and saldo >= 0:
+                if self.kind.currentText() == "Saldo":
+                    self.kind.setCurrentText("Todos")
+                self.kind.removeItem(saldo)
+            self._analysis_scope = scope
+            self._page_key = None
+            self._loaded_limit = self._page_size
+            self._load_generation += 1
+            self._pending_selected_tx_id = None
+            self._last_rows_signature = None
+            self._last_summary_signature = None
+            self._hide_movement_hover()
+            self._search_timer.stop()
+            self.movements_model.set_rows([])
+            self._total_filtered = 0
+            self._current_summary = {}
+            self.clear_layout(self.summary)
+            self._update_load_more_state(0, 0)
+        self._update_analysis_chip()
+
+    def _active_scope(self) -> AnalysisScope | None:
+        scope = self._analysis_scope
+        if scope is None:
+            return None
+        start, end = self.filter_dates()
+        kind = self.kind.currentText()
+        return replace(scope, start=start, end=end, kind=kind)
+
+    def _update_analysis_chip(self) -> None:
+        scope = self._active_scope()
+        self.analysis_chip.setVisible(scope is not None)
+        if scope is None:
+            self.analysis_chip.setText("")
+            self.analysis_chip.setToolTip("")
+            return
+        label = "•••" if self.app.theme.privacy else scope.label
+        text = f"{scope.group} · {label} · {scope.basis} · {scope.kind}"
+        self.analysis_chip.setText(text[:95].replace("&", "&&") + "   ×")
+        self.analysis_chip.setToolTip("Remover filtro da análise · " + text)
+
+    def _remove_analysis_scope(self) -> None:
+        self.set_analysis_scope(None)
+        self.refresh()
+
     def filter_state(self) -> dict[str, Any]:
         return {
+            **({"analysis_scope": asdict(self._active_scope())} if self._analysis_scope else {}),
             "search": self.search.text(),
             "period": self.period.currentText(),
             "start": self.start.date().toPython().isoformat(),
@@ -894,35 +1189,58 @@ class MovementsPage(BasePage):
         if isinstance(entry, dict) and isinstance(entry.get("value"), dict):
             self.apply_filter_state(entry["value"])
 
-    def apply_filter_state(self, state: Optional[dict[str, Any]]) -> None:
+    def apply_filter_state(self, state: Optional[dict[str, Any]]) -> bool:
         if not state:
-            return
+            return False
+        raw = state.get("analysis_scope")
+        scope = None
+        if raw is not None:
+            try:
+                if not isinstance(raw["keys"], (tuple, list)):
+                    raise ValueError("Chaves de análise inválidas.")
+                scope = AnalysisScope(**{**raw, "keys": tuple(raw["keys"])})
+            except (KeyError, TypeError, ValueError):
+                QMessageBox.warning(self, APP_TITLE, "Filtro de análise inválido.")
+                return False
+        period = str(state.get("period", "Mês atual"))
+        selections = (
+            (self.period, period),
+            (self.category, str(state.get("category", "Todas"))),
+            (self.kind, str(state.get("kind", "Todos"))),
+            (self.attach_filter, str(state.get("attachments", "Todos"))),
+        )
+        for combo, value in selections:
+            if combo is self.kind and value == "Saldo" and scope is not None:
+                continue
+            if combo.findText(value) < 0 or (combo is self.kind and value == "Saldo"):
+                QMessageBox.warning(self, APP_TITLE, "O filtro contém uma opção indisponível. Revê o filtro guardado.")
+                return False
+        if period == "Personalizado":
+            try:
+                start, end = (date.fromisoformat(str(state[key])) for key in ("start", "end"))
+                if start > end:
+                    raise ValueError
+            except (KeyError, ValueError):
+                QMessageBox.warning(self, APP_TITLE, "O intervalo do filtro guardado é inválido.")
+                return False
+        elif period != "Tudo":
+            start, end = map(date.fromisoformat, start_end_for_period(period))
+
+        self.set_analysis_scope(scope)
         self.search.setText(str(state.get("search", "")))
-        for combo, key in [
-            (self.period, "period"),
-            (self.category, "category"),
-            (self.kind, "kind"),
-            (self.attach_filter, "attachments"),
-        ]:
-            value = str(state.get(key, ""))
-            idx = combo.findText(value)
-            if idx >= 0:
-                combo.setCurrentIndex(idx)
+        for combo, value in selections:
+            combo.setCurrentText(value)
+        if period != "Tudo":
+            self.start.setDate(to_qdate(start))
+            self.end.setDate(to_qdate(end))
+        self._update_analysis_chip()
         view = str(state.get("view_mode", ""))
         idx = self.view_mode.findText(view)
         if idx >= 0:
             self.view_mode.setCurrentIndex(idx)
         if "auto_refresh" in state:
             self.auto_refresh.setChecked(bool(state.get("auto_refresh")))
-        try:
-            if state.get("start"):
-                self.start.setDate(to_qdate(parse_date(str(state["start"]))))
-            if state.get("end"):
-                self.end.setDate(to_qdate(parse_date(str(state["end"]))))
-        except Exception as _exc:
-            log_exception(
-                f"{type(self).__name__} failed to apply saved filter dates", _exc
-            )
+        return True
 
     def on_period_changed(self, text: str) -> None:
         if text != "Personalizado":
@@ -945,6 +1263,7 @@ class MovementsPage(BasePage):
 
     def _reset_page_filters(self) -> None:
         """Clear all movement filters and restore the standard monthly view."""
+        self.set_analysis_scope(None)
         self._search_timer.stop()
         controls = [
             self.search,
@@ -1000,6 +1319,7 @@ class MovementsPage(BasePage):
             kind,
             attachments=attachments,
             limit=limit,
+            scope=self._active_scope(),
             context=context,
         )
         return dict(operation())
@@ -1013,6 +1333,11 @@ class MovementsPage(BasePage):
 
     def filtered_summary(self) -> dict[str, Any]:
         s, e, search, category, kind, attachments = self._filter_query_values()
+        if self._analysis_scope:
+            return self.repo.transactions_filtered_payload_operation(
+                s, e, search, category, kind, attachments=attachments,
+                scope=self._active_scope(), include_rows=False,
+            )()["summary"]
         return self.repo.transactions_filtered_summary_fresh(
             s,
             e,
@@ -1023,12 +1348,17 @@ class MovementsPage(BasePage):
         )
 
     def load_more_rows(self) -> None:
-        if self._loaded_limit >= self._total_filtered:
+        loaded = self.movements_model.rowCount()
+        if self._movement_reader_closed() or loaded >= self._total_filtered or self._loader_task.is_running():
             return
-        self._loaded_limit = min(
-            self._total_filtered, self._loaded_limit + self._page_size
-        )
-        self.refresh(reset_limit=False)
+        if not self._next_cursor or self._page_key is None or self._page_key != self._page_revision():
+            # A write can reorder or remove any previous row. Rebase all visible
+            # rows and the next page together in a fresh read-only snapshot.
+            self._loaded_limit = min(self._total_filtered, loaded + self._page_size)
+            self.refresh(reset_limit=False)
+            return
+        self._loaded_limit = min(self._total_filtered, loaded + self._page_size)
+        self.refresh(reset_limit=False, append=True)
 
     def _maybe_load_more(self, value: int) -> None:
         scrollbar = self.table.verticalScrollBar()
@@ -1147,6 +1477,10 @@ class MovementsPage(BasePage):
                 "≈",
             ),
         ]
+        scope = self._active_scope()
+        if scope and scope.kind == "Todos":
+            metrics[2] = ("Volume total", eur(income + expenses, self.app.theme.privacy),
+                          f"{total_count} movimentos · valores absolutos", BLUE, "Σ")
         self.clear_layout(self.summary)
         for i, m in enumerate(metrics):
             self.summary.addWidget(MetricCard(*m), 0, i)
@@ -1158,7 +1492,11 @@ class MovementsPage(BasePage):
         reset_limit: bool = True,
         selected_tx_id: Optional[int] = None,
         force_replace: bool = True,
+        append: bool = False,
     ) -> None:
+        if self._movement_reader_closed():
+            return
+        self._update_analysis_chip()
         if reset_limit:
             self._loaded_limit = self._page_size
         if not hasattr(self, "_loader_task"):
@@ -1187,7 +1525,10 @@ class MovementsPage(BasePage):
             return
 
         s, e, search_txt, cat, kind, attach = self._filter_query_values()
-        limit = self._loaded_limit
+        revision = self._page_revision()
+        append = bool(append and self._next_cursor and revision is not None and revision == self._page_key)
+        limit = self._loaded_limit - self.movements_model.rowCount() if append else self._loaded_limit
+        self._page_key = None
 
         background_load = self.repo.transactions_filtered_payload_operation(
             s,
@@ -1196,8 +1537,13 @@ class MovementsPage(BasePage):
             cat,
             kind,
             attachments=attach,
+            scope=self._active_scope(),
             limit=limit,
+            after=self._next_cursor if append else None,
+            include_summary=not append,
             context={
+                "revision": revision,
+                "append": append,
                 "generation": generation,
                 "selected_tx_id": selected_tx_id,
                 "force_replace": force_replace,
@@ -1238,6 +1584,23 @@ class MovementsPage(BasePage):
 
     def update_export_privacy_labels(self) -> None:
         super().update_export_privacy_labels()
+        if hasattr(self, "delete_filter_btn"):
+            self._sync_filter_privacy()
+            if self.app.theme.privacy and hasattr(self, "table_status"):
+                self.table_status.setText("Privacidade ativa")
+        if hasattr(self, "analysis_chip"):
+            self._update_analysis_chip()
+            self._hide_movement_hover()
+            # Theme replacement can precede a delayed reload of an inactive page.
+            self.movements_model.theme = self.app.theme
+            self.table.viewport().update()
+            if self.app.theme.privacy:
+                self._movement_hover_card.title.clear()
+                self._movement_hover_card.details.clear()
+                self.detail_text.clear()
+            self.row_expansion.sync_content()
+            if self.selected_ids():
+                self.refresh_detail_panel()
         dialog = getattr(self, "_reimbursements_dialog", None)
         if is_qt_valid(dialog):
             dialog.sync_privacy()
@@ -1277,15 +1640,26 @@ class MovementsPage(BasePage):
 
     def refresh_detail_panel(self) -> None:
         ids = self.selected_ids()
+        if hasattr(self, "row_expansion") and self.row_expansion.sync_selection(ids):
+            self.detail_panel.hide()
+            return
         if not ids:
             self.detail_text.setText(
                 "Seleciona um movimento para ver detalhes, anexos, notas e ações rápidas."
             )
+            if hasattr(self, "detail_panel"):
+                self.detail_panel.setVisible(False)
             return
+        if hasattr(self, "detail_panel"):
+            self.detail_panel.setVisible(True)
+        if self.app.theme.privacy:
+            self.detail_text.setText("Dados ocultos por privacidade")
+            return
+        projected = {r["id"]: r for r in self.movements_model._rows} if self._analysis_scope else {}
         if len(ids) > 1:
             total = 0.0
             for tx_id in ids:
-                row = self.repo.transaction_by_id(tx_id)
+                row = projected.get(tx_id) or self.repo.transaction_by_id(tx_id)
                 total += safe_float(row["amount"]) if row else 0.0
             self.detail_text.setText(
                 f"{len(ids)} movimentos selecionados\n\n"
@@ -1319,9 +1693,13 @@ class MovementsPage(BasePage):
             )
             + (f" (+{len(splits) - 5} partes)" if len(splits) > 5 else "")
         )
+        value_label = "Valor"
+        part = projected.get(tx_id)
+        if part and part["split_contribution"]:
+            value_label = "Parte selecionada · " + eur(part["amount"], self.app.theme.privacy) + "\nOriginal"
         self.detail_text.setText(
             f"#{tx_id} · {row_get(row, 'description')}\n\n"
-            f"Valor: {eur(safe_float(row_get(row, 'amount')), self.app.theme.privacy)}\n"
+            f"{value_label}: {eur(safe_float(row_get(row, 'amount')), self.app.theme.privacy)}\n"
             f"Pagamento: {row_get(row, 'payment_date') or row_get(row, 'date')}\n"
             f"Compra: {row_get(row, 'purchase_date') or row_get(row, 'date')}\n"
             f"Categoria: {row_get(row, 'category') or 'Sem categoria'}\n"
@@ -2085,6 +2463,29 @@ class MovementsPage(BasePage):
             return
         self.apply_rules_to_ids(ids)
 
+    def open_rule_manager(self) -> None:
+        from ui.rule_manager_dialog import CategoryRuleManagerDialog
+
+        scoped_ids = self.selected_ids()
+        if not scoped_ids:
+            scoped_ids = [int(row_get(r, "id")) for r in self.rows() if row_get(r, "id")]
+        dialog = CategoryRuleManagerDialog(
+            self.repo,
+            self,
+            scoped_tx_ids=scoped_ids,
+            change_journal_service=getattr(self.app, "change_journal_service", None),
+        )
+        try:
+            dialog.exec()
+            if dialog.applied_count > 0:
+                if callable(getattr(self.app, "refresh_undo_actions", None)):
+                    self.app.refresh_undo_actions()
+                self.app.notify_data_changed(
+                    f"Regras aplicadas: {dialog.applied_count} movimento(s) recategorizados."
+                )
+        finally:
+            dialog.deleteLater()
+
     def review_duplicates(self) -> None:
         rows = self.repo.possible_duplicates()
         if not rows:
@@ -2191,6 +2592,8 @@ class MovementsPage(BasePage):
             return
         menu = QMenu(self)
         apply_menu_theme(menu, self.app.theme)
+        expand_action = menu.addAction(self.row_expansion.button.text())
+        expand_action.setEnabled(self.row_expansion.button.isEnabled())
         edit_action = menu.addAction("Editar movimento")
         duplicate_action = menu.addAction("Duplicar movimento")
         attach_action = menu.addAction("Anexar fatura/documento")
@@ -2202,7 +2605,9 @@ class MovementsPage(BasePage):
                 pos.toPoint() if hasattr(pos, "toPoint") else pos
             )
         )
-        if action == edit_action:
+        if action == expand_action:
+            self.row_expansion.toggle()
+        elif action == edit_action:
             self.edit_selected()
         elif action == duplicate_action:
             self.duplicate_selected()
@@ -2268,62 +2673,14 @@ class MovementsPage(BasePage):
         if not path:
             return
         try:
-            rows = self.rows()
-            with open(path, "w", newline="", encoding="utf-8-sig") as f:
-                writer = csv.writer(f, delimiter=";")
-                writer.writerow(
-                    [
-                        "id",
-                        "data_pagamento",
-                        "data_compra",
-                        "descricao",
-                        "categoria",
-                        "subcategoria",
-                        "metodo",
-                        "conta",
-                        "valor",
-                        "etiquetas",
-                        "comerciante",
-                        "notas",
-                        "anexos",
-                    ]
-                )
-                for r in rows:
-                    writer.writerow(
-                        privacy_export_row(
-                            [
-                                row_get(r, "id"),
-                                row_get(r, "payment_date") or row_get(r, "date"),
-                                row_get(r, "purchase_date") or row_get(r, "date"),
-                                row_get(r, "description"),
-                                row_get(r, "category"),
-                                row_get(r, "subcategory"),
-                                row_get(r, "payment_method"),
-                                row_get(r, "account"),
-                                row_get(r, "amount"),
-                                row_get(r, "tags"),
-                                row_get(r, "merchant"),
-                                row_get(r, "notes"),
-                                row_get(r, "attachment_count", 0),
-                            ],
-                            [
-                                "id",
-                                "date",
-                                "date",
-                                "description",
-                                "category",
-                                "subcategory",
-                                "method",
-                                "account",
-                                "amount",
-                                "tags",
-                                "merchant",
-                                "notes",
-                                "attachments",
-                            ],
-                            self.app.theme.privacy,
-                        )
-                    )
+            rows = self.repo.iter_filtered_export(
+                *self._filter_query_values(), scope=self._active_scope()
+            )
+            # Replace only a fully written file, even if a later row fails.
+            with tempfile.TemporaryDirectory(dir=Path(path).parent) as staging:
+                target = Path(staging) / "export.csv"
+                self._write_movements_csv(target, rows)
+                os.replace(target, path)
             QMessageBox.information(self, APP_TITLE, f"Exportado para:\n{path}")
         except PermissionError as exc:
             log_exception(f"Ficheiro CSV bloqueado ou sem permissão em {path}", exc)
@@ -2335,6 +2692,63 @@ class MovementsPage(BasePage):
         except Exception as exc:
             log_exception(f"Falha ao exportar CSV para {path}", exc)
             QMessageBox.critical(self, APP_TITLE, f"Erro ao exportar CSV:\n{exc}")
+
+    def _write_movements_csv(self, path: Path, rows: Iterable[Any]) -> None:
+        with open(path, "w", newline="", encoding="utf-8-sig") as f:
+            writer = csv.writer(f, delimiter=";")
+            writer.writerow(
+                [
+                    "id",
+                    "data_pagamento",
+                    "data_compra",
+                    "descricao",
+                    "categoria",
+                    "subcategoria",
+                    "metodo",
+                    "conta",
+                    "valor",
+                    "etiquetas",
+                    "comerciante",
+                    "notas",
+                    "anexos",
+                ] + (["data_analise", "valor_original"] if self._analysis_scope else [])
+            )
+            for r in rows:
+                writer.writerow(
+                    privacy_export_row(
+                        [
+                            row_get(r, "id"),
+                            row_get(r, "payment_date") or row_get(r, "date"),
+                            row_get(r, "purchase_date") or row_get(r, "date"),
+                            row_get(r, "description"),
+                            row_get(r, "category"),
+                            row_get(r, "subcategory"),
+                            row_get(r, "payment_method"),
+                            row_get(r, "account"),
+                            row_get(r, "amount"),
+                            row_get(r, "tags"),
+                            row_get(r, "merchant"),
+                            row_get(r, "notes"),
+                            row_get(r, "attachment_count", 0),
+                        ] + ([r["financial_date"], r["original_amount"]] if self._analysis_scope else []),
+                        [
+                            "id",
+                            "date",
+                            "date",
+                            "description",
+                            "category",
+                            "subcategory",
+                            "method",
+                            "account",
+                            "amount",
+                            "tags",
+                            "merchant",
+                            "notes",
+                            "attachments",
+                        ] + (["date", "amount"] if self._analysis_scope else []),
+                        self.app.theme.privacy,
+                    )
+                )
 
     def export_pdf(self, *, run_async: bool = False) -> None:
         path, _ = QFileDialog.getSaveFileName(

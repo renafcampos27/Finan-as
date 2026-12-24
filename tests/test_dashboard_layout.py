@@ -213,21 +213,23 @@ def test_dashboard_period_buttons_and_total_visibility() -> None:
 
 
 def test_primary_metric_columns_breakpoints() -> None:
-    # 4 columns on large displays (>= 1600 px)
+    # 4 columns on standard & large desktop displays (>= 1180 px, keeping Hero Chart above the fold)
+    assert primary_metric_columns(1180) == 4
+    assert primary_metric_columns(1440) == 4
     assert primary_metric_columns(1600) == 4
     assert primary_metric_columns(1920) == 4
     assert primary_metric_columns(2560) == 4
-    assert metric_band_columns(1600) == 4
+    assert metric_band_columns(1440) == 4
 
-    # 2 columns on medium / standard laptops (960 to 1599 px)
-    assert primary_metric_columns(1599) == 2
-    assert primary_metric_columns(1280) == 2
+    # 2 columns on compact laptops / split windows (760 to 1179 px)
+    assert primary_metric_columns(1179) == 2
     assert primary_metric_columns(960) == 2
+    assert primary_metric_columns(760) == 2
     assert metric_band_columns(960) == 2
 
-    # 1 column on compact viewports (< 960 px)
-    assert primary_metric_columns(959) == 1
-    assert primary_metric_columns(800) == 1
+    # 1 column on narrow viewports (< 760 px)
+    assert primary_metric_columns(759) == 1
+    assert primary_metric_columns(600) == 1
     assert primary_metric_columns(0) == 1
     assert primary_metric_columns(-50) == 1
 

@@ -75,6 +75,8 @@ class MovementHoverCard(QFrame):
         if row_get(row, "subcategory"):
             category += f" / {row_get(row, 'subcategory')}"
         amount = eur(safe_float(row_get(row, "amount")), privacy)
+        if row_get(row, "split_contribution"):
+            amount += " · original " + eur(row_get(row, "original_amount"), privacy)
         fields = [
             (
                 "Datas",

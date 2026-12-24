@@ -240,8 +240,7 @@ class DashboardWorker(QThread):
             comparison_start,
             comparison_end,
         ) = self._comparison_totals(analytics)
-        balance = repo.cash_balance()
-        net = repo.net_worth()
+        balance, net = repo.cash_and_net_worth()
 
         actual_history_days = (
             None

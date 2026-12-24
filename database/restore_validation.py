@@ -46,6 +46,14 @@ _CAPABILITIES = (
         "reimbursement_claims": {"id", "source_transaction_id", "expected_cents", "currency", "due_date"},
         "reimbursement_receipts": {"id", "claim_id", "receipt_transaction_id", "amount_cents"},
     }),
+    (33, {
+        "holdings": {"historical_exchange_rate"},
+        "dividends": {"id", "asset_symbol", "asset_name", "payment_date", "gross_amount_eur",
+                      "foreign_tax_withheld_eur", "domestic_tax_withheld_eur", "country_code",
+                      "has_treaty_form", "notes", "created_at"},
+    }),
+    (34, {"broker_import_evidence": {"transaction_id", "broker", "account_id", "account_name",
+                                     "movement_date", "source_sha256"}}),
 )
 
 

@@ -73,8 +73,10 @@ def test_schema_migrations_are_versioned_and_idempotent(repo):
         "monthly_category_budgets_update_cascade",
         "subscription_price_reviews",
         "reimbursement_evidence",
+        "tax_dividends_and_historical_fx",
+        "broker_import_evidence",
     ]
-    assert repo.db.schema_version() == repo.db.CURRENT_SCHEMA_VERSION == 32
+    assert repo.db.schema_version() == repo.db.CURRENT_SCHEMA_VERSION == 34
     holding_columns = {
         str(row["name"]) for row in repo.q("PRAGMA table_info(holdings)")
     }
@@ -126,9 +128,10 @@ def test_schema_migrations_are_versioned_and_idempotent(repo):
 
     repo.db._ensure_migrations()
 
-    assert repo.scalar("SELECT COUNT(*) FROM schema_migrations") == 32
+    assert repo.scalar("SELECT COUNT(*) FROM schema_migrations") == 34
 
 
+@pytest.mark.finance_profile("demo")
 def test_only_one_goal_is_explicitly_marked_as_emergency_reserve(repo):
     seeded_house = next(row for row in repo.goals() if row["name"] == "Comprar casa")
     assert seeded_house["goal_type"] == "standard"
@@ -1306,6 +1309,7 @@ def test_invalid_date_and_non_finite_number_helpers_do_not_create_fake_values():
     assert safe_float("inf", 9.0) == 9.0
 
 
+@pytest.mark.finance_profile("demo")
 def test_dashboard_aggregates_exclude_internal_transfers(repo, analytics):
     today = date.today()
     start = today.replace(day=1).isoformat()

@@ -46,7 +46,7 @@ except (
     print(exc)
     sys.exit(1)
 
-from ui.components import BudgetForecastChart, GlassCard, MetricCard
+from ui.components import BillCalendarWidget, BudgetForecastChart, GlassCard, MetricCard
 from ui.chart_detail_support import movement_detail_payload
 from ui.core import BasePage
 from ui.core.smart_table import SmartTableWidgetItem as QTableWidgetItem
@@ -147,14 +147,14 @@ class BudgetsPage(BasePage):
             QTimer.singleShot(80, sync_content_size)
 
     def _apply_smart_budget_default_widths(self) -> None:
-        """Install a balanced first layout without overriding later user changes."""
+        """Install a balanced first layout for the unified 10-column budgets table."""
         table = self.smart_budget_table
         header = table.horizontalHeader()
-        base_widths = [170, 120, 125, 110, 120, 130, 105]
+        base_widths = [175, 92, 96, 92, 102, 96, 118, 96, 104, 108]
         available = max(1, table.viewport().width())
         widths = list(base_widths)
         extra = max(0, available - sum(base_widths))
-        weights = [0.25, 0.13, 0.14, 0.12, 0.14, 0.13, 0.09]
+        weights = [0.20, 0.08, 0.09, 0.08, 0.09, 0.09, 0.12, 0.08, 0.08, 0.09]
         if extra:
             widths = [
                 base + int(round(extra * weight))
@@ -166,15 +166,16 @@ class BudgetsPage(BasePage):
         table.setProperty("columnPersistenceRestoring", True)
         try:
             for column, width in enumerate(widths):
-                header.resizeSection(column, max(80, int(width)))
+                min_w = 175 if column == 0 else 80
+                header.resizeSection(column, max(min_w, int(width)))
             table.horizontalScrollBar().setValue(0)
         finally:
             table.setProperty("columnPersistenceRestoring", restoring)
         table.viewport().update()
 
     def _migrate_smart_budget_columns_v303(self) -> None:
-        """Replace the malformed legacy widths once, then resume persistence."""
-        migration_key = "smart_budget_columns_v303"
+        """Replace legacy column widths once after unifying the Budgets table."""
+        migration_key = "smart_budget_columns_v500"
         if str(self.repo.setting(migration_key, "0") or "0") == "1":
             return
         if not bool(self.smart_budget_table.property("columnPersistenceRegistered")):
@@ -274,17 +275,20 @@ class BudgetsPage(BasePage):
         self.forecast_card.v.addWidget(self.forecast_hint)
         self.forecast_card.v.addWidget(self.forecast_chart)
 
-        self.smart_budget_table = QTableWidget(0, 7)
+        self.smart_budget_table = QTableWidget(0, 10)
         self.smart_budget_table.setProperty(
-            "columnPersistenceId", "budgets.smart_forecast"
+            "columnPersistenceId", "budgets.smart_forecast_v5"
         )
         self.smart_budget_table.setObjectName("SmartBudgetTable")
         self.smart_budget_table.setHorizontalHeaderLabels(
             [
                 "Categoria",
-                "Saldo transitado",
+                "Gasto",
+                "Orçamento",
+                "Transitado",
                 "Limite efetivo",
                 "Projeção",
+                "% usado",
                 "Sugestão",
                 "Rutura prevista",
                 "Estado",
@@ -293,7 +297,9 @@ class BudgetsPage(BasePage):
         smart_header = self.smart_budget_table.horizontalHeader()
         smart_header.setStretchLastSection(False)
         smart_header.setMinimumSectionSize(80)
-        for column, width in enumerate([170, 120, 125, 110, 120, 130, 105]):
+        for column, width in enumerate(
+            [175, 92, 96, 92, 102, 96, 118, 96, 104, 108]
+        ):
             smart_header.setSectionResizeMode(column, QHeaderView.Interactive)
             smart_header.resizeSection(column, width)
         self.smart_budget_table.setAlternatingRowColors(True)
@@ -308,14 +314,22 @@ class BudgetsPage(BasePage):
         self.smart_budget_hint.setObjectName("Subtle")
         self.smart_budget_hint.setWordWrap(True)
         smart_actions = QHBoxLayout()
+        self.toggle_classic_table_btn = QPushButton("📋 Ver tabela clássica")
+        self.toggle_classic_table_btn.setObjectName("Secondary")
+        self.toggle_classic_table_btn.setCheckable(True)
+        self.toggle_classic_table_btn.setChecked(False)
+        self.toggle_classic_table_btn.setToolTip(
+            "Mostra ou oculta a tabela clássica redundante com comparação do mês anterior"
+        )
         self.apply_suggestion_btn = QPushButton("Aplicar sugestão selecionada")
         self.apply_all_suggestions_btn = QPushButton("Aplicar todas as sugestões")
         self.apply_all_suggestions_btn.setObjectName("Primary")
+        smart_actions.addWidget(self.toggle_classic_table_btn)
         smart_actions.addStretch(1)
         smart_actions.addWidget(self.apply_suggestion_btn)
         smart_actions.addWidget(self.apply_all_suggestions_btn)
         self.smart_budget_card = GlassCard(
-            "🧠 Orçamentos inteligentes · saldo transitado e previsão de rutura",
+            "📊 Orçamentos unificados · execução, saldo transitado e previsão de rutura",
             strong=True,
         )
         self.smart_budget_card.set_compact_header(word_wrap=True)
@@ -327,6 +341,7 @@ class BudgetsPage(BasePage):
         self.smart_budget_card.v.addWidget(self.smart_budget_hint)
         self.smart_budget_card.v.addLayout(smart_actions)
         self.smart_budget_card.v.addWidget(self.smart_budget_table)
+        self.execution_card.setVisible(False)
         self.body.addLayout(top)
         self.body.addLayout(self.summary)
         self.body.addWidget(self.forecast_card)
@@ -338,8 +353,20 @@ class BudgetsPage(BasePage):
         self.export_btn.clicked.connect(self.export_csv)
         self.apply_suggestion_btn.clicked.connect(self.apply_selected_suggestion)
         self.apply_all_suggestions_btn.clicked.connect(self.apply_all_suggestions)
+        self.toggle_classic_table_btn.toggled.connect(self._toggle_classic_table)
+        self.smart_budget_table.itemDoubleClicked.connect(lambda *_: self.edit_selected())
+        self.table.itemDoubleClicked.connect(lambda *_: self.edit_selected())
         self.refresh()
         QTimer.singleShot(0, self._migrate_smart_budget_columns_v303)
+
+    def _toggle_classic_table(self, checked: bool) -> None:
+        self.execution_card.setVisible(bool(checked))
+        self.toggle_classic_table_btn.setText(
+            "📋 Ocultar tabela clássica" if checked else "📋 Ver tabela clássica"
+        )
+        sync = getattr(self.app, "sync_content_size", None)
+        if callable(sync):
+            QTimer.singleShot(0, sync)
 
     def open_assistant(self) -> None:
         key = self.month.currentData() or date.today().strftime("%Y-%m")
@@ -392,8 +419,11 @@ class BudgetsPage(BasePage):
     def clear_summary(self) -> None:
         while self.summary.count():
             item = self.summary.takeAt(0)
-            if item.widget():
-                item.widget().deleteLater()
+            widget = item.widget() if item is not None else None
+            if widget is not None:
+                widget.hide()
+                widget.setParent(None)
+                widget.deleteLater()
 
     def refresh(self) -> None:
         forecast = self._forecast()
@@ -578,6 +608,9 @@ class BudgetsPage(BasePage):
                 f"QProgressBar {{ margin: 2px; border: 1px solid {self.app.theme.border}; border-radius: 4px; text-align: center; color: {self.app.theme.text}; background-color: transparent; }} QProgressBar::chunk {{ background-color: {color}; border-radius: 3px; }}"
             )
             self.table.setCellWidget(row, 5, pb)
+        self._forecast_rows_by_category = {
+            str(r.get("category") or ""): r for r in rows
+        }
         if self.should_compute_card(self.smart_budget_card):
             self._refresh_smart_budget()
         self._sync_budget_card_heights()
@@ -586,31 +619,47 @@ class BudgetsPage(BasePage):
         analysis = self._smart_budget()
         self._smart_budget_data = analysis
         rows = list(analysis.get("rows") or [])
+        forecast_by_cat = getattr(self, "_forecast_rows_by_category", {}) or {}
         self.smart_budget_hint.setText(
             f"{analysis.get('method_label', '')} "
             f"Saldo transitado disponível: {eur(analysis.get('total_rollover', 0), self.app.theme.privacy)} · "
-            f"{int(analysis.get('risk_count', 0) or 0)} categoria(s) em risco."
+            f"{int(analysis.get('risk_count', 0) or 0)} categoria(s) em risco. "
+            "Duplo clique numa linha para editar o orçamento."
         )
         self.smart_budget_table.clearContents()
         self.smart_budget_table.setRowCount(len(rows))
         for row_index, row in enumerate(rows):
+            cat = str(row.get("category") or "")
+            f_row = forecast_by_cat.get(cat, {})
+            spent = safe_float(row.get("spent", f_row.get("spent", 0.0)))
+            budget = safe_float(row.get("budget", f_row.get("budget", 0.0)))
+            eff_budget = safe_float(row.get("effective_budget", budget))
+            util = safe_float(
+                f_row.get("utilisation"),
+                (spent / eff_budget * 100.0) if eff_budget > 0.0 else 0.0,
+            )
             breach = str(row.get("breach_date") or "")
             if breach:
                 breach = parse_date(breach).strftime("%d/%m/%Y")
             values = [
-                row.get("category"),
+                cat,
+                eur(spent, self.app.theme.privacy),
+                eur(budget, self.app.theme.privacy),
                 eur(row.get("rollover", 0), self.app.theme.privacy),
-                eur(row.get("effective_budget", 0), self.app.theme.privacy),
+                eur(eff_budget, self.app.theme.privacy),
                 eur(row.get("projected", 0), self.app.theme.privacy),
+                "",
                 eur(row.get("suggested_budget", 0), self.app.theme.privacy),
                 breach or "—",
                 row.get("status"),
             ]
             for column, value in enumerate(values):
                 item = QTableWidgetItem(str(value))
-                if column in (1, 2, 3, 4):
-                    item.setTextAlignment(Qt.AlignRight | Qt.AlignVCenter)
                 if column == 6:
+                    item.set_sort_value(util)
+                if column in (1, 2, 3, 4, 5, 7):
+                    item.setTextAlignment(Qt.AlignRight | Qt.AlignVCenter)
+                if column == 9:
                     tone = str(row.get("tone") or "neutral")
                     item.setForeground(
                         QColor(
@@ -624,6 +673,29 @@ class BudgetsPage(BasePage):
                         )
                     )
                 self.smart_budget_table.setItem(row_index, column, item)
+
+            pb = QProgressBar()
+            pb.setRange(0, 100)
+            pb.setValue(min(100, max(0, int(round(util)))))
+            pb.setFormat("•••%" if self.app.theme.privacy else f"{util:.0f}%")
+            pb.setTextVisible(True)
+            tone = str(row.get("tone") or "neutral")
+            color = (
+                RED
+                if tone == "negative" or util >= 100.0
+                else (
+                    ORANGE
+                    if tone == "warning" or util >= 80.0
+                    else GREEN
+                )
+            )
+            pb.setStyleSheet(
+                f"QProgressBar {{ margin: 3px; border: 1px solid {self.app.theme.border}; "
+                f"border-radius: 5px; text-align: center; color: {self.app.theme.text}; "
+                "background-color: transparent; font-weight: 600; font-size: 11px; } "
+                f"QProgressBar::chunk {{ background-color: {color}; border-radius: 4px; }}"
+            )
+            self.smart_budget_table.setCellWidget(row_index, 6, pb)
 
     def _smart_row_by_category(self, category: str) -> Optional[dict[str, Any]]:
         for row in (getattr(self, "_smart_budget_data", {}) or {}).get("rows", []):
@@ -677,6 +749,14 @@ class BudgetsPage(BasePage):
         self.app.notify_data_changed("Sugestões de orçamento aplicadas.")
 
     def select_category(self, category: str) -> None:
+        for row in range(self.smart_budget_table.rowCount()):
+            item = self.smart_budget_table.item(row, 0)
+            if item is not None and item.text() == category:
+                self.smart_budget_table.selectRow(row)
+                self.smart_budget_table.scrollToItem(
+                    item, QAbstractItemView.PositionAtCenter
+                )
+                break
         for row in range(self.table.rowCount()):
             item = self.table.item(row, 0)
             if item is not None and item.text() == category:
@@ -685,11 +765,17 @@ class BudgetsPage(BasePage):
                 return
 
     def edit_selected(self) -> None:
+        # Check classic table first when selected (preserves BUG-UI-02 contract),
+        # otherwise fall back to the unified smart_budget_table.
         row = self.table.currentRow()
+        source_table = self.table
+        if row < 0:
+            row = self.smart_budget_table.currentRow()
+            source_table = self.smart_budget_table
         if row < 0:
             QMessageBox.information(self, APP_TITLE, "Seleciona uma categoria.")
             return
-        item = self.table.item(row, 0)
+        item = source_table.item(row, 0)
         if item is None:
             QMessageBox.information(
                 self, APP_TITLE, "Seleciona uma categoria com orçamento válido."
@@ -840,8 +926,11 @@ class GoalsPage(BasePage):
     def clear_summary(self) -> None:
         while self.summary.count():
             item = self.summary.takeAt(0)
-            if item.widget():
-                item.widget().deleteLater()
+            widget = item.widget() if item is not None else None
+            if widget is not None:
+                widget.hide()
+                widget.setParent(None)
+                widget.deleteLater()
 
     def selected_id(self) -> Optional[int]:
         row = self.table.currentRow()
@@ -1062,10 +1151,17 @@ class GoalsPage(BasePage):
         if not row:
             return
         if (
-            QMessageBox.question(self, APP_TITLE, f"Eliminar objetivo {row['name']}?")
+            QMessageBox.question(
+                self,
+                APP_TITLE,
+                f"Eliminar objetivo {row['name']}?\n\nEsta ação pode ser desfeita com Ctrl+Z.",
+            )
             == QMessageBox.Yes
         ):
-            self.repo.delete_goal(gid)
+            if not self.delete_with_undo(
+                "goals", gid, f"Eliminar objetivo · {row['name']}"
+            ):
+                return
             self.refresh()
             self.app.notify_data_changed()
 
@@ -1209,17 +1305,29 @@ class ScheduledPaymentsPage(BasePage):
             "Compras, serviços, subscrições e prestações debitadas mais tarde",
         )
         top = QHBoxLayout()
+        self.calendar_toggle_btn = QPushButton("📅 Ocultar calendário 7×5")
+        self.calendar_toggle_btn.setObjectName("Secondary")
+        self.calendar_toggle_btn.setCheckable(True)
+        self.calendar_toggle_btn.setChecked(True)
         self.add_btn = QPushButton("+ Novo pagamento")
         self.add_btn.setObjectName("CardAction")
         self.edit_btn = QPushButton("Editar")
         self.launch_btn = QPushButton("Lançar pagamentos em falta até hoje")
         self.delete_btn = QPushButton("Eliminar")
         self.delete_btn.setObjectName("Danger")
+        top.addWidget(self.calendar_toggle_btn)
         top.addStretch()
         top.addWidget(self.launch_btn)
         top.addWidget(self.delete_btn)
         top.addWidget(self.edit_btn)
         top.addWidget(self.add_btn)
+
+        self.bill_calendar = BillCalendarWidget(lambda: self.app.theme, self)
+        self.calendar_card = GlassCard(
+            "📅 Calendário mensal de contas e subscrições (7×5)", strong=True
+        )
+        self.calendar_card.v.addWidget(self.bill_calendar)
+
         self.table = QTableWidget(0, 10)
         self.table.setProperty("columnPersistenceId", "scheduled_payments.list")
         self.table.setHorizontalHeaderLabels(
@@ -1246,7 +1354,9 @@ class ScheduledPaymentsPage(BasePage):
         card = GlassCard("Pagamentos configurados", strong=True)
         card.v.addWidget(self.table)
         self.body.addLayout(top)
+        self.body.addWidget(self.calendar_card)
         self.body.addWidget(card)
+        self.calendar_toggle_btn.toggled.connect(self._toggle_bill_calendar)
         self.add_btn.clicked.connect(self.add_payment)
         self.edit_btn.clicked.connect(self.edit_selected)
         self.launch_btn.clicked.connect(self.launch_due)
@@ -1254,8 +1364,20 @@ class ScheduledPaymentsPage(BasePage):
         self.table.itemDoubleClicked.connect(lambda *_: self.edit_selected())
         self.refresh()
 
+    def _toggle_bill_calendar(self, visible: bool) -> None:
+        self.calendar_card.setVisible(bool(visible))
+        self.calendar_toggle_btn.setText(
+            "📅 Ocultar calendário 7×5" if visible else "📅 Mostrar calendário 7×5"
+        )
+        sync = getattr(self.app, "sync_content_size", None)
+        if callable(sync):
+            QTimer.singleShot(0, sync)
+
     def refresh(self):
         rows = self.repo.scheduled_payments()
+        subs_getter = getattr(self.repo, "subscriptions", None)
+        subs = list(subs_getter()) if callable(subs_getter) else []
+        self.bill_calendar.set_data(rows, subs)
         self.table.setRowCount(len(rows))
         for r, row in enumerate(rows):
             total = int(row_get(row, "months_total", 0) or 0)
@@ -1356,11 +1478,19 @@ class ScheduledPaymentsPage(BasePage):
         if not sid:
             return
         if (
-            QMessageBox.question(self, APP_TITLE, "Eliminar este pagamento futuro?")
+            QMessageBox.question(
+                self,
+                APP_TITLE,
+                "Eliminar este pagamento futuro?\n\nEsta ação pode ser desfeita com Ctrl+Z.",
+            )
             == QMessageBox.Yes
         ):
-            self.repo.delete_scheduled_payment(sid)
-            self.app.notify_data_changed()
+            payment = self.repo.scheduled_payment_by_id(sid)
+            name = str(row_get(payment, "name", "") or "pagamento futuro")
+            if self.delete_with_undo(
+                "scheduled_payments", sid, f"Eliminar pagamento · {name}"
+            ):
+                self.app.notify_data_changed()
 
     def launch_due(self):
         n = self.payments_service.generate_due_scheduled_payments(date.today())
@@ -1497,19 +1627,15 @@ class MonthlyGoalsPage(BasePage):
         )
         if (
             QMessageBox.question(
-                self, APP_TITLE, f"Eliminar a meta mensal {name}?"
+                self, APP_TITLE, f"Eliminar a meta mensal {name}?\n\nEsta ação pode ser desfeita com Ctrl+Z."
             )
             != QMessageBox.Yes
         ):
             return
-        try:
-            self.repo.delete_monthly_goal(goal_id)
+        if self.delete_with_undo(
+            "monthly_goals", goal_id, f"Eliminar meta mensal · {name}"
+        ):
             self.app.notify_data_changed("Meta mensal eliminada.")
-        except Exception as exc:
-            log_exception("MonthlyGoalsPage.delete_goal", exc)
-            QMessageBox.critical(
-                self, APP_TITLE, f"Erro ao eliminar a meta mensal: {exc}"
-            )
 
 
 def __getattr__(name: str):

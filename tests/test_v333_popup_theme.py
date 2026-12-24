@@ -47,7 +47,9 @@ def test_message_boxes_follow_the_active_theme_without_native_black_fallback(
         QTest.qWait(40)
         app.processEvents()
 
-        stylesheet = app.styleSheet()
+        # Each message box carries its own theme; the global sheet has only
+        # tooltip rules so that switching themes stays fast.
+        stylesheet = message.styleSheet()
         assert "QMessageBox" in stylesheet
         assert f"background-color: {theme.message_surface}" in stylesheet
         assert f"color: {theme.message_text}" in stylesheet

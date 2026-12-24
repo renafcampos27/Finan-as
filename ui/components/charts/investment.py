@@ -1012,13 +1012,21 @@ class InvestmentProjectionChart(StableChart):
             painter.drawEllipse(optimistic_point, 3.8, 3.8)
 
         painter.setFont(QFont("Segoe UI", 8, QFont.DemiBold))
+        label_step = 1 if len(rows) <= 8 else max(2, len(rows) // 5)
         for index, (row, point) in enumerate(zip(rows, base_points)):
+            show_label = (
+                index == 0
+                or index == len(rows) - 1
+                or (index % label_step == 0 and (len(rows) - 1 - index) >= max(1, label_step // 2))
+            )
+            if not show_label:
+                continue
             year = int(row["year"])
             painter.setPen(_chart_muted(theme))
             painter.drawText(
                 QRectF(point.x() - 34.0, plot.bottom() + 8.0, 68.0, 19.0),
                 Qt.AlignHCenter | Qt.AlignTop,
-                f"{year} {'ano' if year == 1 else 'anos'}",
+                f"{year}a" if len(rows) > 8 else f"{year} {'ano' if year == 1 else 'anos'}",
             )
 
             label = _percentage(safe_float(row.get("return_pct")), signed=True)

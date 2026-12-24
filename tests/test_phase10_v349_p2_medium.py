@@ -104,7 +104,7 @@ def test_bug_planning_delete_001_delete_goal_confirmation_and_safety():
     # Cenário 1: Sem linha selecionada
     page.table.currentRow.return_value = -1
     MonthlyGoalsPage.delete_goal(page)
-    page.repo.delete_monthly_goal.assert_not_called()
+    page.delete_with_undo.assert_not_called()
 
     # Cenário 2: Utilizador cancela no diálogo de confirmação
     page.table.currentRow.return_value = 0
@@ -117,20 +117,27 @@ def test_bug_planning_delete_001_delete_goal_confirmation_and_safety():
     with patch("ui.pages.planning.QMessageBox.question", return_value=QMessageBox.No) as mock_q:
         MonthlyGoalsPage.delete_goal(page)
         mock_q.assert_called_once()
-        page.repo.delete_monthly_goal.assert_not_called()
+        page.delete_with_undo.assert_not_called()
 
     # Cenário 3: Utilizador confirma e eliminação ocorre com sucesso
     with patch("ui.pages.planning.QMessageBox.question", return_value=QMessageBox.Yes):
         MonthlyGoalsPage.delete_goal(page)
-        page.repo.delete_monthly_goal.assert_called_once_with(42)
+        page.delete_with_undo.assert_called_once_with(
+            "monthly_goals", 42, "Eliminar meta mensal · Fundo de Emergência"
+        )
         page.app.notify_data_changed.assert_called_with("Meta mensal eliminada.")
 
     # Cenário 4: Falha na base de dados é capturada sem crash
-    page.repo.delete_monthly_goal.side_effect = RuntimeError("DB Lock")
+    from ui.core.page import BasePage
+
+    page.delete_with_undo = lambda *args: BasePage.delete_with_undo(page, *args)
+    page.app.change_journal_service.delete_planning_entity.side_effect = RuntimeError("DB Lock")
+    page.app.notify_data_changed.reset_mock()
     with patch("ui.pages.planning.QMessageBox.question", return_value=QMessageBox.Yes), \
-         patch("ui.pages.planning.QMessageBox.critical") as mock_crit:
+         patch("ui.core.page.QMessageBox.critical") as mock_crit:
         MonthlyGoalsPage.delete_goal(page)
         mock_crit.assert_called_once()
+        page.app.notify_data_changed.assert_not_called()
 
 
 # ============================================================================

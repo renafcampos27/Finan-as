@@ -1823,6 +1823,8 @@ class DashboardPage(BasePage):
         if not mov_page:
             return
 
+        if hasattr(mov_page, "set_analysis_scope"):
+            mov_page.set_analysis_scope(None)
         period_blocked = mov_page.period.blockSignals(True)
         try:
             if period_start and period_end:
@@ -1891,13 +1893,6 @@ class DashboardPage(BasePage):
         except (AttributeError, RuntimeError):
             width = self.width()
         return ResponsivePolicy.dashboard_columns(width)
-
-    def metric_column_count(self) -> int:
-        try:
-            width = self.app.content_scroll.viewport().width()
-        except (AttributeError, RuntimeError):
-            width = self.width()
-        return ResponsivePolicy.metric_columns(width)
 
     def clear_dashboard_layout(self) -> None:
         while self.dashboard_grid.count():
@@ -2088,7 +2083,7 @@ class DashboardPage(BasePage):
                 )
                 toggle_btn.setObjectName("Secondary")
                 toggle_btn.setCursor(Qt.PointingHandCursor)
-                toggle_btn.setFixedHeight(28)
+                toggle_btn.setMinimumHeight(34)
                 toggle_btn.setToolTip(
                     "Reserva de emergência · Valor do teu tempo · Projeção do mês · Património"
                 )
@@ -3444,7 +3439,6 @@ class DashboardPage(BasePage):
                     f"Parabéns! A tua taxa chegou aos {savings_rate:.0f}% em {period_label}.",
                     "🏆",
                     tone="success",
-                    duration_ms=22500,
                 )
                 self._savings_toasted = True
 
@@ -3637,8 +3631,21 @@ class DashboardPage(BasePage):
 
         if self.should_compute_card(self.goals_card):
             self.refresh_goals(data.get("goals", []))
+        briefing_data = data.get("decision_briefing", {}) or {}
         if self.should_compute_card(self.insights):
-            self.refresh_insights(data.get("decision_briefing", {}) or {})
+            self.refresh_insights(briefing_data)
+        refresh_alerts = getattr(self.app, "refresh_alert_badge", None)
+        if callable(refresh_alerts):
+            review_total = int(
+                (briefing_data.get("review_queue") or {}).get("total", 0) or 0
+            )
+            urgent_priorities = sum(
+                1
+                for item in (briefing_data.get("priorities") or [])
+                if isinstance(item, dict)
+                and str(item.get("tone") or "") in {"warning", "negative"}
+            )
+            refresh_alerts(review_total + urgent_priorities)
         self.apply_card_preferences()
         self.retry_btn.hide()
         # Metric/insight content changes the page minimum after the worker returns.

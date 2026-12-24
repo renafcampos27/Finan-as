@@ -4,12 +4,13 @@ import html
 from typing import Any, Optional
 
 from PySide6.QtCore import QAbstractTableModel, QModelIndex, Qt, QTimer
-from PySide6.QtGui import QColor
+from PySide6.QtGui import QColor, QFont
 from PySide6.QtWidgets import QComboBox, QStyledItemDelegate, QWidget
 
 from ui.core.theme import Theme
+from ui.table_amounts import table_eur
 from utils.app_logging import log_exception, log_warning
-from utils.helpers import GREEN, RED, eur, parse_eur_input, row_get, safe_float
+from utils.helpers import eur, parse_eur_input, row_get, safe_float
 
 
 class MovementsTableModel(QAbstractTableModel):
@@ -39,8 +40,10 @@ class MovementsTableModel(QAbstractTableModel):
         self.theme = theme
         self.page = parent  # Reference to MovementsPage for db access
         self._rows: list[Any] = []
+        self.expanded_row: int | None = None
         self._sort_column: Optional[int] = None
         self._sort_order = Qt.DescendingOrder
+        self._sort_dirty = False
         self._sort_warning_columns: set[int] = set()
 
     def set_rows(self, rows: list[Any], theme: Optional[Theme] = None) -> None:
@@ -51,7 +54,30 @@ class MovementsTableModel(QAbstractTableModel):
             new_rows = self._sorted_rows(new_rows, self._sort_column, self._sort_order)
         self.beginResetModel()
         self._rows = new_rows
+        self._sort_dirty = False
         self.endResetModel()
+
+    def append_page(self, rows: list[Any]) -> bool:
+        """Return False if a local column sort required a model reset."""
+        if not rows:
+            return True
+        first = len(self._rows)
+        column = self._sort_column
+        if self._sort_dirty:
+            self.set_rows(self._rows + rows)
+            return False
+        if first and column is not None:
+            rows = self._sorted_rows(rows, column, self._sort_order)
+            tail = self._sort_key(self._rows[-1], column)
+            head = self._sort_key(rows[0], column)
+            descending = self._sort_order == Qt.DescendingOrder
+            if (descending and head > tail) or (not descending and head < tail):
+                self.set_rows(self._rows + rows)
+                return False
+        self.beginInsertRows(QModelIndex(), first, first + len(rows) - 1)
+        self._rows.extend(rows)
+        self.endInsertRows()
+        return True
 
     def rowCount(self, parent: Optional[QModelIndex] = None) -> int:  # type: ignore[override]
         return 0 if parent is not None and parent.isValid() else len(self._rows)
@@ -87,9 +113,13 @@ class MovementsTableModel(QAbstractTableModel):
         if col == 0:
             return int(row_get(r, "id", 0) or 0)
         if col in (1, 2):
-            return str(
-                row_get(r, "payment_date" if col == 1 else "purchase_date")
-                or row_get(r, "date")
+            # The ID breaks same-day ties exactly like the paged SQL query.
+            return (
+                str(
+                    row_get(r, "payment_date" if col == 1 else "purchase_date")
+                    or row_get(r, "date")
+                ),
+                int(row_get(r, "id", 0) or 0),
             )
         if col == 4:
             cat = str(row_get(r, "category") or "")
@@ -117,13 +147,32 @@ class MovementsTableModel(QAbstractTableModel):
             return rows
 
     def sort(self, column: int, order: Qt.SortOrder = Qt.AscendingOrder) -> None:  # type: ignore[override]
+        # Qt can reapply the same header order on repeated layout events.
+        # Resetting here would clear selection during a page fetch.
+        if not self._sort_dirty and self._sort_column == column and self._sort_order == order:
+            return
+        self._sort_dirty = False
         self._sort_column = int(column)
         self._sort_order = order
-        self.beginResetModel()
+        # A layout change keeps the selected transactions and keyboard cursor
+        # attached to their records when a header reorders the visible page.
+        self.layoutAboutToBeChanged.emit()
+        previous = self.persistentIndexList()
+        anchors = [(id(self._rows[i.row()]), i.column()) for i in previous]
         self._rows = self._sorted_rows(self._rows, self._sort_column, self._sort_order)
-        self.endResetModel()
+        if anchors:
+            positions = {id(item): row for row, item in enumerate(self._rows)}
+            self.changePersistentIndexList(
+                previous, [self.index(positions[key], col) for key, col in anchors]
+            )
+        self.layoutChanged.emit()
 
     def _display_value(self, r: Any, col: int) -> str:
+        if self.theme.privacy and col in (3, 5, 6, 7, 9):
+            return "•••"
+        if col == 8:
+            value = row_get(r, "amount", None)
+            return table_eur(safe_float(value, float("nan")), self.theme.privacy, signed=True)
         attachment_count = int(row_get(r, "attachment_count", 0) or 0)
         category = str(row_get(r, "category") or "")
         if col == 4 and int(row_get(r, "category_inconsistent", 0) or 0):
@@ -137,7 +186,7 @@ class MovementsTableModel(QAbstractTableModel):
             row_get(r, "subcategory"),
             row_get(r, "payment_method"),
             row_get(r, "account"),
-            eur(safe_float(row_get(r, "amount")), self.theme.privacy),
+            "",  # Amount formatted above.
             row_get(r, "tags"),
             str(attachment_count) if attachment_count else "—",
         ]
@@ -149,6 +198,8 @@ class MovementsTableModel(QAbstractTableModel):
         category = str(row_get(r, "category") or "Sem categoria")
         if row_get(r, "subcategory"):
             category += f" / {row_get(r, 'subcategory')}"
+        if row_get(r, "split_contribution"):
+            amount += " · original " + eur(row_get(r, "original_amount"), self.theme.privacy)
         fields = [
             (
                 "Datas",
@@ -199,17 +250,29 @@ class MovementsTableModel(QAbstractTableModel):
         if role == Qt.DisplayRole:
             return self._display_value(r, col)
         if role == Qt.EditRole:
+            if self.theme.privacy and col in (3, 8):
+                return self._display_value(r, col)
             if col == 4:
                 return str(row_get(r, "category") or "")
             if col == 8:
-                return str(row_get(r, "amount") or "")
+                value = row_get(r, "amount", None)
+                return "" if value is None else str(value)
             return self._display_value(r, col)
         if role == Qt.ToolTipRole:
-            return self._row_tooltip(r)
+            return "Dados ocultos por privacidade" if self.theme.privacy else self._row_tooltip(r)
+        if role == Qt.FontRole and col == 8 and hasattr(QFont, "setFeature"):
+            font = QFont()
+            font.setFeature(QFont.Tag("tnum"), 1)
+            return font
+        if role == Qt.TextAlignmentRole and index.row() == self.expanded_row:
+            return Qt.AlignTop | (Qt.AlignRight if col in (8, 10) else Qt.AlignLeft)
         if role == Qt.TextAlignmentRole and col in (8, 10):
             return Qt.AlignRight | Qt.AlignVCenter
         if role == Qt.ForegroundRole and col == 8:
-            return QColor(GREEN if safe_float(r["amount"]) >= 0 else RED)
+            amount = safe_float(row_get(r, "amount"))
+            if not amount or self.theme.privacy:
+                return None
+            return QColor(self.theme.positive if amount > 0 else self.theme.negative)
         if (
             role == Qt.ForegroundRole
             and col == 4
@@ -222,6 +285,10 @@ class MovementsTableModel(QAbstractTableModel):
         flags = super().flags(index)
         if not index.isValid():
             return flags
+        if self.theme.privacy and index.column() in (3, 8):
+            return flags
+        if row_get(self.row_object(index.row()), "split_contribution"):
+            return flags
         # Allow editing for Description (3), Category (4), Value (8)
         if index.column() in (3, 4, 8):
             flags |= Qt.ItemIsEditable
@@ -231,7 +298,11 @@ class MovementsTableModel(QAbstractTableModel):
         if role == Qt.EditRole and index.isValid():
             row_idx = index.row()
             col_idx = index.column()
+            if self.theme.privacy and col_idx in (3, 8):
+                return False
             r = self.row_object(row_idx)
+            if row_get(r, "split_contribution"):
+                return False
             if r is None or not hasattr(self, "page") or self.page is None:
                 return False
 
@@ -263,6 +334,7 @@ class MovementsTableModel(QAbstractTableModel):
                     updated_row = dict(r)
                     updated_row.update(dict(updated))
                     self._rows[row_idx] = updated_row
+                    self._sort_dirty = True
                     self.dataChanged.emit(index, index, [Qt.DisplayRole, Qt.EditRole])
 
                     # Schedule a full DB refresh to update summary cards and re-sort if needed

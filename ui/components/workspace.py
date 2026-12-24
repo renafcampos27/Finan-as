@@ -5,9 +5,17 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 from PySide6.QtCore import Qt
-from PySide6.QtWidgets import QLabel, QPushButton, QSizePolicy, QVBoxLayout, QWidget
+from PySide6.QtWidgets import (
+    QLabel,
+    QMenu,
+    QPushButton,
+    QSizePolicy,
+    QVBoxLayout,
+    QWidget,
+)
 
 from ui.core.layouts import FlowLayout
+from ui.core.theme import apply_menu_theme
 
 if TYPE_CHECKING:
     from main import LiquidFinanceApp
@@ -42,15 +50,42 @@ class WorkspaceSwitcher(QWidget):
 
         tabs = FlowLayout(hspacing=7, vspacing=7)
         for item in workspace.items:
-            button = QPushButton(item.label)
+            button = QPushButton(item.label.replace("&", "&&"))
             button.setObjectName("WorkspaceTab")
             button.setCursor(Qt.PointingHandCursor)
             button.setMinimumHeight(32)
             button.setSizePolicy(QSizePolicy.Minimum, QSizePolicy.Fixed)
-            button.setToolTip(f"Abrir {item.label.replace('  ', ' ')}")
+            button.setToolTip(
+                f"Abrir {item.label.replace('  ', ' ')} · botão direito para fixar nos favoritos"
+            )
             button.clicked.connect(
                 lambda _checked=False, page_key=item.key: self.app.goto(page_key)
             )
+            button.setContextMenuPolicy(Qt.CustomContextMenu)
+
+            def _open_tab_menu(position, page_key=item.key, btn=button) -> None:
+                toggle_fav = getattr(self.app, "_toggle_nav_favorite", None)
+                setting_list = getattr(self.app, "_setting_list", None)
+                if not callable(toggle_fav):
+                    return
+                favorites = (
+                    set(setting_list("sidebar_favorites", []))
+                    if callable(setting_list)
+                    else set()
+                )
+                menu = QMenu(btn)
+                theme = getattr(self.app, "theme", None)
+                if theme is not None:
+                    apply_menu_theme(menu, theme)
+                action = menu.addAction(
+                    "★ Remover dos favoritos"
+                    if page_key in favorites
+                    else "☆ Adicionar aos favoritos"
+                )
+                if menu.exec(btn.mapToGlobal(position)) == action:
+                    toggle_fav(page_key)
+
+            button.customContextMenuRequested.connect(_open_tab_menu)
             tabs.addWidget(button)
             self.buttons[item.key] = button
         layout.addLayout(tabs)

@@ -426,7 +426,7 @@ class TestBugSim02FireDebounce:
         page.fire_expenses_spin.setValue(19_000.0)
         QTest.qWait(400)
         assert len(calls) == 1
-        assert page.fire_milestones_grid.count() == 4
+        assert page.fire_milestones_grid.count() == 5
 
     def test_direct_call_still_recalculates_immediately(
         self, qapp, tmp_path
@@ -439,7 +439,7 @@ class TestBugSim02FireDebounce:
         with patch.object(HabitSimulationsPage, "refresh", lambda self: None):
             page = HabitSimulationsPage(mock_app)
         page._update_fire_calculations()
-        assert page.fire_milestones_grid.count() == 4
+        assert page.fire_milestones_grid.count() == 5
         assert not page._fire_recalc_timer.isActive()
 
     def test_debounce_interval_is_250ms(self, qapp, tmp_path) -> None:
