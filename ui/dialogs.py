@@ -1777,8 +1777,12 @@ class ClosePositionDialog(LiquidSheetDialog):
             if idx >= 0:
                 self.dest_account.setCurrentIndex(idx)
 
-        self.create_transaction = QCheckBox("Registar receita da venda na conta bancária selecionada")
+        self.create_transaction = QCheckBox("Registar o dinheiro da venda na conta bancária selecionada")
         self.create_transaction.setChecked(True)
+        self.create_transaction.setToolTip(
+            "Entra no saldo da conta, mas não conta como receita do mês. "
+            "A mais-valia fica registada no Centro Fiscal."
+        )
 
         self.archive_holding = QCheckBox("Arquivar posição integral vendida; preservar o registo de aquisição")
         self.archive_holding.setChecked(True)
@@ -1877,7 +1881,7 @@ class ClosePositionDialog(LiquidSheetDialog):
                 "Encargos superiores à receita",
                 "Os encargos de alienação excedem o valor de realização. "
                 "Com esta opção ativa seria registado um movimento bancário negativo.\n\n"
-                "Desativa «Registar receita da venda na conta bancária» ou corrige os valores.",
+                "Desativa «Registar o dinheiro da venda na conta bancária» ou corrige os valores.",
             )
             self.sale_fees.setFocus()
             return

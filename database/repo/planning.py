@@ -15,7 +15,7 @@ from datetime import date, timedelta
 from typing import Any, Iterator, Optional
 
 
-from database.validation import sql_finite_number
+from database.validation import INVESTMENT_SALE_CATEGORY, sql_finite_number
 from utils.company_identity import is_stock_asset_class, normalize_holding_company_identity
 from utils.helpers import (
     require_eur_cent_precision,
@@ -235,8 +235,8 @@ class PlanningRepoMixin:
                 "Uma venda integral tem de arquivar a posição ativa. "
                 "Os dados de aquisição ficam preservados no registo da venda e no histórico de alterações."
             )
-        sale_value_eur = require_eur_cent_precision(sale_value_eur, field_name="valor da venda")
-        sale_fees_eur = require_eur_cent_precision(sale_fees_eur, field_name="encargos da venda")
+        sale_value_eur = require_eur_cent_precision(sale_value_eur, field_name="valor da venda", allow_zero=True)
+        sale_fees_eur = require_eur_cent_precision(sale_fees_eur, field_name="encargos da venda", allow_zero=True)
         with self._planning_write("investment_disposal", include_investments=True) as connection:
             holding = self.holding_by_id(holding_id)
             if holding is None:
@@ -258,6 +258,7 @@ class PlanningRepoMixin:
             received = require_eur_cent_precision(
                 record["sale_value_eur"] - record["sale_fees_eur"],
                 field_name="receita líquida",
+                allow_zero=True,
             )
             if create_transaction and received < 0:
                 raise ValueError("Os encargos excedem a receita da venda.")
@@ -268,7 +269,7 @@ class PlanningRepoMixin:
                 gain_text = f"{gain:+.2f} €" if gain is not None else "Indisponível (custo ou câmbio desconhecido)"
                 transaction_id = self.add_transaction(
                     sale_date, f"Alienação de investimento: {holding['name']}",
-                    received, "Investimentos", account,
+                    received, INVESTMENT_SALE_CATEGORY, account,
                     notes=(
                         f"Venda integral registada: {record['id']}. "
                         f"Valor bruto: {record['sale_value_eur']:.2f} €. "
@@ -317,6 +318,7 @@ class PlanningRepoMixin:
         confirmed_balance = require_eur_cent_precision(
             reference_balance,
             field_name="saldo de referência",
+            allow_zero=True,
         )
         with self._planning_write("set_account_reference") as connection:
             connection.execute(

@@ -8,9 +8,15 @@ MAX_ABSOLUTE_FINANCIAL_VALUE = 1.0e15
 # These movements only relocate money already owned by the user.  They must
 # remain in the account ledger, but must never be presented as income or
 # expenses in financial analytics.
+INVESTMENT_SALE_CATEGORY = "Venda de investimentos"
 INTERNAL_FLOW_CATEGORIES = (
     "Transferência Interna",
     "Objetivos e Poupança",
+    # Selling an asset turns it into cash. The gain belongs to the tax centre.
+    INVESTMENT_SALE_CATEGORY,
+)
+INTERNAL_FLOW_SQL = (
+    "(" + ",".join(f"'{category}'" for category in INTERNAL_FLOW_CATEGORIES) + ")"
 )
 
 
@@ -75,10 +81,7 @@ def sql_external_financial_flow(column: str = "t.category") -> str:
     """Exclude ledger-only transfers from income and expense calculations."""
 
     expression = str(column).strip()
-    values = ",".join(
-        "'" + category.replace("'", "''") + "'" for category in INTERNAL_FLOW_CATEGORIES
-    )
-    return f"COALESCE({expression},'') NOT IN ({values})"
+    return f"COALESCE({expression},'') NOT IN {INTERNAL_FLOW_SQL}"
 
 
 def sql_transactions_dated_between(end_operator: str) -> str:
@@ -107,6 +110,8 @@ VALID_TRANSACTION_DATE_SQL = sql_valid_transaction_date()
 __all__ = [
     "MAX_ABSOLUTE_FINANCIAL_VALUE",
     "INTERNAL_FLOW_CATEGORIES",
+    "INTERNAL_FLOW_SQL",
+    "INVESTMENT_SALE_CATEGORY",
     "VALID_TRANSACTION_AMOUNT_SQL",
     "VALID_TRANSACTION_DATE_SQL",
     "sql_finite_number",

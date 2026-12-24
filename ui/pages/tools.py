@@ -12,7 +12,7 @@ import sys
 import hashlib
 from datetime import date, timedelta
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from utils.qt_runtime import configure_qt_runtime
 
@@ -75,6 +75,7 @@ from services.imports import (
     AMOUNT_LOCALE_INTERNATIONAL,
     AMOUNT_LOCALE_PT,
     ImportReviewBatch,
+    ImportService,
 )
 from utils.import_dates import DATE_FORMATS
 
@@ -626,6 +627,7 @@ class SmartImportPage(BasePage):
         self._review_batch: ImportReviewBatch | None = None
         self._review_dialog = None
         self.account_nature = "bank"
+        self._existing_rows = 0
         top = QGridLayout()
         self.open_btn = QPushButton("Abrir extrato")
         self.open_btn.setObjectName("Primary")
@@ -904,6 +906,9 @@ class SmartImportPage(BasePage):
         }
         for key, combo in combos.items():
             value = str(mapping.get(key, ""))
+            if ImportService.is_misleading_column(key, value, self.headers):
+                # Saved by an earlier version that misread this column.
+                continue
             if value and combo.findText(value) >= 0:
                 combo.setCurrentText(value)
 
@@ -1072,6 +1077,7 @@ class SmartImportPage(BasePage):
                     "dividendos e comissões. Vendas para IRS exigem fecho explícito na Carteira."
                 )
             )
+        self._existing_rows = int(getattr(result, "existing", 0) or 0)
         self.import_btn.setEnabled(not result.ambiguous_dates)
         if self._review_batch is not None:
             pending = self._review_batch.pending_count
@@ -1090,6 +1096,51 @@ class SmartImportPage(BasePage):
             warning_line = ""
         self.import_status.setText(summary + context_line + warning_line)
 
+    def _ask_about_existing(self, existing: int, total: int) -> str:
+        """Ask what to do with movements that are already in the app."""
+        box = QMessageBox(self)
+        box.setIcon(QMessageBox.Icon.Question)
+        box.setWindowTitle(APP_TITLE)
+        box.setText(
+            f"{existing} de {total} movimento(s) deste extrato já parecem estar na app."
+        )
+        box.setInformativeText(
+            "Têm a mesma data, valor, conta e descrição. Se importares tudo, "
+            "ficam repetidos nos teus saldos e totais."
+        )
+        only_new = box.addButton("Só os novos", QMessageBox.ButtonRole.AcceptRole)
+        everything = box.addButton("Importar tudo", QMessageBox.ButtonRole.DestructiveRole)
+        cancel = box.addButton("Cancelar", QMessageBox.ButtonRole.RejectRole)
+        box.setDefaultButton(only_new)
+        box.setEscapeButton(cancel)
+        box.exec()
+        clicked = box.clickedButton()
+        box.deleteLater()
+        if clicked is only_new:
+            return "new"
+        return "all" if clicked is everything else "cancel"
+
+    @staticmethod
+    def _left_out_text(batch: "ImportReviewBatch | None", result: Any) -> str:
+        """Say which rows were not imported because they need attention."""
+        if batch is None or not isinstance(getattr(result, "skipped_invalid", None), int):
+            return ""
+        refused = [
+            row.effective for row in batch.rows
+            if row.decision != "exclude" and not row.effective.is_valid
+        ]
+        if not refused:
+            return ""
+        lines = [
+            f"Linha {row.source_row}: {row.validation_message}" for row in refused[:3]
+        ]
+        if len(refused) > 3:
+            lines.append(f"… e mais {len(refused) - 3}.")
+        return (
+            f"{len(refused)} linha(s) ficaram de fora porque precisam de revisão:\n"
+            + "\n".join(lines)
+        )
+
     def import_rows(self):
         if not self.rows:
             return
@@ -1097,13 +1148,20 @@ class SmartImportPage(BasePage):
             self.import_btn.setEnabled(False)
             self.import_status.setText("Desativa o modo privado para confirmar a importação do lote revisto.")
             return
+        skip_existing = False
+        if self._review_batch is not None and self._existing_rows:
+            choice = self._ask_about_existing(self._existing_rows, len(self.rows))
+            if choice == "cancel":
+                return
+            skip_existing = choice == "new"
+        batch = self._review_batch
         try:
             if self._review_batch is not None:
                 if self.source_path is not None and hashlib.sha256(self.source_path.read_bytes()).hexdigest() != self.source_sha256:
                     raise ValueError("O ficheiro mudou desde a pré-visualização. Abre novamente o extrato e revê o lote.")
                 result = self.import_service.import_reviewed_batch(
                     self._review_batch, rows=self.rows, mapping=self.import_mapping(),
-                    **self._review_options(),
+                    skip_existing=skip_existing, **self._review_options(),
                 )
             elif callable(getattr(type(self.import_service), "review_batch", None)):
                 raise ValueError("Atualiza a pré-visualização e revê o lote antes de importar.")
@@ -1137,12 +1195,19 @@ class SmartImportPage(BasePage):
             f"Importação concluída. Criados: {result.created}. "
             f"Ignorados: {result.skipped}."
         )
-        QMessageBox.information(
-            self,
-            APP_TITLE,
+        left_out = self._left_out_text(batch, result)
+        if left_out:
+            self.import_status.setText(
+                self.import_status.text() + "<br>⚠️ " + html_text(left_out).replace("\n", "<br>")
+            )
+        message = (
             f"Importação concluída.\nCriados: {result.created}\n"
-            f"Ignorados: {result.skipped}",
+            f"Ignorados: {result.skipped}"
         )
+        if left_out:
+            # The reasons quote the file, so they are escaped as rich text.
+            message = html_text(f"{message}\n\n{left_out}").replace("\n", "<br>")
+        QMessageBox.information(self, APP_TITLE, message)
         self.app.notify_data_changed()
 
 

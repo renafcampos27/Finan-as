@@ -9,6 +9,7 @@ from datetime import date, timedelta
 from typing import TYPE_CHECKING, Any, Optional
 
 from database.validation import (
+    INVESTMENT_SALE_CATEGORY,
     sql_external_financial_flow,
     sql_finite_number,
     sql_iso_date,
@@ -393,7 +394,11 @@ class FinancialIntelligenceService:
                 COALESCE(SUM(
                     CASE WHEN t.category='Objetivos e Poupança'
                          THEN t.amount ELSE 0 END
-                ),0) AS goal_cash_flow
+                ),0) AS goal_cash_flow,
+                COALESCE(SUM(
+                    CASE WHEN t.category='{INVESTMENT_SALE_CATEGORY}'
+                         THEN t.amount ELSE 0 END
+                ),0) AS investment_sale_cash
             FROM transactions t
             LEFT JOIN transaction_meta m ON m.transaction_id=t.id
             WHERE COALESCE(NULLIF(m.payment_date,''),t.date)>=?
@@ -407,6 +412,9 @@ class FinancialIntelligenceService:
         expenses = safe_float(row_get(flow_row[0], "expenses")) if flow_row else 0.0
         goal_cash_flow = (
             safe_float(row_get(flow_row[0], "goal_cash_flow")) if flow_row else 0.0
+        )
+        investment_sale_cash = (
+            safe_float(row_get(flow_row[0], "investment_sale_cash")) if flow_row else 0.0
         )
 
         opening_cash = cash_balance(opening_day)
@@ -457,7 +465,9 @@ class FinancialIntelligenceService:
         )
         raw_liability_reduction = opening_liabilities - closing_liabilities
         observed_cash_change = closing_cash - opening_cash
-        classified_cash_change = income - expenses + goal_cash_flow
+        classified_cash_change = (
+            income - expenses + goal_cash_flow + investment_sale_cash
+        )
         cash_adjustment = observed_cash_change - classified_cash_change
 
         current_holdings = list(self.repo.holdings())
@@ -550,7 +560,12 @@ class FinancialIntelligenceService:
             for component in coverage_components
             if bool(component["required"])
         )
-        known_change_magnitude = abs(income) + abs(expenses) + abs(goal_cash_flow)
+        known_change_magnitude = (
+            abs(income)
+            + abs(expenses)
+            + abs(goal_cash_flow)
+            + abs(investment_sale_cash)
+        )
         if investment_change_known:
             known_change_magnitude += abs(invested_capital_change) + abs(market_result)
         if liability_change_known:
@@ -611,6 +626,20 @@ class FinancialIntelligenceService:
                 ),
             },
         ]
+        if abs(investment_sale_cash) >= 0.005:
+            changes.append(
+                {
+                    "key": "investment_sale_cash",
+                    "label": "Venda de investimentos",
+                    "value": investment_sale_cash,
+                    "role": "change",
+                    "tone": "positive" if investment_sale_cash >= 0 else "neutral",
+                    "explanation": (
+                        "Dinheiro recebido por investimentos vendidos; não é "
+                        "receita, porque o ativo saiu da carteira."
+                    ),
+                }
+            )
         if abs(goal_cash_flow) >= 0.005:
             changes.append(
                 {
@@ -797,6 +826,7 @@ class FinancialIntelligenceService:
             "income": income,
             "expenses": expenses,
             "goal_cash_flow": goal_cash_flow,
+            "investment_sale_cash": investment_sale_cash,
             "goal_assets_change": goal_assets_change,
             "invested_capital_change": invested_capital_change,
             "market_result": market_result,

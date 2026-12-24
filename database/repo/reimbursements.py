@@ -9,7 +9,11 @@ from datetime import date
 from decimal import Decimal, InvalidOperation
 from typing import Any, Iterator
 
-from database.validation import INTERNAL_FLOW_CATEGORIES, MAX_ABSOLUTE_FINANCIAL_VALUE
+from database.validation import (
+    INTERNAL_FLOW_CATEGORIES,
+    INTERNAL_FLOW_SQL,
+    MAX_ABSOLUTE_FINANCIAL_VALUE,
+)
 from utils.helpers import require_iso_date
 
 
@@ -306,7 +310,7 @@ class ReimbursementsRepoMixin:
                 COALESCE((SELECT SUM(r.amount_cents) FROM reimbursement_receipts r WHERE r.receipt_transaction_id=t.id),0) AS allocated_cents
                 FROM transactions t LEFT JOIN transaction_meta m ON m.transaction_id=t.id
                 WHERE t.amount>0 AND t.kind='income' AND COALESCE(t.transfer_group_id,'')=''
-                  AND t.category NOT IN ('Transferência Interna','Objetivos e Poupança')
+                  AND t.category NOT IN """ + INTERNAL_FLOW_SQL + """
                   AND (COALESCE(t.account_id,'')='' OR EXISTS(
                       SELECT 1 FROM financial_accounts a WHERE a.stable_id=t.account_id AND a.name=t.account))
                   AND (COALESCE(t.category_id,'')='' OR EXISTS(

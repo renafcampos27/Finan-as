@@ -20,6 +20,8 @@ from database.repo.analysis_scope import AnalysisScope, contributions
 from database.broker_evidence import insert_evidence
 from database.read_only import CancellableReadOperation, CancellableReadSnapshot
 from database.validation import (
+    INTERNAL_FLOW_CATEGORIES,
+    INTERNAL_FLOW_SQL,
     sql_external_financial_flow,
     sql_finite_number,
     sql_iso_date,
@@ -125,7 +127,7 @@ class TransactionsRepoMixin:
         name = canonical_category(category)
         if not name:
             raise ValueError("Seleciona uma categoria.")
-        if name in {"Transferência Interna", "Objetivos e Poupança"}:
+        if name in INTERNAL_FLOW_CATEGORIES:
             return name
         registered_kind = self.category_kind(name)
         amt = float(amount or 0)
@@ -432,7 +434,7 @@ class TransactionsRepoMixin:
                IFNULL(m.subcategory,'') AS subcategory, IFNULL(m.purchase_date,'') AS purchase_date, IFNULL(m.payment_date,'') AS payment_date,
                (SELECT COUNT(*) FROM transaction_attachments a WHERE a.transaction_id=t.id) AS attachment_count,
                IFNULL(c.kind,'') AS category_kind,
-               CASE WHEN t.category IN ('Transferência Interna','Objetivos e Poupança') THEN 0
+               CASE WHEN t.category IN """ + INTERNAL_FLOW_SQL + """ THEN 0
                     WHEN c.kind IS NULL THEN 1
                     WHEN c.kind<>CASE WHEN t.amount>0 THEN 'income' ELSE 'expense' END THEN 1
                     ELSE 0 END AS category_inconsistent
@@ -1789,7 +1791,7 @@ class TransactionsRepoMixin:
                    IFNULL(m.subcategory,'') AS subcategory, IFNULL(m.purchase_date,'') AS purchase_date, IFNULL(m.payment_date,'') AS payment_date,
                    IFNULL(a.cnt,0) AS attachment_count,
                    IFNULL(c.kind,'') AS category_kind,
-                   CASE WHEN t.category IN ('Transferência Interna','Objetivos e Poupança') THEN 0
+                   CASE WHEN t.category IN """ + INTERNAL_FLOW_SQL + """ THEN 0
                         WHEN c.kind IS NULL THEN 1
                         WHEN c.kind<>CASE WHEN t.amount>0 THEN 'income' ELSE 'expense' END THEN 1
                         ELSE 0 END AS category_inconsistent
@@ -2773,7 +2775,7 @@ class TransactionsRepoMixin:
                 SELECT COUNT(*)
                 FROM transactions t
                 LEFT JOIN categories c ON c.name=t.category
-                WHERE t.category NOT IN ('Transferência Interna','Objetivos e Poupança')
+                WHERE t.category NOT IN """ + INTERNAL_FLOW_SQL + """
                   AND (c.kind IS NULL OR c.kind<>CASE WHEN t.amount>0 THEN 'income' ELSE 'expense' END)
                 """,
                 default=0,

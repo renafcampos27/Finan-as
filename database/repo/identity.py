@@ -8,7 +8,11 @@ from datetime import date
 from difflib import SequenceMatcher
 from typing import Any
 
-from database.validation import sql_finite_number, sql_iso_date
+from database.validation import (
+    INTERNAL_FLOW_CATEGORIES,
+    sql_finite_number,
+    sql_iso_date,
+)
 from services.account_identity import account_identity_key, clean_account_name
 from services.category_taxonomy import canonical_category, category_identity_key
 from utils.helpers import row_get, safe_float
@@ -134,7 +138,7 @@ class IdentityRepoMixin:
         key = category_identity_key(display)
         # Internal bookkeeping categories carry both signs. Their shared
         # identity must not become an external income/expense category.
-        internal_category = display in {"Transferência Interna", "Objetivos e Poupança"}
+        internal_category = display in INTERNAL_FLOW_CATEGORIES
         selected_kind = "income" if str(kind).casefold() == "income" else "expense"
         active_sql = "AND is_active=1" if active_only else ""
         row = self.db.conn.execute(
@@ -182,10 +186,15 @@ class IdentityRepoMixin:
                     suffix = "Receita" if selected_kind == "income" else "Despesa"
                     disambiguated = f"{display} ({suffix})"
                     counter = 2
-                    while self.db.conn.execute(
-                        "SELECT 1 FROM categories WHERE name=? COLLATE NOCASE",
+                    while (taken := self.db.conn.execute(
+                        "SELECT stable_id,name,kind,is_active FROM categories "
+                        "WHERE name=? COLLATE NOCASE",
                         (disambiguated,),
-                    ).fetchone():
+                    ).fetchone()) is not None:
+                        # The counterpart made by an earlier movement is the
+                        # one to use; numbering is only for a real name clash.
+                        if taken["is_active"] and str(taken["kind"]).casefold() == selected_kind:
+                            return str(taken["stable_id"]), str(taken["name"])
                         disambiguated = f"{display} ({suffix} {counter})"
                         counter += 1
                     display = disambiguated

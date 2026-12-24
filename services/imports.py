@@ -10,11 +10,13 @@ import re
 from collections.abc import Sequence
 from dataclasses import asdict, dataclass, replace
 from datetime import date
+from functools import lru_cache
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from utils.app_logging import log_exception
 from database.broker_evidence import BROKERS, LATEST_SQL, PREFIX, statement_rows, verified_rows
+from database.validation import INTERNAL_FLOW_CATEGORIES
 from utils.helpers import require_eur_cent_precision
 from utils.import_dates import detect_import_date_format, parse_import_date
 from services.bank_parsers import OFXParser, QIFParser
@@ -109,6 +111,43 @@ _DEFAULT_CATEGORY_TERMS = [
     ('reembolso', 'Reembolsos'),
 ]
 
+# Hint categories missing from the catalogue fall back to its equivalent, so a
+# suggestion never proposes a category the import would then refuse.
+_HINT_CATEGORY_EQUIVALENTS = {
+    "Restauração": "Restaurantes",
+    "Telecomunicações": "Casa e contas",
+    "Habitação": "Casa e contas",
+}
+
+_BALANCE_HEADER_TERMS = ("saldo", "balance", "contabil")
+_COUNTERPARTY_HEADER_TERMS = ("destin", "benefici", "contraparte", "ordenante")
+_CURRENCY_HEADERS = {"moeda", "currency", "divisa"}
+
+# Revolut statement columns, by the header of the English and Portuguese files.
+_REVOLUT_COLUMNS = {
+    "started": ("started date", "data de início", "data de inicio"),
+    "product": ("product", "produto"),
+    "amount": ("amount", "montante"),
+    "fee": ("fee", "comissão", "comissao"),
+    "state": ("state", "estado"),
+}
+# States of operations that did not move money (or have not moved it yet).
+_REVOLUT_UNSETTLED = (
+    "revert", "declin", "fail", "pend", "cancel", "recus", "falh", "anulad",
+)
+
+
+@lru_cache(maxsize=64)
+def _revolut_columns(headers: tuple[str, ...]) -> dict[str, str]:
+    """Map the Revolut statement columns, or return nothing for other files."""
+    by_name = {str(header or "").strip().casefold(): header for header in headers}
+    columns = {
+        field: next((by_name[name] for name in names if name in by_name), "")
+        for field, names in _REVOLUT_COLUMNS.items()
+    }
+    return columns if all(columns.values()) else {}
+
+
 # BUG-AUD-C108: numeric date column formats disambiguated globally.
 DATE_FORMAT_DD_MM = "%d/%m/%Y"
 DATE_FORMAT_MM_DD = "%m/%d/%Y"
@@ -151,6 +190,7 @@ class NormalizedImportRow:
     validation_issues: tuple[str, ...] = ()
     source_row: int = 0
     source_values: tuple[tuple[str, str], ...] = ()
+    category_note: str = ""
 
     def __post_init__(self) -> None:
         if not isinstance(self.date, str):
@@ -193,7 +233,7 @@ class ImportPreviewRow:
             return self.transaction.validation_message
         if self.duplicate_reason:
             return self.duplicate_reason
-        return "Pronto para importar."
+        return self.transaction.category_note or "Pronto para importar."
 
 
 @dataclass(slots=True, frozen=True)
@@ -206,6 +246,8 @@ class ImportPreview:
     probable_duplicates: int = 0
     possible_duplicates: int = 0
     ambiguous_dates: int = 0
+    # Rows that match a movement already saved in the app (not in the file).
+    existing: int = 0
 
 
 @dataclass(slots=True, frozen=True)
@@ -425,6 +467,21 @@ class ImportService:
 
         header_values = all_raw_lines[header_idx]
         headers = list(header_values)
+        raw_width = len(headers)
+        body_lines = all_raw_lines[header_idx + 1 :]
+        # CGD and others end every line with a separator, which reads as an
+        # unnamed last column. It is dropped only while it holds no data.
+        while len(headers) > 1 and not headers[-1]:
+            headers.pop()
+        if len(headers) < raw_width:
+            width = len(headers)
+            if any(len(line) == raw_width and any(line[width:]) for line in body_lines):
+                headers = list(header_values)
+            else:
+                body_lines = [
+                    line[:width] if len(line) == raw_width else line
+                    for line in body_lines
+                ]
         if len(headers) > MAX_CSV_COLUMNS:
             raise ValueError(
                 f"O CSV tem {len(headers)} colunas; o limite seguro é {MAX_CSV_COLUMNS}."
@@ -455,9 +512,9 @@ class ImportService:
         expected_cols = len(headers)
         skipped_footer_lines = 0
         mapping_hint = ImportService.suggested_mapping(headers)
-        for line_num, values in enumerate(
-            all_raw_lines[header_idx + 1 :], start=header_idx + 2
-        ):
+        date_hint = str(mapping_hint.get("date", "") or "")
+        desc_hint = str(mapping_hint.get("desc", "") or "")
+        for line_num, values in enumerate(body_lines, start=header_idx + 2):
             if len(values) != expected_cols:
                 if len(values) < expected_cols:
                     skipped_footer_lines += 1
@@ -467,12 +524,15 @@ class ImportService:
                     f"A linha {line_num} tem colunas {relation}: "
                     f"esperadas {expected_cols}, recebidas {len(values)}."
                 )
-            rows.append(
-                {
-                    header: str(value or "")
-                    for header, value in zip(headers, values, strict=True)
-                }
-            )
+            row = {
+                header: str(value or "")
+                for header, value in zip(headers, values, strict=True)
+            }
+            if date_hint and desc_hint and not row[date_hint] and not row[desc_hint]:
+                # A closing balance line padded to the width of the table.
+                skipped_footer_lines += 1
+                continue
+            rows.append(row)
             if len(rows) > MAX_CSV_ROWS:
                 raise ValueError(
                     f"O CSV excede o limite seguro de {MAX_CSV_ROWS} linhas."
@@ -483,20 +543,14 @@ class ImportService:
                 f"Extrato bancário: ignoradas {skipped_footer_lines} linhas de rodapé "
                 "com colunas incompletas (avisos legais/saldos consolidados)."
             )
+        rows = ImportService._settled_revolut_rows(headers, rows, warnings)
 
         # BUG-AUD-C108: disambiguate the date column format globally before
         # normalizing rows, so mixed DD/MM vs MM/DD interpretations cannot
         # silently swap month and day across the statement.
         detected_date_format = ""
-        date_column = str(mapping_hint.get("date", "") or "")
-        if date_column and date_column in headers:
-            date_column_index = headers.index(date_column)
-            column_dates = [
-                values[date_column_index]
-                for values in all_raw_lines[header_idx + 1 :]
-                if len(values) == expected_cols
-                and str(values[date_column_index] or "").strip()
-            ]
+        if date_hint:
+            column_dates = [row[date_hint] for row in rows if row[date_hint]]
             detected_date_format = detect_date_format_globally(column_dates)
             if detected_date_format == DATE_FORMAT_MM_DD:
                 warnings.append(
@@ -522,6 +576,32 @@ class ImportService:
             date_format=detected_date_format,
             source_sha256=fingerprint,
         )
+
+    @staticmethod
+    def _settled_revolut_rows(
+        headers: list[str], rows: list[dict[str, str]], warnings: list[str]
+    ) -> list[dict[str, str]]:
+        """Leave out Revolut operations that were undone, refused or not settled."""
+        columns = _revolut_columns(tuple(headers))
+        if not columns:
+            return rows
+        settled = [
+            row for row in rows
+            if not row[columns["state"]].casefold().startswith(_REVOLUT_UNSETTLED)
+        ]
+        if len(settled) < len(rows):
+            warnings.append(
+                f"Revolut: {len(rows) - len(settled)} operação(ões) anulada(s), "
+                "recusada(s) ou pendente(s) ficaram de fora."
+            )
+        with_fee = sum(
+            1 for row in settled if re.search(r"[1-9]", row[columns["fee"]])
+        )
+        if with_fee:
+            warnings.append(
+                f"Revolut: a comissão está incluída no valor de {with_fee} movimento(s)."
+            )
+        return settled
 
     @staticmethod
     def is_likely_credit_card(headers: list[str], sample_text: str = "") -> bool:
@@ -671,17 +751,20 @@ class ImportService:
         aliases = {
             "date": (
                 "data da operação",
+                "data da operacao",
+                "data operação",
+                "data operacao",
                 "data do movimento",
                 "data movimento",
-                "data mov.",
                 "data mov",
                 "started date",
+                "data de início",
+                "data de inicio",
                 "completed date",
                 "open time",
-                "time",
-                "data valor",
                 "data",
                 "date",
+                "time",
             ),
             "desc": (
                 "descrição da operação",
@@ -689,6 +772,8 @@ class ImportService:
                 "descrição",
                 "descricao",
                 "description",
+                "payee",
+                "partner name",
                 "detalhe",
                 "movimento",
                 "texto",
@@ -739,6 +824,8 @@ class ImportService:
                 "comerciante",
                 "entidade",
                 "merchant",
+                "payee",
+                "partner name",
                 "beneficiário",
                 "destinatário",
                 "ticker",
@@ -762,21 +849,45 @@ class ImportService:
         }
         mapping = {field: "" for field in MAPPING_FIELDS}
         for field, names in aliases.items():
-            for header in headers:
-                h_clean = header.casefold()
-                if field in ("desc", "amount") and "data" in h_clean:
-                    continue
-                if field == "amount" and any(
-                    k in h_clean
-                    for k in ("débito", "debito", "crédito", "credito", "saldo")
-                ):
-                    continue
-                if any(name in h_clean for name in names):
-                    mapping[field] = header
-                    break
+            candidates = [
+                header for header in headers
+                if not ImportService.is_misleading_column(field, header, headers)
+            ]
+            # The aliases go from the most to the least specific name, so the
+            # best name wins whatever the order of the columns in the file.
+            mapping[field] = next(
+                (header for name in names for header in candidates
+                 if name in header.casefold()),
+                "",
+            )
         if mapping.get("amount_debit") or mapping.get("amount_credit"):
             mapping["amount"] = ""
         return mapping
+
+    @staticmethod
+    def is_misleading_column(field: str, header: str, headers: Sequence[str]) -> bool:
+        """Reject a column whose name resembles the field but means something else."""
+        name = str(header or "").casefold()
+        others = [str(other or "").casefold() for other in headers]
+        if field in ("desc", "amount", "method") and "data" in name:
+            return True
+        if field == "amount":
+            return any(
+                term in name
+                for term in ("débito", "debito", "crédito", "credito", "saldo", "balance")
+            )
+        if field == "account":
+            # "contabilístico" contains "conta"; other files give the account
+            # of the person who was paid.
+            return (
+                any(term in name for term in _BALANCE_HEADER_TERMS)
+                or any(term in name for term in _COUNTERPARTY_HEADER_TERMS)
+                or any("payee" in other or "partner name" in other for other in others)
+            )
+        if field in ("desc", "merchant") and name.strip() in _REVOLUT_COLUMNS["product"]:
+            # Revolut's product is the kind of account ("Current").
+            return bool(_revolut_columns(tuple(headers)))
+        return False
 
     def load_mapping(self) -> dict[str, str]:
         try:
@@ -903,10 +1014,35 @@ class ImportService:
             if len(keyword) <= 3:
                 pattern = rf"(?<!\w){re.escape(keyword)}(?!\w)"
                 if re.search(pattern, lowered):
-                    return category
+                    return self._known_category(category) or "Diversos"
             elif keyword in lowered:
-                return category
+                return self._known_category(category) or "Diversos"
         return "Diversos"
+
+    def _known_category(self, name: str) -> str:
+        """Return the category, its equivalent in this profile, or nothing."""
+        kind_of = getattr(self.repo, "category_kind", None)
+        if not callable(kind_of):
+            return name
+        for candidate in (name, _HINT_CATEGORY_EQUIVALENTS.get(name, "")):
+            if candidate and (candidate in INTERNAL_FLOW_CATEGORIES or kind_of(candidate)):
+                return candidate
+        return ""
+
+    @staticmethod
+    def _currency_issue(raw: dict[str, str], amount_header: str) -> str:
+        """Refuse to read an amount in another currency as euros."""
+        if "eur" in amount_header.casefold():
+            return ""
+        for header, value in raw.items():
+            if header.strip().casefold() in _CURRENCY_HEADERS:
+                code = str(value or "").strip().upper()
+                if re.fullmatch(r"[A-Z]{3}", code) and code != "EUR":
+                    return (
+                        f"Valor em {code}, não em euros. Regista este movimento "
+                        "à mão, já convertido."
+                    )
+        return ""
 
     @staticmethod
     def _parse_row_date(raw_date: str, date_format: str = "") -> date | None:
@@ -979,6 +1115,19 @@ class ImportService:
             amount = 0.0
             issues.append("Valor em falta.")
 
+        amount_header = str(mapping.get("amount", "") or "")
+        revolut = _revolut_columns(tuple(raw))
+        if amount and revolut and amount_header == revolut["amount"]:
+            # Revolut states the fee apart; the account loses both.
+            try:
+                fee = self.parse_amount(raw[revolut["fee"]], amount_locale, allow_zero=True)
+                amount = round(amount - abs(fee), 2)
+            except ValueError as exc:
+                issues.append(f"Comissão: {exc}")
+        currency_issue = self._currency_issue(raw, amount_header)
+        if currency_issue:
+            issues.append(currency_issue)
+
         # BNK-PAR-01: Invert sign for credit card statements with single amount column
         # where purchases are positive invoice lines and payments are negative credits.
         # Do not invert if amounts were derived from separate debit/credit columns (already signed correctly).
@@ -991,16 +1140,23 @@ class ImportService:
         if amount == 0 and not any("em falta" in issue for issue in issues):
             issues.append("O valor não pode ser zero.")
 
-        category = self._mapped_value(raw, mapping, "category").strip()
-        if not category:
-            category = (
-                self.suggest_category(description)
-                if apply_rules
-                else "Rendimentos"
-                if amount > 0
-                else "Diversos"
+        file_category = self._mapped_value(raw, mapping, "category").strip()
+        base_category = "Rendimentos" if amount > 0 else "Diversos"
+        category_note = ""
+        category = canonical_category(
+            file_category
+            or (self.suggest_category(description) if apply_rules else base_category)
+        )
+        if file_category and not self._known_category(category):
+            # Banks use their own category names. The movement is still valid,
+            # so it enters with an app category instead of being left out.
+            category_note = (
+                f"A categoria «{file_category}» do ficheiro não existe na app; "
+                "foi usada outra."
             )
-        category = canonical_category(category)
+            category = canonical_category(
+                self.suggest_category(description) if apply_rules else base_category
+            )
         validator = getattr(self.repo, "validate_transaction_category", None)
         if callable(validator) and amount != 0:
             try:
@@ -1010,6 +1166,9 @@ class ImportService:
                 exc_str = str(exc).lower()
                 if ("despesas" in exc_str or "receitas" in exc_str) and amount > 0:
                     pass
+                elif (not file_category or category_note) and category != base_category:
+                    # A suggestion that does not fit must not cost the movement.
+                    category = base_category
                 else:
                     issues.append(str(exc))
         account = clean_account_name(self._mapped_value(raw, mapping, "account"))
@@ -1025,6 +1184,7 @@ class ImportService:
             validation_issues=tuple(issues),
             source_values=tuple((str(key), str(value)) for key, value in raw.items()),
             source_row=source_row,
+            category_note=category_note,
         )
 
     def _build_duplicate_index(
@@ -1308,6 +1468,22 @@ class ImportService:
         rules = [dict(rule) for rule in self.repo.category_rules()]
         effective_format = date_format or detect_date_format_globally(rows, str(mapping.get("date", "")))
         reviewed = []
+        usable: dict[tuple[str, bool], str] = {}
+
+        def usable_category(name: str, amount: float) -> str:
+            """The category a suggestion can really be saved with, or nothing."""
+            key = (name, amount > 0)
+            if key not in usable:
+                target = self._known_category(name)
+                validator = getattr(self.repo, "validate_transaction_category", None)
+                if target and callable(validator) and amount:
+                    try:
+                        target = str(validator(target, amount))
+                    except ValueError:
+                        target = ""
+                usable[key] = target
+            return usable[key]
+
         for index, raw in enumerate(rows, start=1):
             original = self.normalize_row(
                 raw, mapping, apply_rules=False, amount_locale=amount_locale,
@@ -1315,18 +1491,18 @@ class ImportService:
                 invert_signs=invert_signs, source_row=index,
             )
             proposed, reason, source, keyword = original, "Categoria original do ficheiro ou categoria de base.", "original", ""
-            if apply_rules and not self._mapped_value(raw, mapping, "category").strip():
+            if original.category_note:
+                reason = original.category_note
+            if apply_rules and (
+                original.category_note
+                or not self._mapped_value(raw, mapping, "category").strip()
+            ):
                 target, source, keyword = self._review_rule_match(original.description, rules)
+                if target:
+                    # A suggestion that cannot be saved would cost the movement.
+                    target = usable_category(target, original.amount)
                 if target and target != original.category:
-                    issues = list(original.validation_issues)
-                    validator = getattr(self.repo, "validate_transaction_category", None)
-                    if callable(validator) and original.amount:
-                        try:
-                            target = str(validator(target, original.amount))
-                        except ValueError as exc:
-                            if not (original.amount > 0 and any(word in str(exc).lower() for word in ("despesas", "receitas"))):
-                                issues.append(str(exc))
-                    proposed = replace(original, category=target, validation_issues=tuple(issues))
+                    proposed = replace(original, category=target)
                     label = "Regra local" if source == "local_rule" else "Sugestão local por termo"
                     reason = f"{label} «{keyword}»: {original.category} → {target}. Requer uma escolha."
             entry = ImportReviewRow(original, proposed, reason, source, keyword)
@@ -1349,7 +1525,8 @@ class ImportService:
 
     def import_reviewed_batch(
         self, batch: ImportReviewBatch, *, rows: list[dict[str, str]] | None = None,
-        mapping: dict[str, str] | None = None, **current_options: Any,
+        mapping: dict[str, str] | None = None, skip_existing: bool = False,
+        **current_options: Any,
     ) -> ImportResult:
         """Persist frozen choices only after source/rule/identity revalidation."""
         if batch.pending_count:
@@ -1387,7 +1564,7 @@ class ImportService:
                 effective_date_format=effective_format, is_credit_card=options["is_credit_card"],
                 invert_signs=options["invert_signs"], source_sha256=options["source_sha256"],
                 review_provenance=provenance, defer_commit=True,
-                accepted_capture=history_rows,
+                accepted_capture=history_rows, skip_existing=skip_existing,
             )
             connection.commit()
         except Exception:
@@ -1436,6 +1613,7 @@ class ImportService:
         probable_duplicates = 0
         possible_duplicates = 0
         invalid = 0
+        existing = 0
         seen_exact: set[tuple[Any, ...]] = set()
         seen_loose: set[tuple[Any, ...]] = set()
         visible_limit = max(0, int(limit))
@@ -1461,6 +1639,8 @@ class ImportService:
                     duplicate_index,
                     claimed_stored_ids=claimed_stored_ids,
                 )
+                if stored.get("level") in {"certain", "probable"}:
+                    existing += 1
                 evidence = self._stronger_duplicate(batch, stored)
                 level = str(evidence.get("level") or "none")
                 status = {
@@ -1505,6 +1685,7 @@ class ImportService:
                 any(issue.startswith("Data ambígua") for issue in row.validation_issues)
                 for row in normalized_list
             ),
+            existing=existing,
         )
 
     def import_rows(
@@ -1547,6 +1728,7 @@ class ImportService:
         source_sha256: str, review_provenance: dict[int, dict[str, Any]] | None = None,
         defer_commit: bool = False,
         accepted_capture: list[NormalizedImportRow] | None = None,
+        skip_existing: bool = False,
     ) -> ImportResult:
         accepted: list[NormalizedImportRow] = []
         skipped_invalid = 0
@@ -1565,21 +1747,25 @@ class ImportService:
             if not transaction.is_valid:
                 skipped_invalid += 1
                 continue
-            if ignore_duplicates:
+            if ignore_duplicates or skip_existing:
+                stored = self._stored_duplicate_evidence_indexed(
+                    transaction,
+                    duplicate_index,
+                    claimed_stored_ids=claimed_stored_ids,
+                )
                 evidence = self._stronger_duplicate(
                     self._batch_duplicate_evidence(
                         transaction,
                         seen_exact,
                         seen_loose,
                     ),
-                    self._stored_duplicate_evidence_indexed(
-                        transaction,
-                        duplicate_index,
-                        claimed_stored_ids=claimed_stored_ids,
-                    ),
+                    stored,
                 )
                 level = str(evidence.get("level"))
-                if level == "certain":
+                # Equal purchases inside the file are kept: each one is matched
+                # with a different saved movement, so only real repeats leave.
+                already_saved = skip_existing and stored.get("level") in {"certain", "probable"}
+                if already_saved or (ignore_duplicates and level == "certain"):
                     skipped_duplicates += 1
                     seen_exact.add(transaction.signature)
                     seen_loose.add(
