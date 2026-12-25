@@ -14,7 +14,6 @@ configure_qt_runtime()
 
 try:
     from PySide6.QtCore import Qt
-    from PySide6.QtGui import QColor
     from PySide6.QtWidgets import (
         QComboBox,
         QFileDialog,
@@ -41,6 +40,7 @@ from utils.app_logging import log_exception
 from utils.output_security import privacy_export_cell
 from utils.helpers import (
     format_iso_date,
+    month_label,
     APP_TITLE,
     BLUE,
     GREEN,
@@ -68,7 +68,7 @@ class HistoryPage(BasePage):
         top.v.addLayout(row)
         self.month = QComboBox()
         self.reload_months()
-        self.close_btn = QPushButton("Fechar mês / guardar snapshot")
+        self.close_btn = QPushButton("Fechar mês")
         self.close_btn.setObjectName("Primary")
         self.export_btn = QPushButton("Exportar relatório HTML")
         row.addWidget(QLabel("Mês"))
@@ -179,13 +179,13 @@ class HistoryPage(BasePage):
     def reload_months(self) -> None:
         if hasattr(self, "notes") and not self.prepare_to_leave("refresh"):
             return
-        selected = self.month.currentText()
+        selected = self.selected_month()
         self.month.blockSignals(True)
         try:
             self.month.clear()
-            self.month.addItems(self.repo.report_months())
-            if self.month.findText(selected) >= 0:
-                self.month.setCurrentText(selected)
+            for ym in self.repo.report_months():
+                self.month.addItem(month_label(ym), ym)
+            self.select_month(selected)
         finally:
             self.month.blockSignals(False)
 
@@ -212,8 +212,17 @@ class HistoryPage(BasePage):
         month = shifted % 12 + 1
         return f"{year:04d}-{month:02d}"
 
+    def selected_month(self) -> str:
+        """Return the chosen month as ``YYYY-MM``; the list shows its name."""
+        return str(self.month.currentData() or "")
+
+    def select_month(self, ym: str) -> None:
+        index = self.month.findData(ym)
+        if index >= 0:
+            self.month.setCurrentIndex(index)
+
     def period(self) -> tuple[str, str]:
-        month = self.month.currentText() or date.today().strftime("%Y-%m")
+        month = self.selected_month() or date.today().strftime("%Y-%m")
         return self._period_for_ym(month)
 
     @staticmethod
@@ -261,7 +270,7 @@ class HistoryPage(BasePage):
                 item.widget().deleteLater()
 
     def _load_notes(self) -> None:
-        month = self.month.currentText() or date.today().strftime("%Y-%m")
+        month = self.selected_month() or date.today().strftime("%Y-%m")
         text = self.repo.monthly_snapshot_notes(month)
         self._loading_notes = True
         try:
@@ -329,7 +338,7 @@ class HistoryPage(BasePage):
         super().closeEvent(event)
 
     def _comparison_html(self) -> str:
-        month = self.month.currentText() or date.today().strftime("%Y-%m")
+        month = self.selected_month() or date.today().strftime("%Y-%m")
         start, end = self._period_for_ym(month)
         current = self.analytics_service.totals_for_period(start, end)
         previous_month = self._shift_month(month, -1)
@@ -366,9 +375,9 @@ class HistoryPage(BasePage):
             return (
                 f"<b>{label}:</b> "
                 f"{eur(current_value, self.app.theme.privacy)} "
-                f"<span style='color:{colour}'>"
+                f"<span style='color:{self.ink(colour).name()}'>"
                 f"({sign}{eur(difference, self.app.theme.privacy)} "
-                f"vs {previous_month})</span>"
+                f"vs {month_label(previous_month)})</span>"
             )
 
         income = safe_float(current.get("income"))
@@ -390,17 +399,17 @@ class HistoryPage(BasePage):
             f"{difference_line('Gastos', 'expenses', False)}<br>"
             f"{difference_line('Poupança', 'savings', True)}<br>"
             f"<b>Taxa de poupança:</b> {percent(savings_rate, self.app.theme.privacy)} "
-            f"<span style='color:{GREEN if savings_rate >= previous_rate else RED}'>"
-            f"({percent(savings_rate - previous_rate, self.app.theme.privacy)} vs {previous_month})"
+            f"<span style='color:{self.ink(GREEN if savings_rate >= previous_rate else RED).name()}'>"
+            f"({percent(savings_rate - previous_rate, self.app.theme.privacy)} vs {month_label(previous_month)})"
             f"</span><br><br>"
             "<b>Média dos 3 meses anteriores</b><br>"
             f"Gastos: {eur(average_expenses, self.app.theme.privacy)} "
-            f"<span style='color:{expenses_colour}'>"
+            f"<span style='color:{self.ink(expenses_colour).name()}'>"
             f"({('+' if expenses_difference >= 0 and not self.app.theme.privacy else '')}"
             f"{eur(expenses_difference, self.app.theme.privacy)} vs média)"
             f"</span><br>"
             f"Poupança: {eur(average_savings, self.app.theme.privacy)} "
-            f"<span style='color:{savings_colour}'>"
+            f"<span style='color:{self.ink(savings_colour).name()}'>"
             f"({('+' if savings_difference >= 0 and not self.app.theme.privacy else '')}"
             f"{eur(savings_difference, self.app.theme.privacy)} vs média)"
             "</span>"
@@ -415,7 +424,7 @@ class HistoryPage(BasePage):
         if not reload_notes:
             self.month.blockSignals(True)
             try:
-                self.month.setCurrentText(self._notes_month)
+                self.select_month(self._notes_month)
             finally:
                 self.month.blockSignals(False)
             # Retain the draft while applying privacy to read-only panels.
@@ -461,7 +470,7 @@ class HistoryPage(BasePage):
 
         categories = self.analytics_service.category_totals(start, end)
         self.bar.set_items(categories)
-        month_key = self.month.currentText() or date.today().strftime("%Y-%m")
+        month_key = self.selected_month() or date.today().strftime("%Y-%m")
         budgets = self.repo.category_budgets(month=month_key)
         self.table.setRowCount(len(categories))
         for row, (name, value, _colour) in enumerate(categories):
@@ -481,7 +490,7 @@ class HistoryPage(BasePage):
                 if column in {1, 2, 4}:
                     item.setTextAlignment(Qt.AlignRight | Qt.AlignVCenter)
                 if column == 4:
-                    item.setForeground(QColor(GREEN if difference >= 0 else RED))
+                    item.setForeground(self.ink(GREEN if difference >= 0 else RED))
                 self.table.setItem(row, column, item)
         if reload_notes:
             self._load_notes()
@@ -495,25 +504,25 @@ class HistoryPage(BasePage):
 
     def save_snapshot(self) -> None:
         start, end = self.period()
-        month = self.month.currentText()
+        month = self.selected_month()
         existing_notes = self.notes.toPlainText()
         self.repo.save_monthly_snapshot(
             month,
             start,
             end,
-            existing_notes or "Snapshot guardado na interface Liquid Glass",
+            existing_notes or "Mês fechado na aplicação",
         )
         self._notes_loaded_text = self.notes.toPlainText()
         self._note_drafts.pop(self._notes_month, None)
         self.notes.document().setModified(False)
-        QMessageBox.information(self, APP_TITLE, f"Snapshot de {month} guardado.")
+        QMessageBox.information(self, APP_TITLE, f"{month_label(month)} fechado. Os valores do mês ficaram guardados.")
         self.refresh()
 
     def export_html(self) -> None:
         start, end = self.period()
         totals = self.analytics_service.totals_for_period(start, end)
         categories = self.analytics_service.category_totals(start, end)
-        month = self.month.currentText()
+        month = self.selected_month()
         path, _ = QFileDialog.getSaveFileName(
             self,
             "Exportar relatório",
@@ -534,9 +543,9 @@ class HistoryPage(BasePage):
         ))).replace("\n", "<br>")
         investment_html = (
             f"{html.escape(eur(totals['investments'], privacy))} "
-            f"(snapshot de {html.escape(str(totals.get('investment_as_of') or ''))})"
+            f"(em {html.escape(format_iso_date(totals.get('investment_as_of')))})"
             if totals.get("investments_available")
-            else "Sem snapshot histórico para este período"
+            else "Sem registo dos investimentos neste período"
         )
         report = (
             "<!doctype html><meta charset='utf-8'>"

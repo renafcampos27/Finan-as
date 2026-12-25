@@ -213,7 +213,9 @@ class ToastNotification(QWidget):
         if parent is None:
             return QPoint(18, 82)
         x = max(18, parent.width() - self.width() - 24)
-        y = 82
+        # Bottom right by default: the top holds the filters and the buttons.
+        y = parent.height() - self.height() - 56
+        stack = -1
         anchor = self.anchor_widget
         try:
             if anchor is not None and anchor.isVisible():
@@ -221,13 +223,14 @@ class ToastNotification(QWidget):
                 anchor_right = anchor_top_left.x() + anchor.width()
                 x = anchor_right - self.width()
                 y = anchor_top_left.y() + anchor.height() + 10
+                stack = 1
         except RuntimeError:
             self.anchor_widget = None
         try:
             position = active.index(self)
         except ValueError:
             position = len(active)
-        y += sum(toast.height() + 10 for toast in active[:position])
+        y += stack * sum(toast.height() + 10 for toast in active[:position])
         x = max(18, min(x, parent.width() - self.width() - 18))
         y = max(16, min(y, parent.height() - self.height() - 18))
         return QPoint(x, y)

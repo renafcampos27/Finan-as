@@ -6,7 +6,6 @@ import json
 from typing import TYPE_CHECKING, Any
 
 from PySide6.QtCore import Qt
-from PySide6.QtGui import QColor
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QComboBox,
@@ -23,7 +22,7 @@ from ui.components.cards import GlassCard, MetricCard
 from ui.core.page import BasePage
 from ui.core.smart_table import SmartTableWidgetItem as QTableWidgetItem
 from utils.app_logging import log_exception
-from utils.helpers import APP_TITLE, BLUE, GREEN, ORANGE, PURPLE
+from utils.helpers import APP_TITLE, BLUE, GREEN, ORANGE, PURPLE, file_size
 
 
 if TYPE_CHECKING:
@@ -50,7 +49,7 @@ class DataManagementPage(BasePage):
     def __init__(self, app: "LiquidFinanceApp") -> None:
         super().__init__(
             app,
-            "Gestão e identidade dos dados",
+            "Gestão dos dados",
             "Funde contas ou categorias duplicadas sem apagar movimentos nem documentos.",
         )
         self._rows_by_id: dict[str, dict[str, Any]] = {}
@@ -59,7 +58,7 @@ class DataManagementPage(BasePage):
         self.summary_grid = QGridLayout()
         self.summary_grid.setContentsMargins(0, 0, 0, 0)
         self.summary_grid.setSpacing(8)
-        self.summary_card = GlassCard("🧬 Identidades internas estáveis", strong=True)
+        self.summary_card = GlassCard("🧬 Contas e categorias", strong=True)
         self.summary_card.set_note(
             "method",
             "Podes renomear ou fundir contas e categorias sem separar o histórico.",
@@ -164,14 +163,14 @@ class DataManagementPage(BasePage):
         self.maintenance_grid.setContentsMargins(0, 0, 0, 0)
         self.maintenance_grid.setSpacing(8)
         self.maintenance_card = GlassCard(
-            "⚡ Desempenho & Manutenção da Base de Dados", strong=True
+            "⚡ Manutenção", strong=True
         )
         self.maintenance_card.set_note(
             "method",
             "Liberta espaço em disco e torna as pesquisas mais rápidas. "
             "Recomendado depois de importar ou eliminar muitos movimentos.",
         )
-        self.optimize_btn = QPushButton("⚡ Otimizar && Compactar Base de Dados")
+        self.optimize_btn = QPushButton("⚡ Compactar dados")
         self.optimize_btn.setObjectName("Primary")
         self.optimize_btn.clicked.connect(self._optimize_database)
 
@@ -204,15 +203,12 @@ class DataManagementPage(BasePage):
     def _optimize_database(self) -> None:
         try:
             result = self.repo.optimize_database()
-            freed_kb = round(result["freed_bytes"] / 1024.0, 1)
             duration_ms = result["duration_ms"]
-            before_kb = round(result["before_bytes"] / 1024.0, 1)
-            after_kb = round(result["after_bytes"] / 1024.0, 1)
             msg = (
                 f"Base de dados otimizada com sucesso em {duration_ms} ms!\n\n"
-                f"• Tamanho anterior: {before_kb} KB\n"
-                f"• Tamanho atual: {after_kb} KB\n"
-                f"• Espaço libertado: {freed_kb} KB\n"
+                f"• Tamanho anterior: {file_size(result['before_bytes'])}\n"
+                f"• Tamanho atual: {file_size(result['after_bytes'])}\n"
+                f"• Espaço libertado: {file_size(result['freed_bytes'])}\n"
                 f"• Estado de integridade: {result['status']}"
             )
             QMessageBox.information(self, APP_TITLE, msg)
@@ -273,7 +269,7 @@ class DataManagementPage(BasePage):
         if not valid:
             self.preview_text.setText(
                 "Seleciona uma origem e um destino diferentes. A origem será "
-                "preservada como alias inativo."
+                "guardada como nome antigo."
             )
 
     def _fill_suggestions(self) -> None:
@@ -296,7 +292,7 @@ class DataManagementPage(BasePage):
                 item = QTableWidgetItem(value)
                 item.setData(Qt.UserRole, (source_id, target_id))
                 if column == 0:
-                    item.setForeground(QColor(PURPLE))
+                    item.setForeground(self.ink(PURPLE))
                     item.setTextAlignment(Qt.AlignCenter)
                 self.suggestions.setItem(row_index, column, item)
         self.suggestions.setSortingEnabled(True)
@@ -363,7 +359,7 @@ class DataManagementPage(BasePage):
             "Confirmar fusão segura",
             f"Fundir «{source['name']}» em «{target['name']}»?\n\n"
             "Os movimentos e documentos não serão apagados. A origem fica "
-            "preservada no histórico e como alias do destino.",
+            "guardada no histórico e como nome antigo do destino.",
             QMessageBox.Yes | QMessageBox.Cancel,
             QMessageBox.Cancel,
         )
@@ -453,24 +449,14 @@ class DataManagementPage(BasePage):
         self._clear_layout(self.maintenance_grid)
         try:
             stats = self.repo.database_storage_stats()
-            total_kb = round(stats["total_size_bytes"] / 1024.0, 1)
-            wal_kb = round(stats["wal_size_bytes"] / 1024.0, 1)
             storage_metrics = (
                 (
-                    "Tamanho BD",
-                    f"{total_kb} KB"
-                    if total_kb < 1024
-                    else f"{round(total_kb / 1024.0, 2)} MB",
+                    "Espaço em disco",
+                    file_size(stats["total_size_bytes"]),
                     "",
                     BLUE,
                     "💾",
-                ),
-                (
-                    "WAL Buffer",
-                    f"{wal_kb} KB",
-                    "",
-                    PURPLE,
-                    "⚡",
+                    f"Inclui {file_size(stats['wal_size_bytes'])} por arrumar",
                 ),
                 (
                     "Movimentos",
@@ -480,8 +466,8 @@ class DataManagementPage(BasePage):
                     "📝",
                 ),
                 (
-                    "Snapshots & Anexos",
-                    f"{stats['total_snapshots']} / {stats['total_attachments']}",
+                    "Anexos",
+                    str(stats["total_attachments"]),
                     "",
                     ORANGE,
                     "📦",

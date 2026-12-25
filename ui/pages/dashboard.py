@@ -112,7 +112,7 @@ class DashboardPage(BasePage):
         # The Dashboard already has the richer Compacta/Detalhada selector in
         # its period panel.  Avoid presenting a second density control with a
         # subtly different meaning in the page header.
-        self.density_btn.hide()
+        self.density_action.setVisible(False)
         self._dashboard_reflow_timer = QTimer(self)
         self._dashboard_reflow_timer.setSingleShot(True)
         self._dashboard_reflow_timer.setInterval(0)
@@ -328,12 +328,9 @@ class DashboardPage(BasePage):
             fit_context_header=True,
         )
         self.goals_card.v.setAlignment(Qt.AlignTop)
-        self.config_btn = QPushButton("↕ Ordem")
-        self.config_btn.setObjectName("Secondary")
-        self.config_btn.setCursor(Qt.PointingHandCursor)
-        self.config_btn.setToolTip("Reordenar os módulos do Dashboard")
-        self.config_btn.clicked.connect(self.open_config)
-        self.header.addWidget(self.config_btn)
+        self.order_action = self.view_menu.addAction(
+            "Ordenar cartões…", self.open_config
+        )
 
         self.retry_btn = QPushButton("↻ Tentar novamente")
         self.retry_btn.setObjectName("Primary")
@@ -3405,7 +3402,7 @@ class DashboardPage(BasePage):
             if not hasattr(self, "_savings_toasted"):
                 self.app.show_dashboard_notice(
                     "Excelente ritmo de poupança",
-                    f"Parabéns! A tua taxa chegou aos {savings_rate:.0f}% em {period_label}.",
+                    f"Guardaste {savings_rate:.0f}% das receitas ({period_label}).",
                     "🏆",
                     tone="success",
                 )

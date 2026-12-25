@@ -39,7 +39,7 @@ def test_search_uses_merchant_metadata_and_suppresses_private_matches(
         rows = search()
         assert len(rows) == 1
         assert rows[0].payload["id"] == tx
-        assert rows[0].badge == "2021-01-04"
+        assert rows[0].badge == "04/01/2021"
         app.theme.privacy = True
         assert not search()
 

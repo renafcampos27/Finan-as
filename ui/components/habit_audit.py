@@ -23,7 +23,7 @@ from ui.core.widgets import ReleasedAfterExec
 from ui.core.smart_table import SmartTableWidgetItem as QTableWidgetItem
 
 from services.habit_personalization import normalise_habit_audit_rules
-from utils.helpers import eur
+from utils.helpers import eur, table_date
 
 
 def _fold(value: Any) -> str:
@@ -181,7 +181,7 @@ class HabitAuditDialog(ReleasedAfterExec, QDialog):
                 use_item.setData(self.ROLE_SEARCH, _fold(searchable))
                 values = [
                     use_item,
-                    QTableWidgetItem(str(row.get("financial_date") or "—")),
+                    QTableWidgetItem(table_date(row.get("financial_date")) or "—"),
                     QTableWidgetItem(str(row.get("description") or "—")),
                     QTableWidgetItem(str(row.get("category") or "—")),
                     QTableWidgetItem(eur(row.get("amount", 0), self._privacy)),

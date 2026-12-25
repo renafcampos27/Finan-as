@@ -93,7 +93,7 @@ HEALTH_WORKSPACE = WorkspaceSpec(
     primary_key="saude",
     items=(
         NavigationItem("saude", "💚  Visão geral", "Visão"),
-        NavigationItem("score", "🩺  Score Financeiro 2.0", "Score"),
+        NavigationItem("score", "🩺  Score financeiro", "Score"),
         NavigationItem("risco", "🛡️  Risco e resiliência", "Risco"),
     ),
 )

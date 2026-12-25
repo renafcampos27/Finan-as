@@ -13,7 +13,7 @@ from database.validation import (
     sql_finite_number,
     sql_iso_date,
 )
-from utils.helpers import add_months
+from utils.helpers import add_months, table_date
 
 
 _FINANCIAL_DATE = "COALESCE(NULLIF(m.payment_date,''),t.date)"
@@ -89,8 +89,8 @@ class ProductReviewService:
         count = "•••" if privacy else str(context["recorded"])
         future = "•••" if privacy else str(context["future_records"])
         return (
-            f"Âmbito e origem\n{labels[context['calendar_state']]} · {start} a {end} · "
-            f"consulta em {context['as_of']}.\n"
+            f"Âmbito e origem\n{labels[context['calendar_state']]} · {table_date(start)} a {table_date(end)} · "
+            f"consulta em {table_date(context['as_of'])}.\n"
             "A data financeira é a data de pagamento; na ausência, a data do movimento.\n"
             "Receitas: movimentos externos positivos, incluindo reembolsos recebidos. "
             "Despesas: valor absoluto dos movimentos externos negativos. "
@@ -261,7 +261,7 @@ class ProductReviewService:
                     "deadline": "",
                     "date": reference.isoformat(),
                     "title": "Despesas relevantes sem anexo",
-                    "message": f"{len(documents)} despesa(s) de pelo menos 100 € entre {start} e {reference}.",
+                    "message": f"{len(documents)} despesa(s) de pelo menos 100 € entre {table_date(start)} e {table_date(reference)}.",
                     "amount": math.fsum(abs(row["amount"]) for row in documents),
                     "category": "Documentação",
                     "action_page": "movimentos",

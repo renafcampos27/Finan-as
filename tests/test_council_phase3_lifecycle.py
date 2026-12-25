@@ -79,7 +79,7 @@ def test_month_transition_save_targets_original_month(history, monkeypatch):
     page, repo, saved = history
     page.notes.setPlainText("October draft")
     monkeypatch.setattr(QMessageBox, "question", lambda *args: QMessageBox.Save)
-    page.month.setCurrentText("2026-09")
+    page.select_month("2026-09")
     repo.save_monthly_snapshot_notes.assert_called_once_with(
         "2026-10", "2026-10-01", "2026-10-31", "October draft"
     )
@@ -92,8 +92,8 @@ def test_month_transition_cancel_restores_selector(history, monkeypatch):
     page, repo, _ = history
     page.notes.setPlainText("October draft")
     monkeypatch.setattr(QMessageBox, "question", lambda *args: QMessageBox.Cancel)
-    page.month.setCurrentText("2026-09")
-    assert page.month.currentText() == "2026-10"
+    page.select_month("2026-09")
+    assert page.selected_month() == "2026-10"
     assert page.notes.toPlainText() == "October draft"
     repo.save_monthly_snapshot_notes.assert_not_called()
 
@@ -102,7 +102,7 @@ def test_month_transition_discard_does_not_write_either_month(history, monkeypat
     page, repo, saved = history
     page.notes.setPlainText("Discard this draft")
     monkeypatch.setattr(QMessageBox, "question", lambda *args: QMessageBox.Discard)
-    page.month.setCurrentText("2026-09")
+    page.select_month("2026-09")
     assert page.notes.toPlainText() == "September saved"
     assert saved["2026-10"] == "October saved"
     assert page._note_drafts == {}
@@ -114,8 +114,8 @@ def test_failed_note_save_cancels_transition_and_preserves_draft(history, monkey
     page.notes.setPlainText("Keep on save failure")
     repo.save_monthly_snapshot_notes.side_effect = OSError("synthetic full disk")
     monkeypatch.setattr(QMessageBox, "question", lambda *args: QMessageBox.Save)
-    page.month.setCurrentText("2026-09")
-    assert page.month.currentText() == "2026-10"
+    page.select_month("2026-09")
+    assert page.selected_month() == "2026-10"
     assert page.notes.toPlainText() == "Keep on save failure"
     assert page._note_drafts == {"2026-10": "Keep on save failure"}
 
@@ -138,7 +138,7 @@ def test_month_reload_cancel_preserves_selector_and_draft(history, monkeypatch):
     repo.report_months.return_value = ["2026-09"]
     monkeypatch.setattr(QMessageBox, "question", lambda *args: QMessageBox.Cancel)
     page.reload_months()
-    assert page.month.currentText() == "2026-10"
+    assert page.selected_month() == "2026-10"
     assert page.notes.toPlainText() == "Still editing"
 
 
@@ -146,9 +146,9 @@ def test_month_drafts_never_move_between_months(history, monkeypatch):
     page, repo, saved = history
     monkeypatch.setattr(QMessageBox, "question", lambda *args: QMessageBox.Save)
     page.notes.setPlainText("October's own draft")
-    page.month.setCurrentText("2026-09")
+    page.select_month("2026-09")
     page.notes.setPlainText("September's own draft")
-    page.month.setCurrentText("2026-10")
+    page.select_month("2026-10")
     assert saved == {"2026-10": "October's own draft", "2026-09": "September's own draft"}
     assert page.notes.toPlainText() == "October's own draft"
     assert [call.args[0] for call in repo.save_monthly_snapshot_notes.call_args_list] == [

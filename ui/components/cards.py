@@ -235,7 +235,7 @@ class GlassCard(QFrame):
         )
         self.setMouseTracking(True)
 
-        self.v = QVBoxLayout(self)
+        self.v = self._create_layout()
         self.v.setContentsMargins(15, 13, 15, 13)
         self.v.setSpacing(8)
         self._original_title: str = str(title or "").strip()
@@ -255,6 +255,9 @@ class GlassCard(QFrame):
 
         self._anim = QPropertyAnimation(self, b"hoverProgress", self)
         self._anim.setDuration(170)
+
+    def _create_layout(self) -> QVBoxLayout:
+        return QVBoxLayout(self)
 
     def minimumSizeHint(self) -> QSize:  # type: ignore[override]
         try:
@@ -1668,6 +1671,13 @@ class CardNote(QLabel):
         super().setVisible(False)
 
 
+class _CardColumn(QVBoxLayout):
+    """A column with inner stretch that does not ask the page for more height."""
+
+    def expandingDirections(self) -> Qt.Orientation:  # type: ignore[override]
+        return Qt.Orientation.Horizontal
+
+
 class MetricCard(GlassCard):
     """Title and value first.
 
@@ -1677,6 +1687,9 @@ class MetricCard(GlassCard):
     """
 
     clicked = Signal()
+
+    def _create_layout(self) -> QVBoxLayout:
+        return _CardColumn(self)
 
     def __init__(
         self,
@@ -2254,7 +2267,7 @@ class EmptyStateWidget(QFrame):
         layout.addWidget(self.icon_label)
 
         self.title_label = QLabel(str(title or ""))
-        self.title_label.setObjectName("CardTitle")
+        self.title_label.setObjectName("SectionTitle")
         self.title_label.setAlignment(Qt.AlignCenter)
         self.title_label.setWordWrap(True)
         layout.addWidget(self.title_label)
@@ -2265,6 +2278,7 @@ class EmptyStateWidget(QFrame):
             self.subtitle_label.setObjectName("Subtle")
             self.subtitle_label.setAlignment(Qt.AlignCenter)
             self.subtitle_label.setWordWrap(True)
+            self.subtitle_label.setMinimumWidth(360)
             layout.addWidget(self.subtitle_label)
 
         self.action_btn: Optional[QPushButton] = None
@@ -2272,5 +2286,6 @@ class EmptyStateWidget(QFrame):
             self.action_btn = QPushButton(str(action_text))
             self.action_btn.setObjectName("Primary")
             self.action_btn.setCursor(Qt.PointingHandCursor)
-            self.action_btn.clicked.connect(action_callback)
+            self.action_btn.setMinimumHeight(40)
+            self.action_btn.clicked.connect(lambda _checked=False: action_callback())
             layout.addWidget(self.action_btn, 0, Qt.AlignCenter)

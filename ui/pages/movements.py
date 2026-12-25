@@ -33,7 +33,7 @@ try:
         Qt,
         QTimer,
     )
-    from PySide6.QtGui import QColor, QCursor
+    from PySide6.QtGui import QCursor
     from PySide6.QtWidgets import (
         QAbstractItemView,
         QApplication,
@@ -87,6 +87,7 @@ from services.export_documents import (
 from utils.app_logging import log_exception
 from utils.config import parse_date
 from utils.helpers import (
+    table_date,
     APP_TITLE,
     BLUE,
     GREEN,
@@ -104,6 +105,9 @@ if TYPE_CHECKING:
     from main import LiquidFinanceApp
 
 
+NO_SAVED_FILTER = "Filtros guardados"
+
+
 class MovementsPage(BasePage):
     _refresh_completes_asynchronously = True
 
@@ -112,7 +116,7 @@ class MovementsPage(BasePage):
             app, "Movimentos", "Pesquisa, filtros avançados, anexos e exportação"
         )
         # MovementsPage already exposes its dedicated 3-level Vista selector.
-        self.density_btn.hide()
+        self.density_action.setVisible(False)
         filters = GlassCard(strong=True)
         filters.v.setContentsMargins(14, 10, 14, 10)
         filters.v.setSpacing(8)
@@ -171,8 +175,6 @@ class MovementsPage(BasePage):
         self.apply_btn.setObjectName("Secondary")
         self.export_btn = QPushButton("Exportar CSV")
         self.export_pdf_btn = QPushButton("Exportar PDF")
-        self.new_btn = QPushButton("+ Novo movimento")
-        self.new_btn.setObjectName("Primary")
         self.new_transfer_btn = QPushButton("Nova transferência")
         self.edit_btn = QPushButton("Editar")
         self.delete_btn = QPushButton("Eliminar")
@@ -203,7 +205,6 @@ class MovementsPage(BasePage):
         primary_bar.addWidget(self.period)
         primary_bar.addWidget(self.saved_filter)
         primary_bar.addWidget(self.advanced_filters_btn)
-        primary_bar.addWidget(self.new_btn)
         filters.v.addLayout(primary_bar)
 
         # Collapsible advanced filters drawer (collapsed by default)
@@ -463,7 +464,6 @@ class MovementsPage(BasePage):
         self.auto_refresh.toggled.connect(self.change_auto_refresh)
         self.export_btn.clicked.connect(self.export_csv)
         self.export_pdf_btn.clicked.connect(self.export_pdf)
-        self.new_btn.clicked.connect(self.add_transaction)
         self.new_transfer_btn.clicked.connect(self.add_transfer)
         self.edit_btn.clicked.connect(self.edit_selected)
         self.delete_btn.clicked.connect(self.delete_selected)
@@ -522,7 +522,7 @@ class MovementsPage(BasePage):
 
     def _on_saved_filter_activated(self, _index: int) -> None:
         name = self.saved_filter.currentText()
-        if name and name != "—":
+        if name and name != NO_SAVED_FILTER:
             self.load_selected_filter()
 
     def _apply_quick_filter_chip(self, chip_key: str) -> None:
@@ -630,9 +630,10 @@ class MovementsPage(BasePage):
             self.saved_filter.addItem("Filtros ocultos")
             self.saved_filter.blockSignals(False)
             return
-        self.saved_filter.addItem("—")
+        self.saved_filter.addItem(NO_SAVED_FILTER)
         for row in self.repo.saved_filters():
             self.saved_filter.addItem(str(row["name"]))
+        self.saved_filter.setVisible(self.saved_filter.count() > 1)
         idx = self.saved_filter.findText(current)
         if idx >= 0:
             self.saved_filter.setCurrentIndex(idx)
@@ -644,7 +645,7 @@ class MovementsPage(BasePage):
             "Nome do filtro",
             (
                 self.saved_filter.currentText()
-                if self.saved_filter.currentText() != "—"
+                if self.saved_filter.currentText() != NO_SAVED_FILTER
                 else ""
             ),
         )
@@ -2595,7 +2596,7 @@ class MovementsPage(BasePage):
         for row, r in enumerate(rows):
             vals = [
                 str(row_get(r, "confidence") or "provável").capitalize(),
-                row_get(r, "date_key"),
+                table_date(row_get(r, "date_key")),
                 row_get(r, "description"),
                 eur(safe_float(row_get(r, "amount_key")), self.app.theme.privacy),
                 row_get(r, "category"),
@@ -2609,7 +2610,7 @@ class MovementsPage(BasePage):
                 if col == 0:
                     confidence = str(row_get(r, "confidence") or "").casefold()
                     item.setForeground(
-                        QColor(
+                        self.ink(
                             RED
                             if confidence == "certa"
                             else ORANGE

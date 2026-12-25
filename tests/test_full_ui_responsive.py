@@ -303,7 +303,7 @@ def _exercise_full_app_state(tmp_path, monkeypatch, visual_state):
             window.goto("risco")
             assert window.nav_buttons["saude"].property("active") == "true"
             assert all(
-                hasattr(page, "reset_view_btn") and hasattr(page, "customize_cards_btn")
+                hasattr(page, "view_btn") and page.view_menu.actions()
                 for page in all_pages.values()
             )
             assert portfolio.monte_carlo_chart.rows
@@ -990,8 +990,7 @@ def _exercise_full_app_state(tmp_path, monkeypatch, visual_state):
                 print(f"UI phase: render page {page_key}", flush=True)
                 window.stack.setCurrentWidget(page)
                 qapp.processEvents()
-                assert page.reset_view_btn.geometry().right() <= page.width()
-                assert page.customize_cards_btn.geometry().right() <= page.width()
+                assert page.view_btn.geometry().right() <= page.width()
                 # Render every page at all three requested widths in the
                 # baseline state. Complex pages are additionally
                 # rendered for every theme/privacy combination.

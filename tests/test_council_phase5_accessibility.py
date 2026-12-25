@@ -234,6 +234,9 @@ def test_transaction_keyboard_entry_can_reach_and_activate_save(qapp, repo):
         dialog.amount.setFocus()
         dialog.amount.selectAll()
         QTest.keyClicks(dialog.amount, "23,45")
+        dialog.category.setFocus()
+        QTest.keyClick(dialog.category, Qt.Key_Down)
+        assert dialog.category.currentIndex() == 0
         dialog.notes.setFocus()
         QTest.keyClicks(dialog.notes, "Nota por teclado")
         QTest.keyClick(dialog.notes, Qt.Key_Tab)

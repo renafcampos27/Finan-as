@@ -573,6 +573,7 @@ def test_c141_transaction_dialog_valid_amount_accepts(qapp) -> None:
     try:
         dlg.desc.setText("Salário")
         dlg.amount.setValue(1250.50)
+        dlg.category.setCurrentIndex(0)
         dlg.accept()
         assert dlg.result() == int(QDialog.DialogCode.Accepted)
     finally:

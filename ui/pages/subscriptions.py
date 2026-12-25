@@ -16,7 +16,6 @@ configure_qt_runtime()
 
 try:
     from PySide6.QtCore import Qt
-    from PySide6.QtGui import QColor
     from PySide6.QtWidgets import (
         QAbstractItemView,
         QCheckBox,
@@ -111,9 +110,10 @@ class SubscriptionsPage(BasePage):
         self.active_only = QCheckBox("Mostrar só ativas")
         self.active_only.setChecked(True)
         self.add_btn = QPushButton("+ Nova subscrição")
-        self.add_btn.setObjectName("CardAction")
-        self.edit_btn = QPushButton("Editar subscrição")
+        self.add_btn.setObjectName("Primary")
+        self.edit_btn = QPushButton("Editar")
         self.delete_btn = QPushButton("Eliminar")
+        self.delete_btn.setObjectName("Danger")
         self.toggle_btn = QPushButton("Ativar/desativar")
         self.pay_now_btn = QPushButton("Pagar agora")
         self.pay_now_btn.setToolTip(
@@ -127,9 +127,9 @@ class SubscriptionsPage(BasePage):
         tools.addWidget(self.detect_btn)
         top.addStretch()
         top.addWidget(self.pay_now_btn)
+        top.addWidget(self.toggle_btn)
         top.addWidget(self.edit_btn)
         top.addWidget(self.delete_btn)
-        top.addWidget(self.toggle_btn)
         top.addWidget(self.add_btn)
 
         self.summary = QGridLayout()
@@ -165,22 +165,28 @@ class SubscriptionsPage(BasePage):
         self.list_card.setMinimumHeight(560)
         self.table.setMinimumHeight(500)
         self.list_card.v.addWidget(self.table)
+        self.empty_state = self.add_empty_state(
+            self.list_card,
+            self.table,
+            "🔁",
+            "Ainda não tens subscrições",
+            "Regista os serviços que pagas todos os meses para veres o custo total.",
+            "+ Nova subscrição",
+            self.add_subscription,
+        )
         self.status_label = QLabel()
         self.status_label.setObjectName("Subtle")
         self.status_label.setWordWrap(True)
         self.list_card.v.addWidget(self.status_label)
         self.body.addLayout(tools)
         self.body.addLayout(top)
-        radar_row = QHBoxLayout()
         self.radar_btn = QPushButton("Radar de aumentos")
         self.radar_btn.setAccessibleName("Rever possíveis aumentos de subscrições")
         self.radar_btn.clicked.connect(self.open_price_radar)
-        radar_row.addWidget(self.radar_btn)
+        tools.addWidget(self.radar_btn)
         self.radar_btn.setToolTip(
             "Rever cobranças maiores sem alterar preços ou criar pagamentos automaticamente."
         )
-        radar_row.addStretch(1)
-        self.body.addLayout(radar_row)
         self.body.addLayout(self.summary)
         self.body.addWidget(self.list_card)
 
@@ -296,6 +302,9 @@ class SubscriptionsPage(BasePage):
         self._refresh_summary(rows, active, monthly, income)
         self.table.clearContents()
         self.table.setRowCount(len(rows))
+        self.show_empty_state(
+            self.empty_state, self.table, not rows and not self.repo.subscriptions()
+        )
         for row_index, row in enumerate(rows):
             monthly_amount = _monthly_subscription_amount(row)
             effort_value = monthly_amount / income * 100 if income > 0 else None
@@ -325,10 +334,10 @@ class SubscriptionsPage(BasePage):
                 if column in {2, 9}:
                     item.setTextAlignment(Qt.AlignRight | Qt.AlignVCenter)
                 if column == 9 and effort_color:
-                    item.setForeground(QColor(effort_color))
+                    item.setForeground(self.ink(effort_color))
                 if column == 10:
                     item.setForeground(
-                        QColor(GREEN if value == "Ativa" else self.app.theme.muted)
+                        self.ink(GREEN if value == "Ativa" else self.app.theme.muted)
                     )
                 self.table.setItem(row_index, column, item)
 

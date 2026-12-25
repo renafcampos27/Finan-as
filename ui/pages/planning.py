@@ -22,7 +22,6 @@ configure_qt_runtime()
 
 try:
     from PySide6.QtCore import QTimer, Qt
-    from PySide6.QtGui import QColor
     from PySide6.QtWidgets import (
         QAbstractItemView,
         QComboBox,
@@ -65,7 +64,7 @@ from ui.dialogs import (
 )
 from utils.app_logging import log_exception
 from utils.config import parse_date
-from utils.helpers import decimal_comma, parse_flexible_date
+from utils.helpers import decimal_comma, parse_flexible_date, table_date
 from utils.helpers import (
     APP_TITLE,
     BLUE,
@@ -576,7 +575,7 @@ class BudgetsPage(BasePage):
                 if col == 7:
                     st = str(val)
                     item.setForeground(
-                        QColor(
+                        self.ink(
                             GREEN
                             if st == "Controlado"
                             else (
@@ -669,7 +668,7 @@ class BudgetsPage(BasePage):
                 if column == 9:
                     tone = str(row.get("tone") or "neutral")
                     item.setForeground(
-                        QColor(
+                        self.ink(
                             RED
                             if tone == "negative"
                             else ORANGE
@@ -864,18 +863,19 @@ class GoalsPage(BasePage):
             "Lista compacta com percentagem, previsão, estado e ações rápidas",
         )
         top = QHBoxLayout()
-        self.add_btn = QPushButton("+ Novo objetivo (Pote)")
-        self.add_btn.setObjectName("CardAction")
-        self.edit_btn = QPushButton("Editar selecionado")
+        self.add_btn = QPushButton("+ Novo objetivo")
+        self.add_btn.setObjectName("Primary")
+        self.edit_btn = QPushButton("Editar")
         self.delete_btn = QPushButton("Eliminar")
+        self.delete_btn.setObjectName("Danger")
         self.deposit_btn = QPushButton("Depositar")
         self.deposit_btn.setObjectName("Secondary")
         self.withdraw_btn = QPushButton("Levantar")
         top.addStretch()
         top.addWidget(self.withdraw_btn)
         top.addWidget(self.deposit_btn)
-        top.addWidget(self.delete_btn)
         top.addWidget(self.edit_btn)
+        top.addWidget(self.delete_btn)
         top.addWidget(self.add_btn)
         self.body.addLayout(top)
 
@@ -918,6 +918,15 @@ class GoalsPage(BasePage):
         self.table.setMinimumHeight(360)
         card.v.addWidget(self.table)
         card.set_note("method", "Duplo clique num objetivo para editar.")
+        self.empty_state = self.add_empty_state(
+            card,
+            self.table,
+            "🎯",
+            "Ainda não tens objetivos",
+            "Cria um para acompanhar quanto já poupaste e quando lá chegas.",
+            "+ Novo objetivo",
+            self.add_goal,
+        )
         self.body.addWidget(card)
 
         self.add_btn.clicked.connect(self.add_goal)
@@ -1030,6 +1039,7 @@ class GoalsPage(BasePage):
         self.reflow_responsive_grid(self.summary)
 
         self.table.setRowCount(len(rows))
+        self.show_empty_state(self.empty_state, self.table, not rows)
         if not rows:
             return
         for row, r in enumerate(rows):
@@ -1053,7 +1063,7 @@ class GoalsPage(BasePage):
                 f"{eur(saved, self.app.theme.privacy)} / {eur(target, self.app.theme.privacy)}",
                 eur(missing, self.app.theme.privacy),
                 eur(monthly, self.app.theme.privacy),
-                r["deadline"] or "—",
+                table_date(r["deadline"]) or "—",
                 self.forecast_text(missing, monthly),
                 state,
                 r["notes"] or "",
@@ -1065,7 +1075,7 @@ class GoalsPage(BasePage):
                 if col in (3, 4, 5):
                     item.setTextAlignment(Qt.AlignRight | Qt.AlignVCenter)
                 if col == 8:
-                    item.setForeground(QColor(colour))
+                    item.setForeground(self.ink(colour))
                     font = item.font()
                     font.setBold(True)
                     item.setFont(font)
@@ -1317,16 +1327,17 @@ class ScheduledPaymentsPage(BasePage):
         self.calendar_toggle_btn.setCheckable(True)
         self.calendar_toggle_btn.setChecked(True)
         self.add_btn = QPushButton("+ Novo pagamento")
-        self.add_btn.setObjectName("CardAction")
+        self.add_btn.setObjectName("Primary")
         self.edit_btn = QPushButton("Editar")
-        self.launch_btn = QPushButton("Lançar pagamentos em falta até hoje")
+        self.launch_btn = QPushButton("Lançar em falta")
+        self.launch_btn.setToolTip("Registar os pagamentos em falta até hoje")
         self.delete_btn = QPushButton("Eliminar")
         self.delete_btn.setObjectName("Danger")
         top.addWidget(self.calendar_toggle_btn)
         top.addStretch()
         top.addWidget(self.launch_btn)
-        top.addWidget(self.delete_btn)
         top.addWidget(self.edit_btn)
+        top.addWidget(self.delete_btn)
         top.addWidget(self.add_btn)
 
         self.bill_calendar = BillCalendarWidget(lambda: self.app.theme, self)
@@ -1360,6 +1371,15 @@ class ScheduledPaymentsPage(BasePage):
         self.table.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
         card = GlassCard("Pagamentos configurados", strong=True)
         card.v.addWidget(self.table)
+        self.empty_state = self.add_empty_state(
+            card,
+            self.table,
+            "⏳",
+            "Ainda não tens pagamentos futuros",
+            "Regista rendas, seguros ou prestações para não falhares nenhum.",
+            "+ Novo pagamento",
+            self.add_payment,
+        )
         self.body.addLayout(top)
         self.body.addWidget(self.calendar_card)
         self.body.addWidget(card)
@@ -1387,6 +1407,7 @@ class ScheduledPaymentsPage(BasePage):
         subs = list(subs_getter()) if callable(subs_getter) else []
         self.bill_calendar.set_data(rows, subs)
         self.table.setRowCount(len(rows))
+        self.show_empty_state(self.empty_state, self.table, not rows)
         for r, row in enumerate(rows):
             total = int(row_get(row, "months_total", 0) or 0)
             paid = int(row_get(row, "months_paid", 0) or 0)
@@ -1396,11 +1417,11 @@ class ScheduledPaymentsPage(BasePage):
                 eur(row["amount"], self.app.theme.privacy),
                 row["category"],
                 row["payment_method"],
-                row["start_date"],
+                table_date(row["start_date"]),
                 row["debit_day"],
                 "Sem fim" if total == 0 else f"{total} meses",
                 paid,
-                self.payments_service.next_due_for_payment(row),
+                table_date(self.payments_service.next_due_for_payment(row)),
             ]
             for c, v in enumerate(vals):
                 item = QTableWidgetItem(str(v))
@@ -1541,22 +1562,22 @@ class MonthlyGoalsPage(BasePage):
         self.year = QComboBox()
         self.year.addItems([str(y) for y in self.repo.available_years()])
         self.month = QComboBox()
-        self.month.addItems([f"{i:02d} — {PT_MONTHS[i - 1]}" for i in range(1, 13)])
+        self.month.addItems([name.capitalize() for name in PT_MONTHS])
         self.month.setCurrentIndex(date.today().month - 1)
         self.add_btn = QPushButton("+ Nova meta")
-        self.add_btn.setObjectName("CardAction")
+        self.add_btn.setObjectName("Primary")
         self.edit_btn = QPushButton("Editar")
         self.edit_btn.setObjectName("Secondary")
         self.del_btn = QPushButton("Eliminar")
         self.del_btn.setObjectName("Danger")
-        top.addWidget(QLabel("Ano"))
-        top.addWidget(self.year)
         top.addWidget(QLabel("Mês"))
         top.addWidget(self.month)
+        top.addWidget(QLabel("Ano"))
+        top.addWidget(self.year)
         top.addStretch()
-        top.addWidget(self.add_btn)
         top.addWidget(self.edit_btn)
         top.addWidget(self.del_btn)
+        top.addWidget(self.add_btn)
         self.table = QTableWidget(0, 7)
         self.table.setProperty("columnPersistenceId", "monthly_goals.list")
         self.table.setHorizontalHeaderLabels(
@@ -1571,6 +1592,15 @@ class MonthlyGoalsPage(BasePage):
         self.table.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
         card = GlassCard("Metas do mês", strong=True)
         card.v.addWidget(self.table)
+        self.empty_state = self.add_empty_state(
+            card,
+            self.table,
+            "🏁",
+            "Sem metas neste mês",
+            "Define quanto queres poupar ou o máximo a gastar numa categoria.",
+            "+ Nova meta",
+            self.add_goal,
+        )
         self.body.addLayout(top)
         self.body.addWidget(card)
         self.add_btn.clicked.connect(self.add_goal)
@@ -1590,6 +1620,7 @@ class MonthlyGoalsPage(BasePage):
     def refresh(self):
         rows = self.repo.monthly_goals(self.ym())
         self.table.setRowCount(len(rows))
+        self.show_empty_state(self.empty_state, self.table, not rows)
         for r, row in enumerate(rows):
             pct, current, status = self.analytics_service.monthly_goal_progress(
                 row, self.app.theme.privacy

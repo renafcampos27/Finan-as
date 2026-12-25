@@ -78,6 +78,26 @@ def font_scale_factor(label: str | float | int | None) -> float:
     return FONT_SCALE_FACTORS.get(str(label or "").strip(), 1.0)
 
 
+# Bright accents are for icons and charts. As text on a light surface they fall
+# below the 4.5:1 contrast needed for reading, so text uses these instead.
+_LIGHT_INK = {
+    "#30D158": "#15703A",
+    "#FF453A": "#B42318",
+    "#FF9F0A": "#9A4A00",
+    "#0A84FF": "#0A5DB8",
+    "#BF5AF2": "#7E2BB8",
+    "#FF375F": "#B4163C",
+    "#64D2FF": "#0B6680",
+    "#708093": "#526077",
+}
+
+
+def readable_ink(color: str, dark: bool) -> str:
+    """Return a version of an accent that can be read as text."""
+    value = str(color or "")
+    return value if dark else _LIGHT_INK.get(value.upper(), value)
+
+
 class Theme:
     def __init__(
         self,
@@ -179,7 +199,7 @@ class Theme:
             self.surface_subtle = "rgba(241, 245, 252, 0.86)"
             self.surface_subtle_border = "rgba(20, 32, 53, 0.14)"
             self.text = "#142035"
-            self.muted = "#627288"
+            self.muted = "#526077"
             self.border = "rgba(20,32,53,0.16)"
             # Milky input surfaces: consistent with the Liquid Glass look.
             self.input = "rgba(255,255,255,184)"

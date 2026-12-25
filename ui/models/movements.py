@@ -10,7 +10,7 @@ from PySide6.QtWidgets import QComboBox, QStyledItemDelegate, QWidget
 from ui.core.theme import Theme
 from ui.table_amounts import table_eur
 from utils.app_logging import log_exception, log_warning
-from utils.helpers import eur, parse_eur_input, row_get, safe_float
+from utils.helpers import eur, parse_eur_input, row_get, safe_float, table_date
 
 
 class MovementsTableModel(QAbstractTableModel):
@@ -179,8 +179,8 @@ class MovementsTableModel(QAbstractTableModel):
             category = f"⚠️ {category}"
         vals = [
             row_get(r, "id"),
-            row_get(r, "payment_date") or row_get(r, "date"),
-            row_get(r, "purchase_date") or row_get(r, "date"),
+            table_date(row_get(r, "payment_date") or row_get(r, "date")),
+            table_date(row_get(r, "purchase_date") or row_get(r, "date")),
             row_get(r, "description"),
             category,
             row_get(r, "subcategory"),
@@ -203,8 +203,8 @@ class MovementsTableModel(QAbstractTableModel):
         fields = [
             (
                 "Datas",
-                f"Pagamento: {row_get(r, 'payment_date') or row_get(r, 'date')}  ·  "
-                f"Compra: {row_get(r, 'purchase_date') or row_get(r, 'date')}",
+                f"Pagamento: {table_date(row_get(r, 'payment_date') or row_get(r, 'date'))}  ·  "
+                f"Compra: {table_date(row_get(r, 'purchase_date') or row_get(r, 'date'))}",
             ),
             ("Categoria", category),
             ("Valor", f"{amount}  ·  Conta: {row_get(r, 'account') or '—'}"),

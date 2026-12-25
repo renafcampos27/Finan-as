@@ -838,7 +838,7 @@ class FinanceCenterPage(BasePage):
                         f"Origem: {alert.get('origin')}\nPrazo: {alert.get('deadline') or 'Sem prazo definido'}"
                     ))
                 if column == 0:
-                    item.setForeground(QColor(color))
+                    item.setForeground(self.ink(color))
                 if column == 4:
                     item.setTextAlignment(Qt.AlignRight | Qt.AlignVCenter)
                 self.alert_table.setItem(row, column, item)
@@ -1203,7 +1203,7 @@ class DocumentsPage(BasePage):
         self.audit_progress.connect(self._on_audit_progress)
         self.audit_storage_btn = QPushButton("🔄 Verificar agora")
         self.audit_storage_btn.setObjectName("Secondary")
-        self.cleanup_orphans_btn = QPushButton("🧹 Limpar ficheiros órfãos")
+        self.cleanup_orphans_btn = QPushButton("🧹 Limpar ficheiros sem movimento")
         self.cleanup_missing_btn = QPushButton("🩹 Remover referências em falta")
         self.cancel_audit_btn = QPushButton("Cancelar verificação")
         self.cancel_audit_btn.setObjectName("Secondary")
@@ -1316,7 +1316,7 @@ class DocumentsPage(BasePage):
         else:
             text = (
                 f"⚠️ Revisão necessária · {available}/{total} disponíveis · "
-                f"{missing} referência(s) sem ficheiro · {orphans} ficheiro(s) órfão(s) "
+                f"{missing} referência(s) sem ficheiro · {orphans} sem movimento "
                 f"· {outside} caminho(s) fora do arquivo · {altered} alterado(s) "
                 f"· {unverified} por verificar."
             )
@@ -1392,7 +1392,7 @@ class DocumentsPage(BasePage):
             for col, val in enumerate(vals):
                 item = QTableWidgetItem(str(val))
                 if col == 6:
-                    item.setForeground(QColor(status_color))
+                    item.setForeground(self.ink(status_color))
                     item.setToolTip(
                         "Disponível no arquivo gerido pela app"
                         if status_text.startswith("✅")
@@ -1490,7 +1490,7 @@ class DocumentsPage(BasePage):
         count = int(self._storage_audit.get("orphan_count", 0) or 0)
         if count <= 0:
             QMessageBox.information(
-                self, "Arquivo de documentos", "Não existem ficheiros órfãos."
+                self, "Arquivo de documentos", "Não há ficheiros sem movimento."
             )
             return
         reply = QMessageBox.question(
@@ -1516,7 +1516,7 @@ class DocumentsPage(BasePage):
         QMessageBox.information(
             self,
             "Arquivo de documentos",
-            f"Foram removidos {removed} ficheiro(s) órfão(s).",
+            f"Foram removidos {removed} ficheiro(s) sem movimento.",
         )
 
     def cleanup_missing_references(self) -> None:

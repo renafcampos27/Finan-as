@@ -124,20 +124,24 @@ class PortfolioPage(BasePage):
         )
         top = QHBoxLayout()
         self.add_btn = QPushButton("+ Novo investimento")
-        self.add_btn.setObjectName("CardAction")
-        self.edit_btn = QPushButton("Editar investimento")
-        self.close_position_btn = QPushButton("Fechar posição / Vender")
+        self.add_btn.setObjectName("Primary")
+        self.edit_btn = QPushButton("Editar")
+        self.close_position_btn = QPushButton("Vender")
+        self.close_position_btn.setToolTip("Vender parte ou fechar a posição")
         self.close_position_btn.setObjectName("Secondary")
         self.delete_btn = QPushButton("Eliminar")
-        self.accounts_btn = QPushButton("🏦 Saldos das contas")
+        self.delete_btn.setObjectName("Danger")
+        self.accounts_btn = QPushButton("🏦 Contas")
+        self.accounts_btn.setToolTip("Ver e acertar o saldo das contas")
         self.accounts_btn.setObjectName("Secondary")
-        self.tax_btn = QPushButton("🏛️ Fiscalidade IRS")
+        self.tax_btn = QPushButton("🏛️ IRS")
+        self.tax_btn.setToolTip("Mais-valias, dividendos e deduções para o IRS")
         self.tax_btn.setObjectName("Secondary")
         top.addStretch()
         top.addWidget(self.accounts_btn)
         top.addWidget(self.tax_btn)
-        top.addWidget(self.edit_btn)
         top.addWidget(self.close_position_btn)
+        top.addWidget(self.edit_btn)
         top.addWidget(self.delete_btn)
         top.addWidget(self.add_btn)
 
@@ -352,7 +356,7 @@ class PortfolioPage(BasePage):
         )
         self.benchmark_drawdown_chart = BenchmarkDrawdownChart(lambda: self.app.theme)
         self.quant_cockpit_card = GlassCard(
-            "📐 Cockpit Quantitativo · XIRR, TWR, Benchmark & Drawdown",
+            "📐 Rentabilidade e risco",
             strong=True,
         )
         self.quant_cockpit_card.setProperty("pageCardKey", "portfolio_quant_cockpit")
@@ -1137,7 +1141,7 @@ class PortfolioPage(BasePage):
         sharpe_sub = (
             f"Sortino {_fmt_ratio(sortino_val)} · Calmar {_fmt_ratio(calmar_val)}"
             if sharpe_val is not None
-            else "Ativo após variação entre snapshots"
+            else "Precisa de mais registos da carteira"
         )
         dd_sub = (
             f"Pico {quant.get('drawdown_peak_date') or '—'} → Fundo {quant.get('drawdown_trough_date') or '—'}"
@@ -1152,7 +1156,7 @@ class PortfolioPage(BasePage):
         cvar_sub = (
             f"CVaR (Expected Shortfall): {'•••%' if privacy else f'−{safe_float(cvar_val):.1f}%'.replace('.', ',')}"
             if cvar_val is not None
-            else "Requer ≥5 snapshots com variação"
+            else "Precisa de 5 registos da carteira"
         )
 
         quant_cards = [
@@ -1463,7 +1467,7 @@ class PortfolioPage(BasePage):
             f"(−{eur(res['monthly_relief_eur'], privacy)}/mês)<br>"
             f"<b>Comissão DL 74-A/2017 ({decimal_comma(res['early_amortization_fee_pct'])}%):</b> "
             f"{eur(res['early_amortization_fee_eur'], privacy)}  ·  "
-            f"<b>Poupança líquida de juros:</b> <span style='color:{GREEN}; font-weight:700;'>"
+            f"<b>Poupança líquida de juros:</b> <span style='color:{self.ink(GREEN).name()}; font-weight:700;'>"
             f"{eur(res['net_interest_saved_eur'], privacy)}</span>."
         )
         rows = list(res["shock_rows"])
@@ -1492,9 +1496,9 @@ class PortfolioPage(BasePage):
                     item.setTextAlignment(Qt.AlignRight | Qt.AlignVCenter)
                 if col == 4 and not privacy:
                     if row.delta_monthly > 0.01:
-                        item.setForeground(QColor(RED))
+                        item.setForeground(self.ink(RED))
                     elif row.delta_monthly < -0.01:
-                        item.setForeground(QColor(GREEN))
+                        item.setForeground(self.ink(GREEN))
                 self.ch_shock_table.setItem(idx, col, item)
             self.ch_shock_table.setRowHeight(idx, 34)
         total_h = self.ch_shock_table.horizontalHeader().height() + 34 * len(rows) + 10
@@ -2194,7 +2198,7 @@ class PortfolioPage(BasePage):
             fire.get("target")
         ):
             txt = (
-                f"<h3 style='color: {GREEN};'>Atingiste o objetivo estimado de independência financeira! 💎🏆</h3>"
+                f"<h3 style='color: {self.ink(GREEN).name()};'>Atingiste o objetivo estimado de independência financeira! 💎🏆</h3>"
                 f"<p>O capital investível líquido de <b>{eur(investable_capital, self.app.theme.privacy)}</b> "
                 f"cobre o objetivo de {eur(fire.get('target', 0), self.app.theme.privacy)}, "
                 f"calculado com uma retirada anual de {percent(fire.get('withdrawal_rate_pct', 4))}.</p>"
@@ -2351,7 +2355,7 @@ class PortfolioPage(BasePage):
                 if column >= 4:
                     item.setTextAlignment(Qt.AlignRight | Qt.AlignVCenter)
                 if column in (4, 5):
-                    item.setForeground(QColor(RED))
+                    item.setForeground(self.ink(RED))
                 self.liability_table.setItem(liability_row, column, item)
         self._refresh_net_worth_bridge()
         self._refresh_quant_cockpit()
@@ -2425,7 +2429,7 @@ class PortfolioPage(BasePage):
                     if not privacy and val != "N/D":
                         item.set_sort_value(measures[col - 4])
                 if col in (7, 8, 9) and row_available and row_gain and not privacy:
-                    item.setForeground(QColor(self.app.theme.positive if row_gain > 0 else self.app.theme.negative))
+                    item.setForeground(self.ink(self.app.theme.positive if row_gain > 0 else self.app.theme.negative))
                 if col == 1 and not privacy:
                     item.setToolTip(escape(str(val)))
                 if col == 4:

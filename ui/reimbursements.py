@@ -27,7 +27,7 @@ from PySide6.QtWidgets import (
 from services.reimbursements import ReimbursementsService
 from ui.core.form_accessibility import prepare_form_fields
 from ui.core.widgets import ReleasedAfterExec, EuroSpinBox, OptionalDateEdit
-from utils.helpers import eur
+from utils.helpers import eur, table_date
 
 
 def _error(parent: QWidget, detail: Any) -> None:
@@ -357,7 +357,7 @@ class ReimbursementsDialog(_ReviewDialog):
                 eur(row["expected_amount"]),
                 eur(row["received_amount"]),
                 eur(row["outstanding_amount"]),
-                row["due_date"] or "Sem prazo",
+                table_date(row["due_date"]) or "Sem prazo",
                 str(row["document_count"]),
             ]
             for column, value in enumerate(values):
@@ -386,7 +386,7 @@ class ReimbursementsDialog(_ReviewDialog):
                 for column, value in enumerate(
                     [
                         row["description"],
-                        row["financial_date"],
+                        table_date(row["financial_date"]),
                         eur(row["amount_cents"] / 100),
                     ]
                 ):

@@ -72,6 +72,7 @@ from ui.core.form_accessibility import bind_field
 # por parse_flexible_date, tolerante a timestamps ISO).
 from utils.company_identity import is_stock_asset_class, normalize_holding_company_identity
 from utils.helpers import (
+    table_date,
     APP_TITLE,
     eur,
     format_eur_number,
@@ -85,6 +86,25 @@ from utils.helpers import (
 )
 from utils.app_logging import log_warning
 from utils.output_security import html_text
+
+
+CHOOSE_CATEGORY = "Escolhe a categoria"
+
+
+def _leave_category_open(combo: QComboBox) -> None:
+    """Start without a category: a silent default ends up saved by mistake."""
+    combo.setPlaceholderText(CHOOSE_CATEGORY)
+    combo.setCurrentIndex(-1)
+
+
+def _category_was_chosen(dialog: QDialog, combo: QComboBox) -> bool:
+    if str(combo.currentText() or "").strip():
+        return True
+    QMessageBox.warning(
+        dialog, "Categoria em falta", "Escolhe a categoria antes de guardar."
+    )
+    combo.setFocus(Qt.FocusReason.OtherFocusReason)
+    return False
 
 
 class TransactionDialog(ReleasedAfterExec, QDialog):
@@ -453,6 +473,7 @@ class TransactionDialog(ReleasedAfterExec, QDialog):
         selected = str(preserve_category or "").strip()
         kind = "income" if self.kind.currentText() == "Receita" else "expense"
         valid = list(self.repo.categories(kind))
+        current = self._selected_category()
         self.category.blockSignals(True)
         self.category.clear()
         for name in valid:
@@ -481,8 +502,11 @@ class TransactionDialog(ReleasedAfterExec, QDialog):
                     "Escolhe uma categoria válida antes de guardar."
                 )
                 self.category_warning.show()
-        elif self.category.count() > 0:
-            self.category.setCurrentIndex(0)
+        else:
+            # Changing the type keeps a choice that is still valid.
+            _leave_category_open(self.category)
+            if current:
+                self.category.setCurrentIndex(self.category.findData(current))
             self.category_warning.hide()
         self.category.blockSignals(False)
         self._update_subcategories()
@@ -691,6 +715,8 @@ class TransactionDialog(ReleasedAfterExec, QDialog):
             self.amount.setFocus(Qt.FocusReason.OtherFocusReason)
             self.amount.lineEdit().selectAll()
             return
+        if not _category_was_chosen(self, self.category):
+            return
         signed = abs(amount) if self.kind.currentText() == "Receita" else -abs(amount)
         try:
             self.repo.validate_transaction_category(
@@ -761,6 +787,7 @@ class ScheduledPaymentDialog(LiquidSheetDialog):
         self.amount.setSuffix(" €")
         self.category = QComboBox()
         self.category.addItems(repo.categories() or ["Outros"])
+        _leave_category_open(self.category)
         self.subcategory = QLineEdit()
         self.account = QLineEdit("Conta principal")
         self.payment_method = QComboBox()
@@ -805,7 +832,7 @@ class ScheduledPaymentDialog(LiquidSheetDialog):
         form.addRow("Duração", self.months)
         form.addRow("Notas", self.notes)
         hint = QLabel(
-            "Usa 0 meses para pagamentos mensais sem fim definido. A app cria os movimentos apenas quando carregas em 'Lançar pagamentos em falta'."
+            "Usa 0 meses para pagamentos mensais sem fim definido. A app cria os movimentos apenas quando carregas em 'Lançar em falta'."
         )
         hint.setObjectName("Subtle")
         hint.setWordWrap(True)
@@ -853,6 +880,8 @@ class ScheduledPaymentDialog(LiquidSheetDialog):
                 "O valor debitado deve ser superior a 0,00 €.",
             )
             self.amount.setFocus()
+            return
+        if not _category_was_chosen(self, self.category):
             return
         self.name.setText(name)
         super().accept()
@@ -1108,6 +1137,10 @@ class SubscriptionDialog(LiquidSheetDialog):
         self.amount.setSuffix(" €")
         self.category = QComboBox()
         self.category.addItems(repo.categories("expense") or repo.categories())
+        _leave_category_open(self.category)
+        if row is None:
+            # The one category that fits every subscription, when it exists.
+            self.category.setCurrentIndex(self.category.findText("Subscrições"))
         self.renewal = QSpinBox()
         self.renewal.setRange(1, 31)
         self.renewal.setValue(min(date.today().day, 28))
@@ -1242,6 +1275,8 @@ class SubscriptionDialog(LiquidSheetDialog):
                 "O valor da subscrição deve ser superior a 0,00 €.",
             )
             self.amount.setFocus()
+            return
+        if not _category_was_chosen(self, self.category):
             return
         self.name.setText(name)
         super().accept()
@@ -1701,7 +1736,7 @@ class HoldingDialog(LiquidSheetDialog):
                 "O valor de mercado atual indicado é 0,00 €.\n\n"
                 "Isto fará com que o ativo seja considerado totalmente desvalorizado (-100%) "
                 "e não surja na distribuição de ativos da carteira.\n\n"
-                "Se pretendes fechar ou vender esta posição, podes utilizar o fluxo 'Fechar posição / Vender'.\n\n"
+                "Se pretendes fechar ou vender esta posição, podes utilizar o botão 'Vender'.\n\n"
                 "Tens a certeza de que pretendes registar este ativo com valor zero?",
                 QMessageBox.Yes | QMessageBox.No,
                 QMessageBox.No,
@@ -1746,7 +1781,7 @@ class ClosePositionDialog(LiquidSheetDialog):
 
     def __init__(self, parent: Optional[QWidget] = None, holding: Optional[Any] = None):
         super().__init__(parent)
-        self.setWindowTitle("Fechar posição / Vender ativo")
+        self.setWindowTitle("Vender ou fechar posição")
         self.setMinimumWidth(500)
         self.holding = holding or {}
         self._privacy = bool(getattr(getattr(parent, "theme", None), "privacy", False))
@@ -3667,9 +3702,9 @@ class PortugueseTaxDialog(QDialog):
             vals = [
                 "Dados ocultos" if privacy else row["name"],
                 "••" if privacy else row["country_code"],
-                "•••" if privacy else (row["acquisition_date"] or "Não indicada"),
+                "•••" if privacy else (table_date(row["acquisition_date"]) or "Não indicada"),
                 "Oculto" if privacy else row["status"],
-                "•••" if privacy else row["exempt_date"],
+                "•••" if privacy else table_date(row["exempt_date"]),
                 eur(row["tax_saved_if_held_eur"], privacy),
             ]
             for col, val in enumerate(vals):
@@ -3933,8 +3968,8 @@ class PortugueseTaxDialog(QDialog):
             gain = eur(row["net_gain_eur"], privacy) if row["net_gain_eur"] is not None else "Indisponível"
             values = [
                 "Dados ocultos" if privacy else row["name"],
-                "Dados ocultos" if privacy else row["acquisition_date"],
-                "Dados ocultos" if privacy else row["sale_date"],
+                "Dados ocultos" if privacy else table_date(row["acquisition_date"]),
+                "Dados ocultos" if privacy else table_date(row["sale_date"]),
                 eur(row["sale_value_eur"], privacy), gain,
                 "; ".join(row["issues"]) or row["provenance"],
             ]

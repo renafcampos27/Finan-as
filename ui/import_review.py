@@ -27,7 +27,7 @@ from PySide6.QtWidgets import (
 )
 
 from services.imports import ImportReviewBatch
-from utils.helpers import eur
+from utils.helpers import eur, table_date
 from utils.output_security import html_text, privacy_export_cell
 
 
@@ -305,7 +305,7 @@ class ImportReviewDialog(QDialog):
         source_row = entry.original.source_row
         return [
             "•••" if private else str(source_row),
-            privacy_export_cell(entry.original.date, "date", private),
+            privacy_export_cell(table_date(entry.original.date), "date", private),
             privacy_export_cell(entry.original.description, "description", private),
             eur(entry.original.amount, private),
             privacy_export_cell(

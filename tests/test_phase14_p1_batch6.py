@@ -258,8 +258,9 @@ def test_bug_transaction_empty_desc_rejected(qapp) -> None:
         mock_warning.assert_called_once()
         assert dialog.result() != QDialog.Accepted
 
-    # Now provide valid description
+    # Now provide valid description and choose the category
     dialog.desc.setText("Almoço de trabalho")
+    dialog.category.setCurrentIndex(0)
     with patch("PySide6.QtWidgets.QMessageBox.warning") as mock_warning:
         dialog.accept()
         mock_warning.assert_not_called()

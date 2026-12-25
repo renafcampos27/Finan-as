@@ -58,7 +58,7 @@ FORMS = {
     "Orçamento · Lazer": lambda r, w: dialogs.BudgetEditDialog("Lazer", 100.0, w),
     "Nova subscrição": lambda r, w: dialogs.SubscriptionDialog(r, w),
     "Novo investimento": lambda r, w: dialogs.HoldingDialog(w),
-    "Fechar posição / Vender ativo": lambda r, w: dialogs.ClosePositionDialog(w, HOLDING),
+    "Vender ou fechar posição": lambda r, w: dialogs.ClosePositionDialog(w, HOLDING),
     "Saldos de referência das contas": lambda r, w: dialogs.AccountBalanceDialog(r, w),
     "Nova dívida": lambda r, w: dialogs.LiabilityDialog(w),
     "Nova compra planeada": lambda r, w: dialogs.PlannedPurchaseDialog(w),

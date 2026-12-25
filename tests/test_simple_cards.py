@@ -5,7 +5,14 @@ from __future__ import annotations
 from types import SimpleNamespace
 
 import pytest
-from PySide6.QtWidgets import QApplication, QHBoxLayout, QLabel, QWidget
+from PySide6.QtCore import Qt
+from PySide6.QtWidgets import (
+    QApplication,
+    QHBoxLayout,
+    QLabel,
+    QVBoxLayout,
+    QWidget,
+)
 
 from ui.components.cards import MetricCard
 from ui.core.page import BasePage
@@ -96,4 +103,20 @@ def test_values_in_a_row_stay_at_the_same_height(app) -> None:
     app.processEvents()
     assert len({card.title_label.y() for card in cards}) == 1
     assert len({card.value_label.y() for card in cards}) == 1
+    host.close()
+
+
+def test_cards_do_not_take_the_free_height_of_the_page(app) -> None:
+    host = QWidget()
+    column = QVBoxLayout(host)
+    row = QHBoxLayout()
+    cards = [_card(), MetricCard("Ganho", "10 €", "14,6%", "#30D158", "↕")]
+    for card in cards:
+        row.addWidget(card)
+    column.addLayout(row)
+    column.addWidget(QWidget(), 0)
+    host.resize(700, 900)
+    host.show()
+    app.processEvents()
+    assert not column.itemAt(0).expandingDirections() & Qt.Orientation.Vertical
     host.close()

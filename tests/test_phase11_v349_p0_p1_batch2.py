@@ -178,6 +178,9 @@ def test_dialogs_reject_empty_name_without_closing(qapp, monkeypatch):
         balance_widget = getattr(dlg, "balance", None)
         if balance_widget is not None and hasattr(balance_widget, "setValue"):
             balance_widget.setValue(1000.0)
+        if isinstance(dlg, (ScheduledPaymentDialog, SubscriptionDialog)):
+            # The category is never chosen on the person's behalf.
+            dlg.category.setCurrentIndex(0)
         dlg.accept()
         assert dlg.result() == QDialog.Accepted, f"{type(dlg).__name__} failed to accept valid name"
 

@@ -44,6 +44,7 @@ from utils.helpers import (
     RED,
     eur,
     format_iso_date,
+    month_label,
     percent,
     safe_year_from_combo,
 )
@@ -72,15 +73,19 @@ class PanoramaPage(BasePage):
         self.expense_target.setRange(0, 100_000_000)
         self.expense_target.setDecimals(2)
         self.expense_target.setSuffix(" €")
+        self.expense_target.setMaximumWidth(150)
         self.save_target_btn = QPushButton("Guardar meta")
         self.save_target_btn.setObjectName("Primary")
         self.export_btn = QPushButton("Exportar relatório")
-        row.addWidget(QLabel("Mês"))
-        row.addWidget(self.month)
-        row.addWidget(QLabel("Ano"))
-        row.addWidget(self.year)
-        row.addWidget(QLabel("Meta de gastos"))
-        row.addWidget(self.expense_target)
+        for text, field in (
+            ("Mês", self.month),
+            ("Ano", self.year),
+            ("Meta de gastos", self.expense_target),
+        ):
+            label = QLabel(text)
+            label.setFixedHeight(40)  # Centred beside the 40 px fields.
+            row.addWidget(label)
+            row.addWidget(field)
         row.addWidget(self.save_target_btn)
         row.addWidget(self.export_btn)
         controls.v.addLayout(row)
@@ -472,7 +477,7 @@ class PanoramaPage(BasePage):
         gauge = ScoreGauge(lambda: self.app.theme, score)
         self.diagnostic.v.addWidget(gauge, alignment=Qt.AlignCenter)
         summary = QLabel(
-            f"{score_data.get('marker', '')} Score 2.0: <b>{score}/100 · "
+            f"{score_data.get('marker', '')} Score: <b>{score}/100 · "
             f"{score_data.get('grade', '—')} · {score_data.get('status', '')}</b> · "
             f"Confiança: <b>{score_confidence}% "
             f"({score_data.get('confidence_label', '')})</b> · "
@@ -609,7 +614,7 @@ class PanoramaPage(BasePage):
     def save_target(self) -> None:
         _s, _e, ym, _year, _month = self.selected_period()
         self.repo.set_month_target(ym, self.expense_target.value())
-        QMessageBox.information(self, APP_TITLE, f"Meta de gastos guardada para {ym}.")
+        QMessageBox.information(self, APP_TITLE, f"Meta de gastos guardada para {month_label(ym)}.")
         self.refresh()
 
     def export_html(self) -> None:

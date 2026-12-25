@@ -159,6 +159,7 @@ def test_scheduled_payment_dialog_rejects_zero_amount(qapp):
         assert dialog.result() != QDialog.Accepted
 
     dialog.amount.setValue(45.50)
+    dialog.category.setCurrentIndex(0)
     dialog.accept()
     assert dialog.result() == QDialog.Accepted
 
@@ -227,6 +228,7 @@ def test_subscription_dialog_rejects_zero_amount(qapp):
         assert dialog.result() != QDialog.Accepted
 
     dialog.amount.setValue(10.99)
+    dialog.category.setCurrentIndex(0)
     dialog.accept()
     assert dialog.result() == QDialog.Accepted
 

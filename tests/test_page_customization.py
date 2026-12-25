@@ -83,11 +83,13 @@ def test_every_base_page_can_hide_disable_restore_cards_and_reset_zoom(qapp):
     assert not page.second.updatesEnabled()
     assert page.should_compute_card(page.first)
     assert not page.should_compute_card(page.second)
-    assert (
-        page.reset_view_btn.toolTip()
-        == "Repor zoom, filtros e comparações fixadas desta página"
-    )
-    assert page.customize_cards_btn.isEnabled()
+    assert [action.text() for action in page.view_menu.actions()] == [
+        "Vista compacta",
+        "Repor filtros e zoom",
+        "Escolher cartões…",
+    ]
+    page.view_menu.aboutToShow.emit()
+    assert page.customize_cards_action.isVisible()
 
     page.chart.zoom_factor = 2.4
     page.chart.pan_offset = 120.0

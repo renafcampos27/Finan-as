@@ -353,7 +353,7 @@ def test_real_preview_requires_date_choice_then_imports_matching_result(
     assert "ambígua" in import_page.preview.item(0, 6).text()
     import_page.date_format.setCurrentIndex(import_page.date_format.findData("%d%m%y"))
     assert import_page.import_btn.isEnabled()
-    assert import_page.preview.item(0, 0).text() == "2026-02-01"
+    assert import_page.preview.item(0, 0).text() == "01/02/2026"
     import_page.import_rows()
     assert service.repo.q("SELECT date FROM transactions")[0]["date"] == "2026-02-01"
 

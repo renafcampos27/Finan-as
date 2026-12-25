@@ -20,6 +20,7 @@ from typing import TYPE_CHECKING, Any
 from utils.app_logging import log_exception
 from utils.helpers import APP_TITLE
 from utils.qt_runtime import configure_qt_runtime, is_qt_valid
+from .theme import readable_ink
 from .responsive import ResponsivePolicy
 from .read_scope import settings_read_scope, read_setting, invalidate_setting_read
 
@@ -29,7 +30,8 @@ if TYPE_CHECKING:
     from main import LiquidFinanceApp
 
 try:
-    from PySide6.QtCore import QDate, Qt, QTimer
+    from PySide6.QtCore import QDate, QPoint, Qt, QTimer
+    from PySide6.QtGui import QColor
     from PySide6.QtWidgets import (
         QAbstractItemView,
         QAbstractButton,
@@ -41,6 +43,7 @@ try:
         QGridLayout,
         QLabel,
         QLineEdit,
+        QMenu,
         QMessageBox,
         QPushButton,
         QSizePolicy,
@@ -159,29 +162,31 @@ class BasePage(QWidget):
         names.addWidget(self.data_updated_label)
         self._data_updated_at: datetime | None = None
         self.header.addLayout(names, 1)
-        self.density_btn = QPushButton()
-        self.density_btn.setObjectName("Secondary")
-        self.density_btn.setAccessibleName("Densidade visual da página")
-        self.density_btn.setToolTip(
-            "Alternar entre espaçamento confortável e compacto nesta página"
+        self.view_btn = QPushButton("⚙️ Vista ▾")
+        self.view_btn.setObjectName("Secondary")
+        self.view_btn.setAccessibleName("Opções de vista da página")
+        self.view_btn.setToolTip("Espaçamento, filtros e cartões desta página")
+        self.view_menu = QMenu(self.view_btn)
+        self.density_action = self.view_menu.addAction(
+            "Vista compacta", self.toggle_page_density
         )
-        self.density_btn.clicked.connect(self.toggle_page_density)
-        self.header.addWidget(self.density_btn)
-        self._update_density_button()
-        self.reset_view_btn = QPushButton("↺ Repor")
-        self.reset_view_btn.setObjectName("Secondary")
-        self.reset_view_btn.setToolTip(
-            "Repor zoom, filtros e comparações fixadas desta página"
+        self.density_action.setCheckable(True)
+        self._update_density_action()
+        self.reset_view_action = self.view_menu.addAction(
+            "Repor filtros e zoom", self.reset_page_view
         )
-        self.reset_view_btn.clicked.connect(self.reset_page_view)
-        self.header.addWidget(self.reset_view_btn)
-        self.customize_cards_btn = QPushButton("🧩 Cards")
-        self.customize_cards_btn.setObjectName("Secondary")
-        self.customize_cards_btn.setToolTip(
-            "Mostrar, esconder ou desativar cards desta página"
+        self.customize_cards_action = self.view_menu.addAction(
+            "Escolher cartões…", self.open_card_customization
         )
-        self.customize_cards_btn.clicked.connect(self.open_card_customization)
-        self.header.addWidget(self.customize_cards_btn)
+        self.view_menu.aboutToShow.connect(
+            lambda: self.customize_cards_action.setVisible(bool(self.page_cards()))
+        )
+        self.view_btn.clicked.connect(
+            lambda _checked=False: self.view_menu.exec(
+                self.view_btn.mapToGlobal(QPoint(0, self.view_btn.height() + 4))
+            )
+        )
+        self.header.addWidget(self.view_btn)
         root.addLayout(self.header, 0)
         self.workspace_host = QWidget()
         self.workspace_host.setObjectName("WorkspaceHost")
@@ -721,6 +726,10 @@ class BasePage(QWidget):
                 resolved_max, int(resolved_min * 0.85), max(0, spacing)
             )
             columns = columns + 1 if tight > columns else (columns + 2) // 2
+        # Never leave empty columns beside the cards of a short list.
+        columns = max(1, min(columns, len(positioned)))
+        for column in range(columns, layout.columnCount()):
+            layout.setColumnStretch(column, 0)
         for _row, _column, widget, _alignment in positioned:
             layout.removeWidget(widget)
         for index, (_row, _column, widget, alignment) in enumerate(positioned):
@@ -761,6 +770,34 @@ class BasePage(QWidget):
 
     def refresh(self) -> None:
         pass
+
+    def add_empty_state(
+        self,
+        card: Any,
+        table: QWidget,
+        icon: str,
+        title: str,
+        subtitle: str,
+        action: str,
+        callback: Any,
+    ) -> Any:
+        """Prepare what to show in place of a table that has nothing yet."""
+        from ui.components.cards import EmptyStateWidget
+
+        empty = EmptyStateWidget(icon, title, subtitle, action, callback, card)
+        empty.hide()
+        card.v.insertWidget(card.v.indexOf(table), empty)
+        return empty
+
+    @staticmethod
+    def show_empty_state(empty: QWidget, table: QWidget, nothing: bool) -> None:
+        empty.setVisible(bool(nothing))
+        table.setVisible(not nothing)
+
+    def ink(self, color: str) -> QColor:
+        """Return an accent that stays readable as text in the current theme."""
+        dark = bool(getattr(getattr(self.app, "theme", None), "dark", False))
+        return QColor(readable_ink(color, dark))
 
     def enable_with_selection(self, table: QAbstractItemView, *buttons: QPushButton) -> None:
         """Turn on the buttons that act on a row only while there is one."""
@@ -804,12 +841,8 @@ class BasePage(QWidget):
     def _view_state_setting_key(self) -> str:
         return f"page_view_state:{self.__class__.__name__}"
 
-    def _update_density_button(self) -> None:
-        compact = self.page_density == "compact"
-        self.density_btn.setText("\u25a6 Compacta" if compact else "\u25a6 Confortável")
-        self.density_btn.setToolTip(
-            "Mudar para vista confortável" if compact else "Mudar para vista compacta"
-        )
+    def _update_density_action(self) -> None:
+        self.density_action.setChecked(self.page_density == "compact")
 
     def toggle_page_density(self) -> None:
         self.set_page_density(
@@ -821,7 +854,7 @@ class BasePage(QWidget):
         self.page_density = selected
         if persist:
             self.repo.set_setting(self._density_setting_key(), selected)
-        self._update_density_button()
+        self._update_density_action()
         self.apply_page_density()
         self._schedule_responsive_reflow()
         sync = getattr(self.app, "sync_content_size", None)
@@ -1276,8 +1309,8 @@ class BasePage(QWidget):
         if not cards:
             QMessageBox.information(
                 self,
-                "Personalizar cards",
-                "Esta página não tem cards configuráveis.",
+                "Escolher cartões",
+                "Esta página não tem cartões para escolher.",
             )
             return
         entries = [

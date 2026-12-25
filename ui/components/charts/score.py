@@ -46,18 +46,19 @@ class ScoreGauge(QWidget):
         cx, cy = w / 2.0, h / 2.0 + 6.0
         arc_rect = QRectF(cx - side / 2.0, cy - side / 2.0, side, side)
 
+        # Same words and limits as services.financial_health, shown beside it.
         score_clamped = max(0.0, min(100.0, float(self.score)))
         if score_clamped >= 80.0:
             sem_col = _chart_positive(theme)
-            status_text = "Excelente"
-        elif score_clamped >= 50.0:
+            status_text = "Forte"
+        elif score_clamped >= 40.0:
             sem_col = QColor(
                 getattr(theme, "warning", "#F59E0B" if theme.dark else "#D97706")
             )
-            status_text = "Equilibrado"
+            status_text = "Estável" if score_clamped >= 60.0 else "Atenção"
         else:
             sem_col = _chart_negative(theme)
-            status_text = "Atenção"
+            status_text = "Crítico"
 
         painter.save()
         painter.setRenderHint(QPainter.Antialiasing, True)

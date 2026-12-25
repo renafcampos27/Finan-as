@@ -473,6 +473,7 @@ def test_bugplan01_planning_page_next_due_filter(qapp) -> None:
     page.summary.setContentsMargins(0, 0, 0, 0)
     page.summary.setSpacing(8)
     page.table = QTableWidget(0, 7)
+    page.empty_state = MagicMock()
     page.scenarios = MagicMock()
     page.scenarios.v = QVBoxLayout()
     page.clear = staticmethod(lambda layout: None)

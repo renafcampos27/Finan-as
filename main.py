@@ -1018,7 +1018,9 @@ class LiquidFinanceApp(QMainWindow):
         title: str = "",
         tone: str = "info",
         anchor_widget=None,
+        page: str = "",
     ) -> None:
+        """Show a notice; with ``page`` it leaves together with that page."""
         from ui.components.animations import ToastNotification
 
         toast = ToastNotification(
@@ -1031,6 +1033,7 @@ class LiquidFinanceApp(QMainWindow):
             anchor_widget=anchor_widget,
             theme=self.theme,
         )
+        toast.setProperty("noticePage", page)
         toast.show_toast()
 
     def show_dashboard_notice(
@@ -1044,26 +1047,19 @@ class LiquidFinanceApp(QMainWindow):
     ) -> None:
         if getattr(self, "_current_page_key", "") not in {"", "dashboard"}:
             return  # The data arrived after the user opened another page.
-        dashboard = getattr(self, "pages", {}).get("dashboard")
-        anchor = getattr(dashboard, "config_btn", None)
         self.show_toast(
-            message,
-            icon,
-            duration_ms,
-            title=title,
-            tone=tone,
-            anchor_widget=anchor,
+            message, icon, duration_ms, title=title, tone=tone, page="dashboard"
         )
 
     def _dismiss_dashboard_notices(self) -> None:
-        """Dashboard notices would cover the action buttons of other pages."""
+        """Dashboard notices say nothing about the other pages."""
         from ui.components.animations import ToastNotification
 
         root = getattr(self, "root", None)
         if root is None:
             return
         for toast in ToastNotification._visible_group(root):
-            if toast.anchor_widget is not None:
+            if toast.property("noticePage") == "dashboard":
                 toast.dismiss()
 
     def play_click(self):

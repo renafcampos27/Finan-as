@@ -54,7 +54,7 @@ class DynamicAnalysisPage(BasePage):
         super().__init__(
             app,
             "Análise dinâmica",
-            "Filtros tipo Excel, agrupamentos e drill-down por categoria, subcategoria, comerciante ou forma de pagamento",
+            "Agrupa e filtra por categoria, comerciante ou forma de pagamento",
         )
         filters = GlassCard(strong=True)
         self.filters_card = filters

@@ -1464,7 +1464,7 @@ def test_toast_notifications_stack_without_overlap(qapp):
     second.show_toast()
     qapp.processEvents()
 
-    assert second.y() >= first.y() + first.height()
+    assert second.y() + second.height() <= first.y()  # newer notices go above
     assert first.x() + first.width() == second.x() + second.width()
     assert first.x() >= 0
     assert second.x() >= 0

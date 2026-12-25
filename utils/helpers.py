@@ -212,6 +212,14 @@ def decimal_comma(value: Any, digits: int = 1, *, sign: bool = False) -> str:
     return f"{float(value or 0):{'+' if sign else ''}.{digits}f}".replace(".", ",")
 
 
+def file_size(size: Any) -> str:
+    """Return a file size with the Portuguese decimal comma."""
+    kilobytes = safe_float(size) / 1024.0
+    if kilobytes < 1024:
+        return f"{decimal_comma(kilobytes, 0)} KB"
+    return f"{decimal_comma(kilobytes / 1024.0)} MB"
+
+
 def percent(value: float, privacy: bool = False) -> str:
     if privacy:
         return "•••%"
@@ -285,6 +293,23 @@ def format_period_variation(
 
 def iso(day: date) -> str:
     return day.isoformat()
+
+
+def month_label(ym: Any) -> str:
+    """Return ``2026-12`` as ``Dezembro 2026``, the app's only month format."""
+    text = str(ym or "").strip()
+    try:
+        year, month = int(text[:4]), int(text[5:7])
+        if text[4] != "-" or not 1 <= month <= 12:
+            return text
+    except (ValueError, IndexError):
+        return text
+    return f"{PT_MONTHS[month - 1].capitalize()} {year}"
+
+
+def table_date(value: Any) -> str:
+    """Return a date for a table cell, keeping any other text as it is."""
+    return format_iso_date(value, str(value or ""))
 
 
 def format_iso_date(value: Any, fallback: str = "—") -> str:

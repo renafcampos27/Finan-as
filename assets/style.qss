@@ -13,7 +13,7 @@
             font-size: @fs_xs@;
             font-weight: 650;
         }
-        QLabel#PageDataFreshness[state="fresh"] { color: @success@; }
+        QLabel#PageDataFreshness[state="fresh"] { color: @muted@; }
         QLabel#PageDataFreshness[state="loading"] { color: @primary@; }
         QLabel#PageDataFreshness[state="stale"] { color: @warning@; }
         QLabel#SectionTitle { font-size: @fs_xl@; font-weight: 800; }
@@ -719,14 +719,16 @@
             background: @input@;
             color: @input_text@;
             border: 1.2px solid @input_border@;
-            border-radius: 14px;
-            padding: 10px 13px;
-            min-height: 40px;
+            border-radius: 12px;
+            padding: 8px 13px;
+            min-height: 22px;
             font-size: 14px;
             font-weight: 560;
             selection-background-color: @primary@;
             selection-color: white;
         }
+        QTextEdit { min-height: 40px; }
+        QDoubleSpinBox, QSpinBox { padding: 6px 13px; }
         QLineEdit:disabled, QComboBox:disabled, QDateEdit:disabled, QDoubleSpinBox:disabled, QSpinBox:disabled, QTextEdit:disabled {
             background: rgba(255,255,255,0.42);
             color: rgba(15,23,42,0.56);
@@ -744,7 +746,7 @@
             color: @combo_text@;
             border-color: @combo_border@;
             padding-left: 13px;
-            padding-right: 48px;
+            padding-right: 40px;
             min-width: 132px;
         }
         QComboBox#BudgetBucketSelector {
@@ -758,10 +760,10 @@
         QComboBox::drop-down {
             subcontrol-origin: border;
             subcontrol-position: top right;
-            width: 44px;
+            width: 36px;
             border-left: 1px solid @input_border@;
-            border-top-right-radius: 14px;
-            border-bottom-right-radius: 14px;
+            border-top-right-radius: 12px;
+            border-bottom-right-radius: 12px;
             background: rgba(@primary_rgb@,0.16);
         }
         QComboBox#BudgetBucketSelector::drop-down {
@@ -838,14 +840,14 @@
             background: @primary@;
             border: 5px solid @check_surface@;
         }
-        QDateEdit { padding-right: 48px; min-width: 132px; }
+        QDateEdit { padding-right: 40px; min-width: 132px; }
         QDateEdit::drop-down {
             subcontrol-origin: border;
             subcontrol-position: top right;
-            width: 44px;
+            width: 36px;
             border-left: 1px solid @input_border@;
-            border-top-right-radius: 14px;
-            border-bottom-right-radius: 14px;
+            border-top-right-radius: 12px;
+            border-bottom-right-radius: 12px;
             background: rgba(@primary_rgb@,0.16);
         }
         QDateEdit::down-arrow {
@@ -855,26 +857,26 @@
         }
         QSpinBox, QDoubleSpinBox {
             padding-left: 13px;
-            padding-right: 48px;
+            padding-right: 40px;
             min-width: 94px;
         }
         QSpinBox::up-button, QDoubleSpinBox::up-button {
             subcontrol-origin: border;
             subcontrol-position: top right;
-            width: 42px;
-            height: 20px;
+            width: 34px;
+            height: 18px;
             border-left: 1px solid @input_border@;
             border-bottom: 1px solid @input_border@;
-            border-top-right-radius: 14px;
+            border-top-right-radius: 12px;
             background: rgba(@primary_rgb@,0.18);
         }
         QSpinBox::down-button, QDoubleSpinBox::down-button {
             subcontrol-origin: border;
             subcontrol-position: bottom right;
-            width: 42px;
-            height: 20px;
+            width: 34px;
+            height: 18px;
             border-left: 1px solid @input_border@;
-            border-bottom-right-radius: 14px;
+            border-bottom-right-radius: 12px;
             background: rgba(@primary_rgb@,0.18);
         }
         QSpinBox::up-button:pressed, QSpinBox::down-button:pressed, QDoubleSpinBox::up-button:pressed, QDoubleSpinBox::down-button:pressed {

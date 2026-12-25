@@ -12,7 +12,6 @@ configure_qt_runtime()
 
 try:
     from PySide6.QtCore import Qt
-    from PySide6.QtGui import QColor
     from PySide6.QtWidgets import (
         QAbstractItemView,
         QDialog,
@@ -35,6 +34,7 @@ from ui.core.smart_table import SmartTableWidgetItem as QTableWidgetItem
 from ui.dialogs import PlannedPurchaseDialog
 from utils.config import parse_date
 from utils.helpers import (
+    table_date,
     APP_TITLE,
     BLUE,
     GREEN,
@@ -59,7 +59,7 @@ class PlanningPage(BasePage):
         top.setContentsMargins(0, 0, 0, 0)
         top.setSpacing(6)
         self.add_btn = QPushButton("+ Nova compra")
-        self.add_btn.setObjectName("CardAction")
+        self.add_btn.setObjectName("Primary")
         self.edit_btn = QPushButton("Editar")
         self.delete_btn = QPushButton("Eliminar")
         self.delete_btn.setObjectName("Danger")
@@ -69,8 +69,8 @@ class PlanningPage(BasePage):
         )
         top.addStretch()
         top.addWidget(self.bought_btn)
-        top.addWidget(self.delete_btn)
         top.addWidget(self.edit_btn)
+        top.addWidget(self.delete_btn)
         top.addWidget(self.add_btn)
         self.summary = QGridLayout()
         self.summary.setContentsMargins(0, 0, 0, 0)
@@ -91,6 +91,15 @@ class PlanningPage(BasePage):
         self.scenarios = GlassCard("Cenários rápidos", strong=True)
         card = GlassCard("Compras planeadas", strong=True)
         card.v.addWidget(self.table)
+        self.empty_state = self.add_empty_state(
+            card,
+            self.table,
+            "🛍️",
+            "Ainda não tens compras planeadas",
+            "Junta aqui o que queres comprar e vê quanto falta poupar.",
+            "+ Nova compra",
+            self.add_purchase,
+        )
         self.body.addLayout(top)
         self.body.addLayout(self.summary)
         self.body.addWidget(card)
@@ -167,6 +176,7 @@ class PlanningPage(BasePage):
         self.reflow_responsive_grid(self.summary)
 
         self.table.setRowCount(len(rows))
+        self.show_empty_state(self.empty_state, self.table, not rows)
         for row_index, row in enumerate(rows):
             target = safe_float(row["target_amount"])
             saved = safe_float(row["saved_amount"])
@@ -177,7 +187,7 @@ class PlanningPage(BasePage):
                 eur(target, self.app.theme.privacy),
                 eur(saved, self.app.theme.privacy),
                 percent(progress),
-                row["desired_date"],
+                table_date(row["desired_date"]),
                 row["priority"],
             ]
             for column, value in enumerate(values):
@@ -186,7 +196,7 @@ class PlanningPage(BasePage):
                     item.setTextAlignment(Qt.AlignRight | Qt.AlignVCenter)
                 if column == 6:
                     item.setForeground(
-                        QColor(
+                        self.ink(
                             RED
                             if value == "Alta"
                             else ORANGE
@@ -197,7 +207,9 @@ class PlanningPage(BasePage):
                 if column == 5:
                     # BUG-PLAN-01: ISO dates sort lexicographically, i.e.
                     # chronologically, instead of by locale-dependent text.
-                    item.setData(Qt.InitialSortOrderRole, str(value))
+                    item.setData(
+                        Qt.InitialSortOrderRole, str(row["desired_date"] or "")
+                    )
                 if column == 6:
                     # BUG-PLAN-01: alphabetical order puts "Baixa" before
                     # "Média"; expose a numeric weight for correct sorting.

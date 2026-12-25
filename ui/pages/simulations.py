@@ -5,7 +5,6 @@ from dataclasses import replace
 from typing import TYPE_CHECKING, Any
 
 from PySide6.QtCore import QTimer, Qt
-from PySide6.QtGui import QColor
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QButtonGroup,
@@ -152,7 +151,7 @@ class HabitSimulationsPage(BasePage):
         self.fire_view_btn.setCheckable(True)
         self.fire_view_btn.setProperty("viewKey", "fire")
         self.fire_view_btn.setObjectName("Secondary")
-        self.crisis_view_btn = QPushButton("⚡ Backtest de Crises")
+        self.crisis_view_btn = QPushButton("⚡ Crises passadas")
         self.crisis_view_btn.setCheckable(True)
         self.crisis_view_btn.setProperty("viewKey", "crisis")
         self.crisis_view_btn.setObjectName("Secondary")
@@ -789,7 +788,7 @@ class HabitSimulationsPage(BasePage):
         # Crisis Backtester & Dry Powder Ladder Card
         # -------------------------------------------------------------
         self.crisis_card = GlassCard(
-            "⚡ Backtest de Crises Históricas & Escada de Liquidez (Crisis Alpha)",
+            "⚡ Investir em crises passadas",
             strong=True,
             accent="#FF3B30",
         )
@@ -1292,10 +1291,10 @@ class HabitSimulationsPage(BasePage):
                     item.setTextAlignment(Qt.AlignRight | Qt.AlignVCenter)
                 if col_i == 3:
                     item.setForeground(
-                        QColor(GREEN if res.net_profit_pct >= best_profit - 0.05 else BLUE)
+                        self.ink(GREEN if res.net_profit_pct >= best_profit - 0.05 else BLUE)
                     )
                 elif col_i == 4:
-                    item.setForeground(QColor(RED))
+                    item.setForeground(self.ink(RED))
                 self.crisis_table.setItem(row_i, col_i, item)
             self.crisis_table.setRowHeight(row_i, 36)
 
@@ -2193,11 +2192,11 @@ class HabitSimulationsPage(BasePage):
                     item.setTextAlignment(Qt.AlignRight | Qt.AlignVCenter)
                 if column == 1:
                     item.setForeground(
-                        QColor("#D92D20" if not self.app.theme.dark else "#FF6961")
+                        self.ink("#D92D20" if not self.app.theme.dark else "#FF6961")
                     )
                 elif column in (4, 5, 6):
                     item.setForeground(
-                        QColor("#16803A" if not self.app.theme.dark else "#30D158")
+                        self.ink("#16803A" if not self.app.theme.dark else "#30D158")
                     )
                 self.results_table.setItem(row_index, column, item)
             self.results_table.setRowHeight(row_index, 42)

@@ -23,7 +23,6 @@ configure_qt_runtime()
 
 try:
     from PySide6.QtCore import QDate, Qt
-    from PySide6.QtGui import QColor
     from PySide6.QtWidgets import (
         QComboBox,
         QDateEdit,
@@ -102,6 +101,7 @@ from utils.helpers import (
     eur,
     format_period_variation,
     format_iso_date,
+    month_label,
     percent,
     rolling_month_window,
     safe_float,
@@ -129,15 +129,15 @@ class MonthlyReviewPage(BasePage):
         self.year = QComboBox()
         self.year.addItems([str(y) for y in self.repo.available_years()])
         self.month = QComboBox()
-        self.month.addItems([f"{i:02d} — {PT_MONTHS[i - 1]}" for i in range(1, 13)])
+        self.month.addItems([name.capitalize() for name in PT_MONTHS])
         self.month.setCurrentIndex(date.today().month - 1)
         self.gen = QPushButton("Rever mês")
         self.gen.setObjectName("CardAction")
         self.export_pdf = QPushButton("Exportar PDF")
-        top.addWidget(QLabel("Ano"))
-        top.addWidget(self.year)
         top.addWidget(QLabel("Mês"))
         top.addWidget(self.month)
+        top.addWidget(QLabel("Ano"))
+        top.addWidget(self.year)
         top.addStretch()
         top.addWidget(self.gen)
         top.addWidget(self.export_pdf)
@@ -213,7 +213,7 @@ class MonthlyReviewPage(BasePage):
             self.cards.addWidget(MetricCard(*m), 0, i)
         self.reflow_responsive_grid(self.cards)
         lines = []
-        lines.append(f"REVISÃO DE {ym}\n")
+        lines.append(f"REVISÃO DE {month_label(ym).upper()}\n")
         lines.append(ProductReviewService(self.repo).period_summary_text(
             data["start"], data["end"], privacy=self.app.theme.privacy
         ) + "\n")
@@ -316,7 +316,7 @@ class ScoreDetailsPage(BasePage):
     def __init__(self, app: "LiquidFinanceApp"):
         super().__init__(
             app,
-            "Score Financeiro 2.0",
+            "Score financeiro",
             "Nota explicável, confiança dos dados, evolução e ações prioritárias",
         )
         self._data: dict = {}
@@ -326,12 +326,12 @@ class ScoreDetailsPage(BasePage):
         self.year = QComboBox()
         self.year.addItems([str(y) for y in self.repo.available_years()])
         self.month = QComboBox()
-        self.month.addItems([f"{i:02d} — {PT_MONTHS[i - 1]}" for i in range(1, 13)])
+        self.month.addItems([name.capitalize() for name in PT_MONTHS])
         self.month.setCurrentIndex(date.today().month - 1)
-        top.addWidget(QLabel("Ano"))
-        top.addWidget(self.year)
         top.addWidget(QLabel("Mês"))
         top.addWidget(self.month)
+        top.addWidget(QLabel("Ano"))
+        top.addWidget(self.year)
         top.addStretch()
 
         self.summary = QGridLayout()
@@ -354,7 +354,7 @@ class ScoreDetailsPage(BasePage):
         self.breakdown = ScoreBreakdownChart(lambda: self.app.theme)
         self.breakdown.configure_details(
             lambda _item: {
-                "title": "Componente do Score Financeiro 2.0",
+                "title": "Componente do score financeiro",
                 "explanation": (
                     "Mostra a pontuação, o peso e o estado do componente "
                     "selecionado no mês em análise."
@@ -372,7 +372,7 @@ class ScoreDetailsPage(BasePage):
         self.trend = ScoreTrendChart(lambda: self.app.theme)
         self.trend.configure_details(
             lambda _item: {
-                "title": "Evolução do Score Financeiro 2.0",
+                "title": "Evolução do score financeiro",
                 "explanation": (
                     "Cada ponto é recalculado apenas com os dados disponíveis "
                     "até ao final do respetivo mês."
@@ -654,7 +654,7 @@ class ScoreDetailsPage(BasePage):
                     item.setTextAlignment(Qt.AlignRight | Qt.AlignVCenter)
                 if c in (1, 2, 5):
                     item.setForeground(
-                        QColor(self._tone_colour(str(row.get("tone") or "neutral")))
+                        self.ink(self._tone_colour(str(row.get("tone") or "neutral")))
                     )
                 self.table.setItem(r, c, item)
         self._fill_actions(data)
@@ -669,7 +669,7 @@ class PdfReportsPage(BasePage):
         self.year.addItems([str(y) for y in self.repo.available_years()])
         self.month = QComboBox()
         self.month.addItem("Ano completo")
-        self.month.addItems([f"{i:02d} — {PT_MONTHS[i - 1]}" for i in range(1, 13)])
+        self.month.addItems([name.capitalize() for name in PT_MONTHS])
         self.export = QPushButton("Exportar PDF")
         self.export.setObjectName("CardAction")
         top.addWidget(QLabel("Ano"))
@@ -706,7 +706,7 @@ class PdfReportsPage(BasePage):
         else:
             m = self.month.currentIndex()
             start, end, ym = self.repo.month_period(y, m)
-            title = f"Relatório mensal {ym}"
+            title = f"Relatório mensal · {month_label(ym)}"
             period_key = ym
         totals = self.repo.totals_for_payment_period(start, end)
         cats = self.repo.top_categories_payment_period(start, end)
@@ -781,7 +781,7 @@ class PdfReportsPage(BasePage):
             ) or (
                 "<tr><td colspan='7'>Sem detalhe histórico da carteira.</td></tr>"
                 if investment_available
-                else "<tr><td colspan='7'>Sem snapshot histórico para este ano.</td></tr>"
+                else "<tr><td colspan='7'>Sem registos dos investimentos neste ano.</td></tr>"
             )
             supplier_rows = (
                 "".join(
@@ -1094,16 +1094,21 @@ class HealthPage(BasePage):
             if bool(snapshot.get("database_verified"))
             else "verificação da base por confirmar"
         )
+        issues = [
+            f"{_private_count(count, self.app.theme.privacy)} {label}"
+            for key, label in (
+                ("invalid", "com erros"),
+                ("category_inconsistencies", "com categoria errada"),
+                ("generic", "em categorias genéricas"),
+                ("duplicate_candidates", "possíveis duplicados"),
+                ("attachments_unverified", "anexos por verificar"),
+            )
+            if (count := int(snapshot.get(key, 0) or 0))
+        ]
+        to_review = f"<br>⚠️ A rever: {' · '.join(issues)}" if issues else ""
         self.data_health_details.setText(
             f"🗃️ {_private_count(int(snapshot.get('transactions', 0) or 0), self.app.theme.privacy)} movimentos · "
-            f"{database_label} · estrutura "
-            f"{int(snapshot.get('schema_version', 0) or 0)}/"
-            f"{int(snapshot.get('supported_schema_version', 0) or 0)}.<br>"
-            f"⚠️ {_private_count(int(snapshot.get('invalid', 0) or 0), self.app.theme.privacy)} inválidos · "
-            f"{_private_count(int(snapshot.get('category_inconsistencies', 0) or 0), self.app.theme.privacy)} categoria(s) incompatível(eis) · "
-            f"{_private_count(int(snapshot.get('generic', 0) or 0), self.app.theme.privacy)} genéricos · "
-            f"{_private_count(int(snapshot.get('duplicate_candidates', 0) or 0), self.app.theme.privacy)} duplicados candidatos · "
-            f"{_private_count(int(snapshot.get('attachments_unverified', 0) or 0), self.app.theme.privacy)} anexos sem assinatura completa."
+            f"{database_label}{to_review}"
         )
         candidate_total = sum(
             int(self._demo_review.get(key, 0) or 0)
@@ -1251,7 +1256,7 @@ class HealthPage(BasePage):
         for i, m in enumerate(
             [
                 (
-                    "Score Financeiro 2.0",
+                    "Score financeiro",
                     f"{score:.0f}/100 · {score_data.get('grade', '—')}",
                     f"{score_data.get('marker', '')} {score_data.get('status', '')}",
                     score_color,
@@ -1293,7 +1298,7 @@ class HealthPage(BasePage):
             msgs.append(
                 (
                     "Aumentar poupança",
-                    "A taxa média de poupança usada pelo Score 2.0 está baixa.",
+                    "A taxa média de poupança usada pelo score está baixa.",
                     ORANGE,
                 )
             )
@@ -1356,7 +1361,7 @@ class HealthPage(BasePage):
             (
                 "Rendimento médio",
                 eur(average_income, self.app.theme.privacy),
-                "base do Score 2.0",
+                "base do score",
             ),
             (
                 "Despesa média",
@@ -2008,7 +2013,7 @@ class ReportsPage(BasePage):
             for column, value in enumerate(values):
                 item = QTableWidgetItem(str(value))
                 if column == 0:
-                    item.setForeground(QColor(color))
+                    item.setForeground(self.ink(color))
                 if column == 4:
                     item.setTextAlignment(Qt.AlignRight | Qt.AlignVCenter)
                 self.anomaly_table.setItem(row, column, item)
@@ -2072,7 +2077,7 @@ class ReportsPage(BasePage):
             self.forecast_causes_month.clear()
             for row in forecast_rows:
                 month = str(row.get("month") or "")
-                self.forecast_causes_month.addItem(month, month)
+                self.forecast_causes_month.addItem(month_label(month), month)
             selected_index = self.forecast_causes_month.findData(previous_month)
             if selected_index < 0 and forecast_rows:
                 worst = max(

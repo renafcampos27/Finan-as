@@ -20,7 +20,6 @@ configure_qt_runtime()
 
 try:
     from PySide6.QtCore import Qt
-    from PySide6.QtGui import QColor
     from PySide6.QtWidgets import (
         QCheckBox,
         QComboBox,
@@ -58,6 +57,7 @@ from utils.helpers import (
     add_months,
     eur,
     format_iso_date,
+    table_date,
     row_get,
     safe_float,
 )
@@ -65,7 +65,7 @@ from ui.core.page import BasePage
 from ui.core.form_accessibility import bind_field
 from ui.core.smart_table import SmartTableWidgetItem as QTableWidgetItem
 from ui.core.widgets import EuroSpinBox, busy_cursor
-from ui.components.cards import GlassCard, MetricCard
+from ui.components.cards import EmptyStateWidget, GlassCard, MetricCard
 from ui.components.charts import CompoundInterestChart, DonutChart
 from services.finance_math import (
     effective_annual_to_periodic_rate,
@@ -103,7 +103,7 @@ class SplitsPage(BasePage):
         editor_card = GlassCard("Divisão do Movimento", strong=True)
 
         top_layout = QHBoxLayout()
-        top_layout.addWidget(QLabel("Seleciona o movimento a dividir:"))
+        top_layout.addWidget(QLabel("Movimento a dividir"))
         self.tx = QComboBox()
         self.tx.setMinimumWidth(400)
         self.tx.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
@@ -111,7 +111,9 @@ class SplitsPage(BasePage):
         top_layout.addWidget(self.tx)
         top_layout.addStretch()
 
-        main_layout = QHBoxLayout()
+        self.split_body = QWidget()
+        main_layout = QHBoxLayout(self.split_body)
+        main_layout.setContentsMargins(0, 0, 0, 0)
 
         # Donut Chart
         chart_container = QVBoxLayout()
@@ -184,7 +186,8 @@ class SplitsPage(BasePage):
 
         editor_card.v.addLayout(top_layout)
         editor_card.v.addSpacing(16)
-        editor_card.v.addLayout(main_layout)
+        editor_card.v.addWidget(self.split_body)
+        self.split_body.hide()
         self.body.addWidget(editor_card)
 
         # Existing splits table
@@ -228,7 +231,7 @@ class SplitsPage(BasePage):
         self.tx.clear()
 
         txs = self.repo.transactions_filtered(kind="Despesas", limit=None)
-        self.tx.addItem("— Não selecionado", "")
+        self.tx.addItem("Escolhe um movimento", "")
         selected_index = 0
         for tx in txs:
             tx = dict(tx)
@@ -237,7 +240,7 @@ class SplitsPage(BasePage):
             splits = self.repo.transaction_splits(tx["id"])
             amt = abs(safe_float(tx.get("amount", 0)))
             desc = tx.get("description", "")
-            dt = tx.get("date", "")
+            dt = table_date(tx.get("date", ""))
             label = f"{dt} | {desc} | {eur(amt, self._privacy)}"
             if splits:
                 label = "[Dividido] " + label
@@ -407,17 +410,18 @@ class SplitsPage(BasePage):
         diff = base - allocated
 
         if diff < -0.01:
-            self.total_diff_label.setStyleSheet(f"color: {RED}; font-weight: bold;")
+            self.total_diff_label.setStyleSheet(f"color: {self.ink(RED).name()}; font-weight: bold;")
         elif diff > 0.01:
-            self.total_diff_label.setStyleSheet(f"color: {ORANGE}; font-weight: bold;")
+            self.total_diff_label.setStyleSheet(f"color: {self.ink(ORANGE).name()}; font-weight: bold;")
         else:
-            self.total_diff_label.setStyleSheet(f"color: {GREEN}; font-weight: bold;")
+            self.total_diff_label.setStyleSheet(f"color: {self.ink(GREEN).name()}; font-weight: bold;")
 
         diff_str = f"{diff:,.2f} €".replace(",", "X").replace(".", ",").replace("X", " ")
         self.total_diff_label.setText(
             f"Por atribuir: {diff_str}"
         )
         self.donut_label.setText(f"Total:\n{eur(base, self._privacy)}")
+        self._show_split_rows(base > 0)
 
         slices = []
         colors = ["#3B82F6", "#10B981", "#F59E0B", "#EF4444", "#8B5CF6", "#EC4899"]
@@ -433,6 +437,22 @@ class SplitsPage(BasePage):
             slices.append(("Por atribuir", diff, "#94A3B8"))
 
         self.donut.set_data(slices)
+
+    def _show_split_rows(self, chosen: bool) -> None:
+        """Show the used rows plus one free row, once there is a movement."""
+        self.split_body.setVisible(chosen)
+        self.apply_btn.setEnabled(chosen)
+        used = max(
+            (
+                index
+                for index, row in enumerate(self._split_rows)
+                if row["category"].currentText() != "—" or row["value"].value() > 0
+            ),
+            default=-1,
+        )
+        for index, row in enumerate(self._split_rows):
+            for field in (row["category"], row["percent"], row["value"]):
+                field.setVisible(index <= max(1, used + 1))
 
     def _split_detail_payload(self, item: dict) -> dict:
         category = str(item.get("label") or "Categoria")
@@ -559,7 +579,7 @@ class SplitsPage(BasePage):
             if splits:
                 amt = abs(safe_float(tx.get("amount", 0)))
                 self.table.insertRow(row)
-                self.table.setItem(row, 0, QTableWidgetItem(str(tx.get("date", ""))))
+                self.table.setItem(row, 0, QTableWidgetItem(table_date(tx.get("date", ""))))
                 self.table.setItem(row, 1, QTableWidgetItem(str(tx.get("description", ""))))
 
                 # Format splits to show in columns
@@ -668,7 +688,7 @@ class SmartImportPage(BasePage):
         ]):
             top.addWidget(control, index // 4, index % 4)
         self.register_responsive_grid(top, max_columns=4, min_column_width=220)
-        map_card = GlassCard("Mapeamento de colunas", strong=True)
+        map_card = GlassCard("Colunas do ficheiro", strong=True)
         grid = QGridLayout()
         map_card.v.addLayout(grid)
         self.map_date = QComboBox()
@@ -754,10 +774,31 @@ class SmartImportPage(BasePage):
             "✓ Confirmado · Data original do último movimento de extrato ainda registado "
             "por corretora e conta. Podem existir intervalos por importar."
         )
-        self.body.addLayout(top)
+        self.controls_panel = QWidget()
+        self.controls_panel.setLayout(top)
+        top.setContentsMargins(0, 0, 0, 0)
+        self.start_card = GlassCard(strong=True)
+        self.start_card.v.addWidget(
+            EmptyStateWidget(
+                "📥",
+                "Importa o extrato do teu banco",
+                "Aceita CSV, OFX e QIF. Vês tudo antes de gravar.",
+                "Abrir extrato",
+                self.open_csv,
+            )
+        )
+        self.body.addWidget(self.start_card)
+        self.body.addWidget(self.controls_panel)
         self.body.addWidget(self.broker_import_status)
-        self.body.addWidget(map_card)
-        self.body.addWidget(card)
+        # One panel, because each card also has its own show/hide preference.
+        self.steps_panel = QWidget()
+        steps = QVBoxLayout(self.steps_panel)
+        steps.setContentsMargins(0, 0, 0, 0)
+        steps.setSpacing(self.body.spacing())
+        steps.addWidget(map_card)
+        steps.addWidget(card)
+        self.body.addWidget(self.steps_panel)
+        self._show_import_steps()
         self.open_btn.clicked.connect(self.open_csv)
         self.import_btn.clicked.connect(self.import_rows)
         self.review_btn.clicked.connect(self.review_rows)
@@ -798,6 +839,13 @@ class SmartImportPage(BasePage):
         self.broker_import_status.setText(
             "\n".join(lines) or "Corretoras · sem movimentos importados confirmados"
         )
+
+    def _show_import_steps(self) -> None:
+        """Ask for the file first; its options only make sense afterwards."""
+        loaded = bool(self.rows)
+        self.start_card.setVisible(not loaded)
+        self.controls_panel.setVisible(loaded)
+        self.steps_panel.setVisible(loaded)
 
     def open_csv(self):
         path, _ = QFileDialog.getOpenFileName(
@@ -924,6 +972,7 @@ class SmartImportPage(BasePage):
                 combo.setCurrentText(value)
 
     def populate_preview(self):
+        self._show_import_steps()
         if not self.rows:
             self._review_batch = None
             self.review_btn.setEnabled(False)
@@ -1029,7 +1078,7 @@ class SmartImportPage(BasePage):
             transaction = preview_row.transaction
             status = preview_row.status
             vals = [
-                transaction.date,
+                table_date(transaction.date),
                 privacy_export_cell(transaction.description, "description", self.app.theme.privacy),
                 eur(transaction.amount, self.app.theme.privacy),
                 privacy_export_cell(transaction.category, "category", self.app.theme.privacy, mask_categories=True),
@@ -1042,11 +1091,11 @@ class SmartImportPage(BasePage):
                 if c == 2:
                     item.setTextAlignment(Qt.AlignRight | Qt.AlignVCenter)
                     item.setForeground(
-                        QColor(GREEN if transaction.amount >= 0 else RED)
+                        self.ink(GREEN if transaction.amount >= 0 else RED)
                     )
                 if c in (5, 6):
                     item.setForeground(
-                        QColor(
+                        self.ink(
                             RED
                             if status in {"Rever", "Duplicado certo"}
                             else ORANGE

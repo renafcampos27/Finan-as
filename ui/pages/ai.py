@@ -118,6 +118,8 @@ class AIAssistantPage(BasePage):
         row = FlowLayout(row_widget, margin=0, hspacing=8, vspacing=8)
         lbl_year = QLabel("Ano")
         lbl_month = QLabel("Mês")
+        for label in (lbl_year, lbl_month):
+            label.setFixedHeight(40)  # Centred beside the 40 px fields.
         for w in [
             lbl_year,
             self.year,
@@ -916,7 +918,7 @@ class AssistantPage(BasePage):
                 self.suggestions_section,
             )
         ):
-            sections.addWidget(section, 0, column)
+            sections.addWidget(section, 0, column, Qt.AlignTop)
         self.register_responsive_grid(sections, max_columns=3, min_column_width=250)
 
         # This is a temporary disclosure panel, not a separately customisable

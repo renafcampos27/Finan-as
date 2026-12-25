@@ -44,7 +44,7 @@ class RiskResiliencePage(BasePage):
         self._refresh_timer.setInterval(140)
         self._refresh_timer.timeout.connect(self.refresh)
 
-        self.controls_card = GlassCard("🧪 Laboratório de stress", strong=True)
+        self.controls_card = GlassCard("🧪 Testar um imprevisto", strong=True)
         presets = QHBoxLayout()
         presets.setSpacing(8)
         presets.addWidget(QLabel("Cenário rápido"))
@@ -340,7 +340,7 @@ class RiskResiliencePage(BasePage):
                 progress=probability if score_available else None,
             ),
             MetricCard(
-                "Autonomia sob stress",
+                "Autonomia no cenário",
                 (
                     "24+ meses"
                     if score_available and runway >= 24

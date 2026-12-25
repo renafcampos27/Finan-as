@@ -23,7 +23,7 @@ from ui.named_views import View, palette_views
 from ui.navigation import all_navigation_items, navigation_key_for_page
 from ui.workers import AsyncTask
 from ui.search_routing import SYNONYMS, simplify
-from utils.helpers import eur, row_get, safe_float
+from utils.helpers import eur, row_get, safe_float, table_date
 
 if TYPE_CHECKING:
     from main import LiquidFinanceApp
@@ -207,7 +207,7 @@ def _movement_entries(rows: list[Any]) -> list[CommandEntry]:
     for row in rows:
         desc = str(row_get(row, "description") or "Movimento")
         cat = str(row_get(row, "category") or "Sem categoria")
-        dt = str(row_get(row, "payment_date") or row_get(row, "date") or "")
+        dt = table_date(row_get(row, "payment_date") or row_get(row, "date"))
         amount = eur(safe_float(row_get(row, "amount")), False)
         entries.append(
             CommandEntry(
