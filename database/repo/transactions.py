@@ -12,9 +12,10 @@ import json
 import re
 import sqlite3
 import uuid
+from contextlib import contextmanager
 from fractions import Fraction
 from datetime import date, timedelta
-from typing import Any, Iterable, Optional
+from typing import Any, Iterable, Iterator, Optional
 
 from database.repo.analysis_scope import AnalysisScope, contributions
 from database.broker_evidence import insert_evidence
@@ -109,6 +110,115 @@ def sanitize_fts5_query(term: object) -> str:
     if not tokens:
         return ""
     return " ".join(f'"{t}"*' for t in tokens)
+
+
+# Per-row triggers that write the search text of a new movement, and the one
+# that a no-op metadata update uses to write it once at the end of an import.
+_SEARCH_INSERT_TRIGGERS = (
+    "trg_transaction_search_insert",
+    "trg_transaction_search_update",
+    "trg_transaction_meta_search_insert",
+)
+_SEARCH_REFRESH_TRIGGER = "trg_transaction_meta_search_update"
+# Below this size, suspending the triggers costs more than it saves.
+_DEFERRED_SEARCH_MIN_ROWS = 25
+
+
+def _movement_triggers(connection: sqlite3.Connection) -> list[tuple[str, str]]:
+    """Return (name, SQL) of the movement triggers in creation order."""
+    return [
+        (str(row[0]), str(row[1]))
+        for row in connection.execute(
+            "SELECT name,sql FROM sqlite_master WHERE type='trigger' "
+            "AND tbl_name IN ('transactions','transaction_meta') ORDER BY rowid"
+        )
+    ]
+
+
+def _restore_search_index(
+    connection: sqlite3.Connection,
+    triggers: list[tuple[str, str]],
+    last_id: int,
+) -> int:
+    """Put the original triggers back and index the movements after ``last_id``."""
+    # SQLite fires triggers by creation order, so all are recreated in it.
+    for name, _ in _movement_triggers(connection):
+        connection.execute(f'DROP TRIGGER "{name}"')
+    for _, sql in triggers:
+        connection.execute(sql)
+    if _movement_triggers(connection) != triggers:
+        raise sqlite3.DatabaseError("O índice de pesquisa não foi reposto após a importação.")
+    return connection.execute(
+        "UPDATE transaction_meta SET tags=tags WHERE transaction_id>?", (last_id,)
+    ).rowcount
+
+
+@contextmanager
+def _bulk_movement_writes(
+    connection: sqlite3.Connection, row_count: int, created_ids: list[int],
+) -> Iterator[None]:
+    """Make the cost of an import batch grow in line with its size.
+
+    Two costs are removed, always inside the caller's transaction, so other
+    connections never see an intermediate state:
+
+    * The search triggers rewrite the same FTS5 row several times per movement
+      and FTS5 flushes to disk each time. They are suspended, restored verbatim
+      and the stored refresh trigger then indexes the new ids in ascending
+      order, so the text always matches the schema in use.
+    * With ``temp_store=MEMORY`` the savepoint journal is a linked list walked
+      after every statement, which makes long batches quadratic. It may spill
+      to a temporary file meanwhile. SQLite reads the setting when the write
+      transaction starts, so this does nothing if one is already open.
+    """
+    triggers = (
+        _movement_triggers(connection) if row_count >= _DEFERRED_SEARCH_MIN_ROWS else []
+    )
+    if not {*_SEARCH_INSERT_TRIGGERS, _SEARCH_REFRESH_TRIGGER} <= {name for name, _ in triggers}:
+        yield
+        return
+    # Changing temp_store would discard existing temporary tables.
+    temp_store = (
+        None
+        if any(row[1] == "temp" for row in connection.execute("PRAGMA database_list"))
+        else int(connection.execute("PRAGMA temp_store").fetchone()[0])
+    )
+    if temp_store is not None:
+        connection.execute("PRAGMA temp_store=FILE")
+    # DDL does not open an implicit transaction in sqlite3.
+    owns_transaction = not connection.in_transaction
+    try:
+        if owns_transaction:
+            connection.execute("BEGIN IMMEDIATE")
+        last_id = int(
+            connection.execute("SELECT COALESCE(MAX(id),0) FROM transactions").fetchone()[0]
+        )
+        try:
+            for name in _SEARCH_INSERT_TRIGGERS:
+                connection.execute(f"DROP TRIGGER {name}")
+            yield
+            if _restore_search_index(connection, triggers, last_id) != len(created_ids):
+                raise sqlite3.DatabaseError("O índice de pesquisa da importação ficou incompleto.")
+        except BaseException:
+            if owns_transaction:
+                connection.rollback()
+            elif connection.in_transaction:
+                # The owner normally rolls back, but must never be able to
+                # commit a partial batch without its triggers and index.
+                try:
+                    _restore_search_index(connection, triggers, last_id)
+                    # The movement that failed may not have metadata yet.
+                    connection.execute(
+                        "UPDATE transactions SET description=description WHERE id>? AND id NOT IN "
+                        "(SELECT transaction_id FROM transaction_meta WHERE transaction_id>?)",
+                        (last_id, last_id),
+                    )
+                except sqlite3.Error:
+                    connection.rollback()
+            raise
+    finally:
+        if temp_store is not None:
+            connection.execute(f"PRAGMA temp_store={temp_store}")
 
 
 class TransferLegs(tuple):
@@ -1545,8 +1655,9 @@ class TransactionsRepoMixin:
             return tx_id
 
         if not commit:
-            for row in rows:
-                created_ids.append(_persist_single_row(row))
+            with _bulk_movement_writes(connection, len(rows), created_ids):
+                for row in rows:
+                    created_ids.append(_persist_single_row(row))
             return created_ids
 
         # AUD-DB-07: In massive imports, batch into chunks of `chunk_size` (default 500)
@@ -1559,16 +1670,17 @@ class TransactionsRepoMixin:
         effective_chunk_size = max(1, int(chunk_size))
         connection.execute("SAVEPOINT smart_import_batch")
         try:
-            for chunk in chunked_iterable(rows, chunk_size=effective_chunk_size):
-                connection.execute("SAVEPOINT smart_import_chunk")
-                try:
-                    for row in chunk:
-                        created_ids.append(_persist_single_row(row))
-                    connection.execute("RELEASE SAVEPOINT smart_import_chunk")
-                except Exception:
-                    connection.execute("ROLLBACK TO SAVEPOINT smart_import_chunk")
-                    connection.execute("RELEASE SAVEPOINT smart_import_chunk")
-                    raise
+            with _bulk_movement_writes(connection, len(rows), created_ids):
+                for chunk in chunked_iterable(rows, chunk_size=effective_chunk_size):
+                    connection.execute("SAVEPOINT smart_import_chunk")
+                    try:
+                        for row in chunk:
+                            created_ids.append(_persist_single_row(row))
+                        connection.execute("RELEASE SAVEPOINT smart_import_chunk")
+                    except Exception:
+                        connection.execute("ROLLBACK TO SAVEPOINT smart_import_chunk")
+                        connection.execute("RELEASE SAVEPOINT smart_import_chunk")
+                        raise
             connection.execute("RELEASE SAVEPOINT smart_import_batch")
         except Exception:
             connection.execute("ROLLBACK TO SAVEPOINT smart_import_batch")
