@@ -149,7 +149,7 @@ As notas técnicas e o resumo das versões também são incluídos no pacote.
 
 ## Funcionalidades principais
 
-- Dashboard, panorama e Centro financeiro.
+- Dashboard, Resumo do mês e Previsão e alertas.
 - Movimentos, filtros, importação, documentos e divisões.
 - Orçamentos, objetivos, subscrições e planeamento.
 - Carteira, património, risco, resiliência e Score Financeiro 2.0.

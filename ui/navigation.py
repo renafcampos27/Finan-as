@@ -32,58 +32,52 @@ class WorkspaceSpec:
         return tuple(item.key for item in self.items)
 
 
-PANORAMA_WORKSPACE = WorkspaceSpec(
-    key="panorama_center",
-    title="🧭 Panorama financeiro",
-    primary_key="panorama",
-    items=(
-        NavigationItem("panorama", "🧭  Panorama geral", "Panorama"),
-        NavigationItem("centro", "🌐  Centro financeiro", "Centro"),
-    ),
-)
-
 MOVEMENTS_WORKSPACE = WorkspaceSpec(
     key="movements_operations",
     title="🔄 Movimentos e operações",
     primary_key="movimentos",
     items=(
         NavigationItem("movimentos", "🔄  Extrato", "Extrato"),
-        NavigationItem("importacao", "📥  Importação inteligente", "Importação"),
-        NavigationItem("divisao", "🧮  Divisão inteligente", "Divisão"),
+        NavigationItem("importacao", "📥  Importar", "Importar"),
+        NavigationItem("divisao", "🧮  Dividir", "Dividir"),
         NavigationItem("documentos", "🧾  Documentos", "Documentos"),
+    ),
+)
+
+BILLS_WORKSPACE = WorkspaceSpec(
+    key="bills",
+    title="📅 Contas a pagar",
+    primary_key="pagamentos",
+    items=(
+        NavigationItem("pagamentos", "📅  Calendário", "Calendário"),
+        NavigationItem("subscricoes", "🔁  Subscrições", "Subscrições"),
+        NavigationItem("centro", "🔔  Previsão e alertas", "Previsão"),
     ),
 )
 
 BUDGETS_WORKSPACE = WorkspaceSpec(
     key="budgets_goals",
-    title="🎯 Orçamentos e objetivos",
+    title="🎯 Orçamentos e planos",
     primary_key="orcamentos",
     items=(
         NavigationItem("orcamentos", "🎯  Orçamentos", "Orçamentos"),
         NavigationItem("objetivos", "🏆  Objetivos", "Objetivos"),
-    ),
-)
-
-PLANNER_WORKSPACE = WorkspaceSpec(
-    key="planner_targets",
-    title="🗓 Planeador financeiro",
-    primary_key="planeador",
-    items=(
-        NavigationItem("planeador", "🗓  Planeador", "Planeador"),
         NavigationItem("metas_mensais", "📆  Metas mensais", "Metas"),
+        NavigationItem("planeador", "🛒  Compras planeadas", "Compras"),
     ),
 )
 
 ANALYSIS_WORKSPACE = WorkspaceSpec(
     key="analysis_reports",
-    title="📊 Análise e relatórios",
+    title="📊 Análises",
     primary_key="analises",
     items=(
         NavigationItem("analises", "📊  Visão geral", "Geral"),
+        NavigationItem("panorama", "🧭  Resumo do mês", "Mês"),
         NavigationItem("dinamica", "🧩  Análise dinâmica", "Dinâmica"),
         NavigationItem("revisao", "✅  Revisão mensal", "Revisão"),
         NavigationItem("historico", "🕘  Histórico mensal", "Histórico"),
-        NavigationItem("relatorios_pdf", "📄  Relatórios e exportação", "PDF"),
+        NavigationItem("relatorios_pdf", "📄  Relatórios", "PDF"),
     ),
 )
 
@@ -120,13 +114,12 @@ ASSISTANT_WORKSPACE = WorkspaceSpec(
 )
 
 WORKSPACES = (
-    PANORAMA_WORKSPACE,
     MOVEMENTS_WORKSPACE,
+    BILLS_WORKSPACE,
     BUDGETS_WORKSPACE,
-    PLANNER_WORKSPACE,
-    SIMULATIONS_WORKSPACE,
     ANALYSIS_WORKSPACE,
     HEALTH_WORKSPACE,
+    SIMULATIONS_WORKSPACE,
     ASSISTANT_WORKSPACE,
 )
 
@@ -135,42 +128,31 @@ _WORKSPACE_BY_PAGE = {
 }
 
 
+# One entry per thing people come to do: everyday money first, then the
+# questions about it, then the housekeeping.
 NAVIGATION_GROUPS = (
     NavigationGroup(
-        "Início",
+        "Dia a dia",
         (
             NavigationItem("dashboard", "🏠  Dashboard", "Dashboard"),
-            NavigationItem("panorama", "🧭  Panorama financeiro", "Panorama"),
-        ),
-    ),
-    NavigationGroup(
-        "Dinheiro & Movimentos",
-        (
             NavigationItem("movimentos", "🔄  Movimentos", "Movimentos"),
-            NavigationItem("subscricoes", "🔁  Subscrições", "Subscrições"),
-            NavigationItem("pagamentos", "⏳  Pagamentos futuros", "Pagamentos"),
-        ),
-    ),
-    NavigationGroup(
-        "Planear & Crescer",
-        (
-            NavigationItem("orcamentos", "🎯  Orçamentos", "Orçamentos"),
-            NavigationItem("planeador", "🗓  Planeador", "Planeador"),
+            NavigationItem("pagamentos", "📅  Contas a pagar", "A pagar"),
+            NavigationItem("orcamentos", "🎯  Orçamentos e planos", "Orçamentos"),
             NavigationItem("carteira", "💼  Investimentos", "Carteira"),
-            NavigationItem("simulacoes", "🧪  Simulações", "Simulações"),
         ),
     ),
     NavigationGroup(
-        "Analisar & Auditar",
+        "Perceber",
         (
-            NavigationItem("analises", "📊  Análise e relatórios", "Análises"),
+            NavigationItem("analises", "📊  Análises", "Análises"),
             NavigationItem("saude", "💚  Saúde financeira", "Saúde"),
+            NavigationItem("simulacoes", "🧪  Simulações", "Simulações"),
+            NavigationItem("assistente", "💡  Assistente e IA", "Assistente"),
         ),
     ),
     NavigationGroup(
-        "Sistema & Inteligência",
+        "Sistema",
         (
-            NavigationItem("assistente", "💡  Assistente e IA", "Assistente"),
             NavigationItem("gestao_dados", "🧬  Gestão dos dados", "Dados"),
             NavigationItem("definicoes", "⚙  Definições", "Definições"),
         ),

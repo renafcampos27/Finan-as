@@ -258,7 +258,7 @@ class AIAssistantPage(BasePage):
         self.body.addWidget(history, 4)
         self.body.addWidget(privacy)
 
-        self.open_settings.clicked.connect(lambda: self.app.goto("definicoes"))
+        self.open_settings.clicked.connect(lambda: self.app.open_settings("ai"))
         self.test.clicked.connect(self.test_gemini)
         self.btn_month.clicked.connect(lambda: self.run_ai("month"))
         self.btn_budget.clicked.connect(lambda: self.run_ai("budget"))
@@ -937,7 +937,7 @@ class AssistantPage(BasePage):
         details_card.v.addWidget(self.text)
         details_card.setVisible(False)
 
-        self.body.addLayout(top)
+        self.add_page_actions(top)
         self.body.addWidget(summary_card)
         self.body.addLayout(sections)
         self.body.addWidget(details_card)
@@ -1037,7 +1037,7 @@ class AssistantPage(BasePage):
 
         suggestion_lines = [
             "Fecha o mês no Histórico mensal para guardar um retrato financeiro.",
-            "Usa a Divisão inteligente nas compras com várias categorias.",
+            "Usa Movimentos → Dividir nas compras com várias categorias.",
             "Anexa faturas aos movimentos importantes para manter o arquivo organizado.",
         ]
         self.suggestions_section.set_content(suggestion_lines)

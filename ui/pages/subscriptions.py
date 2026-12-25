@@ -124,8 +124,8 @@ class SubscriptionsPage(BasePage):
         tools.addWidget(self.search_input)
         tools.addWidget(self.active_only)
         tools.addStretch()
-        tools.addWidget(self.detect_btn)
         top.addStretch()
+        top.addWidget(self.detect_btn)
         top.addWidget(self.pay_now_btn)
         top.addWidget(self.toggle_btn)
         top.addWidget(self.edit_btn)
@@ -164,6 +164,7 @@ class SubscriptionsPage(BasePage):
         self.list_card = GlassCard("Lista", strong=True)
         self.list_card.setMinimumHeight(560)
         self.table.setMinimumHeight(500)
+        self.list_card.v.addLayout(tools)
         self.list_card.v.addWidget(self.table)
         self.empty_state = self.add_empty_state(
             self.list_card,
@@ -178,12 +179,11 @@ class SubscriptionsPage(BasePage):
         self.status_label.setObjectName("Subtle")
         self.status_label.setWordWrap(True)
         self.list_card.v.addWidget(self.status_label)
-        self.body.addLayout(tools)
-        self.body.addLayout(top)
+        self.add_page_actions(top)
         self.radar_btn = QPushButton("Radar de aumentos")
         self.radar_btn.setAccessibleName("Rever possíveis aumentos de subscrições")
         self.radar_btn.clicked.connect(self.open_price_radar)
-        tools.addWidget(self.radar_btn)
+        top.insertWidget(1, self.radar_btn)
         self.radar_btn.setToolTip(
             "Rever cobranças maiores sem alterar preços ou criar pagamentos automaticamente."
         )
@@ -245,36 +245,32 @@ class SubscriptionsPage(BasePage):
                 "",
                 ORANGE,
                 "📅",
+                f"Desde sempre: {eur(all_time, self.app.theme.privacy)} · "
+                f"{linkage.linked} movimentos associados",
             ),
             (
-                "Pago desde sempre",
-                eur(all_time, self.app.theme.privacy),
-                "",
-                TEAL,
-                "∞",
-            ),
-            ("Ativas", str(len(active)), "", GREEN, "✓"),
-            ("Renovam em 7 dias", str(len(next_week)), "", ORANGE, "→"),
-            (
-                "Movimentos associados",
-                str(linkage.linked),
-                "",
-                TEAL,
-                "🔗",
-            ),
-            (
-                "A confirmar",
-                str(linkage.probable + linkage.unlinked + linkage.ambiguous),
-                "",
-                ORANGE
-                if linkage.probable + linkage.unlinked + linkage.ambiguous
-                else GREEN,
-                "?",
-                "Ainda não entram nos totais",
+                "Renovam em 7 dias",
+                str(len(next_week)),
+                f"de {len(active)} ativas",
+                ORANGE if next_week else GREEN,
+                "→",
             ),
         ]
+        # Only worth a card while there is something to confirm.
+        pending = linkage.probable + linkage.unlinked + linkage.ambiguous
+        if pending:
+            metrics.append(
+                (
+                    "A confirmar",
+                    str(pending),
+                    "",
+                    ORANGE,
+                    "?",
+                    "Ainda não entram nos totais",
+                )
+            )
         for index, metric in enumerate(metrics):
-            self.summary.addWidget(MetricCard(*metric), index // 4, index % 4)
+            self.summary.addWidget(MetricCard(*metric), 0, index)
         self.reflow_responsive_grid(self.summary)
 
     def refresh(self) -> None:

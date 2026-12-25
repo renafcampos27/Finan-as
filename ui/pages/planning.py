@@ -211,7 +211,7 @@ class BudgetsPage(BasePage):
             )
         self.edit_btn = QPushButton("Editar orçamento")
         self.edit_btn.setObjectName("BudgetEditButton")
-        self.assistant_btn = QPushButton("Assistente Inteligente")
+        self.assistant_btn = QPushButton("Assistente")
         self.assistant_btn.setObjectName("Primary")
         self.export_btn = QPushButton("Exportar CSV")
         top.addWidget(QLabel("Mês"))
@@ -256,7 +256,7 @@ class BudgetsPage(BasePage):
         self.table.setSelectionBehavior(QTableWidget.SelectRows)
         self.table.verticalHeader().setVisible(False)
         self.table.setVerticalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
-        self.execution_card = GlassCard("Execução dos orçamentos", strong=True)
+        self.execution_card = GlassCard("Face ao mês anterior", strong=True)
         self.table.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
         self.execution_card.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Maximum)
         self.execution_card.setMinimumHeight(500)
@@ -271,7 +271,7 @@ class BudgetsPage(BasePage):
             action_label="Selecionar categoria",
         )
         self.forecast_chart.category_clicked.connect(self.select_category)
-        self.forecast_card = GlassCard("Previsão visual por categoria", strong=True)
+        self.forecast_card = GlassCard("Ritmo por categoria", strong=True)
         self.forecast_card.set_compact_header()
         self.forecast_card.setMinimumHeight(420)
         self.forecast_hint = CardNote(self.forecast_card)
@@ -316,22 +316,14 @@ class BudgetsPage(BasePage):
         self.smart_budget_hint.setObjectName("Subtle")
         self.smart_budget_hint.setWordWrap(True)
         smart_actions = QHBoxLayout()
-        self.toggle_classic_table_btn = QPushButton("📋 Ver tabela clássica")
-        self.toggle_classic_table_btn.setObjectName("Secondary")
-        self.toggle_classic_table_btn.setCheckable(True)
-        self.toggle_classic_table_btn.setChecked(False)
-        self.toggle_classic_table_btn.setToolTip(
-            "Mostra ou oculta a tabela clássica redundante com comparação do mês anterior"
-        )
         self.apply_suggestion_btn = QPushButton("Aplicar sugestão selecionada")
         self.apply_all_suggestions_btn = QPushButton("Aplicar todas as sugestões")
         self.apply_all_suggestions_btn.setObjectName("Primary")
-        smart_actions.addWidget(self.toggle_classic_table_btn)
         smart_actions.addStretch(1)
         smart_actions.addWidget(self.apply_suggestion_btn)
         smart_actions.addWidget(self.apply_all_suggestions_btn)
         self.smart_budget_card = GlassCard(
-            "📊 Orçamentos unificados · execução, saldo transitado e previsão de rutura",
+            "Limites e sugestões",
             strong=True,
         )
         self.smart_budget_card.set_compact_header(word_wrap=True)
@@ -343,9 +335,19 @@ class BudgetsPage(BasePage):
         self.smart_budget_card.v.addWidget(self.smart_budget_hint)
         self.smart_budget_card.v.addLayout(smart_actions)
         self.smart_budget_card.v.addWidget(self.smart_budget_table)
-        self.execution_card.setVisible(False)
-        self.body.addLayout(top)
+        self.add_page_actions(top)
         self.body.addLayout(self.summary)
+        # The same categories three times over: one view at a time is enough.
+        self.body.addWidget(
+            self.add_sections(
+                "budgets_section",
+                [
+                    ("chart", "📊 Ritmo do mês", (self.forecast_card,)),
+                    ("table", "💡 Limites e sugestões", (self.smart_budget_card,)),
+                    ("previous", "🕘 Face ao mês anterior", (self.execution_card,)),
+                ],
+            )
+        )
         self.body.addWidget(self.forecast_card)
         self.body.addWidget(self.smart_budget_card)
         self.body.addWidget(self.execution_card)
@@ -355,20 +357,10 @@ class BudgetsPage(BasePage):
         self.export_btn.clicked.connect(self.export_csv)
         self.apply_suggestion_btn.clicked.connect(self.apply_selected_suggestion)
         self.apply_all_suggestions_btn.clicked.connect(self.apply_all_suggestions)
-        self.toggle_classic_table_btn.toggled.connect(self._toggle_classic_table)
         self.smart_budget_table.itemDoubleClicked.connect(lambda *_: self.edit_selected())
         self.table.itemDoubleClicked.connect(lambda *_: self.edit_selected())
         self.refresh()
         QTimer.singleShot(0, self._migrate_smart_budget_columns_v303)
-
-    def _toggle_classic_table(self, checked: bool) -> None:
-        self.execution_card.setVisible(bool(checked))
-        self.toggle_classic_table_btn.setText(
-            "📋 Ocultar tabela clássica" if checked else "📋 Ver tabela clássica"
-        )
-        sync = getattr(self.app, "sync_content_size", None)
-        if callable(sync):
-            QTimer.singleShot(0, sync)
 
     def open_assistant(self) -> None:
         key = self.month.currentData() or date.today().strftime("%Y-%m")
@@ -877,7 +869,7 @@ class GoalsPage(BasePage):
         top.addWidget(self.edit_btn)
         top.addWidget(self.delete_btn)
         top.addWidget(self.add_btn)
-        self.body.addLayout(top)
+        self.add_page_actions(top)
 
         self.summary = QGridLayout()
         self.summary.setSpacing(14)
@@ -1318,11 +1310,11 @@ class ScheduledPaymentsPage(BasePage):
     def __init__(self, app: "LiquidFinanceApp"):
         super().__init__(
             app,
-            "Pagamentos futuros",
+            "Contas a pagar",
             "Compras, serviços, subscrições e prestações debitadas mais tarde",
         )
         top = QHBoxLayout()
-        self.calendar_toggle_btn = QPushButton("📅 Ocultar calendário 7×5")
+        self.calendar_toggle_btn = QPushButton("📅 Ocultar calendário")
         self.calendar_toggle_btn.setObjectName("Secondary")
         self.calendar_toggle_btn.setCheckable(True)
         self.calendar_toggle_btn.setChecked(True)
@@ -1342,7 +1334,7 @@ class ScheduledPaymentsPage(BasePage):
 
         self.bill_calendar = BillCalendarWidget(lambda: self.app.theme, self)
         self.calendar_card = GlassCard(
-            "📅 Calendário mensal de contas e subscrições (7×5)", strong=True
+            "📅 Contas e subscrições do mês", strong=True
         )
         self.calendar_card.v.addWidget(self.bill_calendar)
 
@@ -1380,7 +1372,7 @@ class ScheduledPaymentsPage(BasePage):
             "+ Novo pagamento",
             self.add_payment,
         )
-        self.body.addLayout(top)
+        self.add_page_actions(top)
         self.body.addWidget(self.calendar_card)
         self.body.addWidget(card)
         self.calendar_toggle_btn.toggled.connect(self._toggle_bill_calendar)
@@ -1395,7 +1387,7 @@ class ScheduledPaymentsPage(BasePage):
     def _toggle_bill_calendar(self, visible: bool) -> None:
         self.calendar_card.setVisible(bool(visible))
         self.calendar_toggle_btn.setText(
-            "📅 Ocultar calendário 7×5" if visible else "📅 Mostrar calendário 7×5"
+            "📅 Ocultar calendário" if visible else "📅 Mostrar calendário"
         )
         sync = getattr(self.app, "sync_content_size", None)
         if callable(sync):
@@ -1601,7 +1593,7 @@ class MonthlyGoalsPage(BasePage):
             "+ Nova meta",
             self.add_goal,
         )
-        self.body.addLayout(top)
+        self.add_page_actions(top)
         self.body.addWidget(card)
         self.add_btn.clicked.connect(self.add_goal)
         self.edit_btn.clicked.connect(self.edit_goal)

@@ -79,6 +79,7 @@ from ui.core import (
 from ui.core.smart_table import SmartTableWidgetItem as QTableWidgetItem
 from ui.dialogs import TransactionDialog
 from ui.models import MovementCategoryDelegate, MovementsTableModel
+from ui.components.movement_editor import MovementEditor
 from ui.movement_expansion import MovementExpansion
 from services.export_documents import (
     AsyncPdfExporter,
@@ -380,6 +381,7 @@ class MovementsPage(BasePage):
         self.detail_close_btn = QPushButton("✕")
         self.detail_close_btn.setObjectName("Secondary")
         self.detail_close_btn.setFixedSize(28, 28)
+        self.detail_close_btn.setStyleSheet("padding: 0px;")
         self.detail_close_btn.setCursor(Qt.PointingHandCursor)
         self.detail_close_btn.setToolTip("Fechar painel de detalhe")
         self.detail_close_btn.setAccessibleName("Fechar painel de detalhe")
@@ -393,7 +395,11 @@ class MovementsPage(BasePage):
         self.detail_text.setWordWrap(True)
         self.detail_text.setTextInteractionFlags(Qt.TextSelectableByMouse)
         self.detail_actions = FlowLayout(hspacing=8, vspacing=8)
-        self.detail_edit_btn = QPushButton("Editar")
+        self.movement_editor = MovementEditor()
+        self.movement_editor.hide()
+        self.movement_editor.save_requested.connect(self.save_side_changes)
+        self._asking_side_changes = False
+        self.detail_edit_btn = QPushButton("Todos os campos…")
         self.detail_attach_btn = QPushButton("Anexar")
         self.detail_split_btn = QPushButton("Dividir")
         self.detail_duplicate_btn = QPushButton("Duplicar")
@@ -405,8 +411,10 @@ class MovementsPage(BasePage):
         ]:
             self.detail_actions.addWidget(button)
         detail_layout.addLayout(detail_head)
-        detail_layout.addWidget(self.detail_text, 1)
+        detail_layout.addWidget(self.movement_editor)
+        detail_layout.addWidget(self.detail_text)
         detail_layout.addLayout(self.detail_actions)
+        detail_layout.addStretch(1)
         self.detail_panel.setVisible(False)
         table_area.addWidget(self.detail_panel, 1)
         table_card.v.addLayout(table_area, 1)
@@ -422,7 +430,9 @@ class MovementsPage(BasePage):
         table_status_row.addWidget(self.table_status, 0, Qt.AlignVCenter)
         self.row_expansion = MovementExpansion(self)
         self.movements_model.layoutChanged.connect(self.refresh_detail_panel)
-        table_status_row.addWidget(self.row_expansion.button, 0, Qt.AlignVCenter)
+        # The panel beside the list already shows the movement; the row can
+        # still be expanded with Alt+Enter or from its menu.
+        self.row_expansion.button.hide()
         table_status_row.addWidget(self.load_more_btn, 0, Qt.AlignVCenter)
         table_status_row.addStretch(1)
         table_card.v.addLayout(table_status_row)
@@ -470,7 +480,10 @@ class MovementsPage(BasePage):
         self.attach_btn.clicked.connect(self.attach_to_selected)
         self.duplicate_btn.clicked.connect(self.duplicate_selected)
         self.enable_with_selection(
-            self.table, self.edit_btn, self.delete_btn, self.attach_btn, self.duplicate_btn
+            self.table,
+            self.edit_btn,
+            self.delete_btn,
+            in_menus=(self.attach_btn, self.duplicate_btn),
         )
         self.bulk_btn.clicked.connect(self.open_bulk_menu)
         self.rules_btn.clicked.connect(self.apply_rules_to_current_scope)
@@ -569,11 +582,16 @@ class MovementsPage(BasePage):
             finally:
                 btn.blockSignals(blocked)
 
+    def _show_detail_panel(self, shown: bool) -> None:
+        if self.detail_panel.isHidden() == shown:
+            self.detail_panel.setVisible(shown)
+            self.apply_view_mode(self.view_mode.currentText())
+
     def _close_detail_panel(self) -> None:
         self.row_expansion.collapse()
         self.table.clearSelection()
-        if hasattr(self, "detail_panel"):
-            self.detail_panel.setVisible(False)
+        self.table.setCurrentIndex(QModelIndex())  # A reload would reopen it.
+        self._show_detail_panel(False)
 
     def _movement_hover_index(self, index: QModelIndex, position: QPoint) -> None:
         row = self.movements_model.row_object(index.row()) if index.isValid() else None
@@ -584,7 +602,11 @@ class MovementsPage(BasePage):
 
     def _show_movement_hover(self, row: Any, position) -> None:
         card = self._movement_hover_card
-        if self.app.theme.privacy or self.movements_model.expanded_row is not None:
+        if (
+            self.app.theme.privacy
+            or self.movements_model.expanded_row is not None
+            or not self.detail_panel.isHidden()
+        ):
             self._hide_movement_hover()
             return
         movement_id = int(row_get(row, "id", 0) or 0)
@@ -729,6 +751,9 @@ class MovementsPage(BasePage):
             "Detalhada": {0},
         }
         hidden = hidden_by_mode[mode]
+        if not self.detail_panel.isHidden():
+            # The panel shows these; the names in the list need the room.
+            hidden = hidden | hidden_by_mode["Compacta"]
         for col in range(self.movements_model.columnCount()):
             self.table.setColumnHidden(col, col in hidden)
 
@@ -1334,6 +1359,7 @@ class MovementsPage(BasePage):
         self.view_mode.setCurrentText("Normal")
         for control in controls:
             control.blockSignals(False)
+        self._sync_quick_filter_chips()
         self.apply_view_mode("Normal")
         self.refresh()
 
@@ -1695,7 +1721,9 @@ class MovementsPage(BasePage):
         return self.movements_model.transaction_id(row)
 
     def refresh_detail_panel(self) -> None:
-        ids = self.selected_ids()
+        # The current cell outlives a cleared selection; the panel must not.
+        chosen = self.table.selectionModel().hasSelection()
+        ids = self.selected_ids() if chosen else []
         if hasattr(self, "row_expansion") and self.row_expansion.sync_selection(ids):
             self.detail_panel.hide()
             return
@@ -1703,11 +1731,18 @@ class MovementsPage(BasePage):
             self.detail_text.setText(
                 "Seleciona um movimento para ver detalhes, anexos, notas e ações rápidas."
             )
-            if hasattr(self, "detail_panel"):
-                self.detail_panel.setVisible(False)
+            self._show_detail_panel(False)
             return
-        if hasattr(self, "detail_panel"):
-            self.detail_panel.setVisible(True)
+        if self.app.theme.privacy:
+            # Typing not saved yet waits, hidden, for the values to come back.
+            if not self.movement_editor.changes():
+                self.movement_editor.clear()
+        elif self._side_changes_pending(ids):
+            # Asked outside the selection signal, which must not open a window.
+            QTimer.singleShot(0, self, self._ask_about_side_changes)
+            return
+        self._show_detail_panel(True)
+        self.movement_editor.hide()
         if self.app.theme.privacy:
             self.detail_text.setText("Dados ocultos por privacidade")
             return
@@ -1753,22 +1788,94 @@ class MovementsPage(BasePage):
         part = projected.get(tx_id)
         if part and part["split_contribution"]:
             value_label = "Parte selecionada · " + eur(part["amount"], self.app.theme.privacy) + "\nOriginal"
-        self.detail_text.setText(
-            f"#{tx_id} · {row_get(row, 'description')}\n\n"
-            f"{value_label}: {eur(safe_float(row_get(row, 'amount')), self.app.theme.privacy)}\n"
-            f"Pagamento: {row_get(row, 'payment_date') or row_get(row, 'date')}\n"
-            f"Compra: {row_get(row, 'purchase_date') or row_get(row, 'date')}\n"
-            f"Categoria: {row_get(row, 'category') or 'Sem categoria'}\n"
-            f"Subcategoria: {row_get(row, 'subcategory') or '—'}\n"
-            f"Método: {row_get(row, 'payment_method') or '—'}\n"
-            f"Conta: {row_get(row, 'account') or '—'}\n"
-            f"Comerciante: {row_get(row, 'merchant') or '—'}\n"
-            f"Etiquetas: {row_get(row, 'tags') or '—'}\n"
-            f"Estado: {meta.get('status') or '—'}\n"
-            f"Anexos: {attach_text}\n"
-            f"Divisão: {split_text}\n\n"
-            f"Notas:\n{row_get(row, 'notes') or '—'}"
-        )
+        # Linked transfers, divided and projected movements have rules of their
+        # own: those open in the complete form.
+        whole = not (part and part["split_contribution"])
+        if whole and not splits and not row_get(row, "transfer_group_id"):
+            kind = "income" if safe_float(row_get(row, "amount")) > 0 else "expense"
+            self.movement_editor.load(
+                row,
+                list(self.repo.categories(kind)),
+                [str(item["name"]) for item in self.repo.financial_accounts()],
+            )
+            self.movement_editor.show()
+            facts = []
+        else:
+            facts = [
+                str(row_get(row, "description") or ""),
+                f"{value_label}: "
+                f"{eur(safe_float(row_get(row, 'amount')), self.app.theme.privacy)}",
+                f"Categoria: {row_get(row, 'category') or 'Sem categoria'}",
+                f"Conta: {row_get(row, 'account') or '—'}",
+            ]
+        paid = str(row_get(row, "payment_date") or row_get(row, "date") or "")
+        bought = str(row_get(row, "purchase_date") or row_get(row, "date") or "")
+        facts.append(f"Pagamento: {table_date(paid)}")
+        if bought and bought != paid:
+            facts.append(f"Compra: {table_date(bought)}")
+        for label, value in (
+            ("Subcategoria", row_get(row, "subcategory")),
+            ("Método", row_get(row, "payment_method")),
+            ("Comerciante", row_get(row, "merchant")),
+            ("Etiquetas", row_get(row, "tags")),
+            ("Estado", meta.get("status")),
+            ("Anexos", attach_text if attachments else ""),
+            ("Divisão", split_text if splits else ""),
+            ("Notas", "" if whole and not splits else row_get(row, "notes")),
+        ):
+            if str(value or "").strip():
+                facts.append(f"{label}: {value}")
+        self.detail_text.setText("\n".join(facts))
+
+    def _side_changes_pending(self, ids: list[int]) -> bool:
+        editor = self.movement_editor
+        return editor.tx_id is not None and ids != [editor.tx_id] and bool(editor.changes())
+
+    def _ask_about_side_changes(self) -> None:
+        """Never drop, nor save unasked, what was typed for another movement."""
+        if self._asking_side_changes or not is_qt_valid(self):
+            return
+        ids = self.selected_ids()
+        if ids and self._side_changes_pending(ids):
+            self._settle_side_changes(ids[0] if len(ids) == 1 else None)
+        self.refresh_detail_panel()
+
+    def _settle_side_changes(self, next_id: Optional[int] = None) -> bool:
+        editor = self.movement_editor
+        if not editor.changes():
+            return True
+        self._asking_side_changes = True
+        try:
+            answer = QMessageBox.question(
+                self,
+                "Alterações por guardar",
+                f"Guardar as alterações a «{editor.description.text().strip()}»?",
+                QMessageBox.Save | QMessageBox.Discard,
+                QMessageBox.Save,
+            )
+        finally:
+            self._asking_side_changes = False
+        if answer == QMessageBox.Discard:
+            editor.restore()
+            return True
+        return self.save_side_changes(next_id)
+
+    def save_side_changes(self, next_id: Optional[int] = None) -> bool:
+        """Save the panel through the same undoable path as a table edit."""
+        editor = self.movement_editor
+        updates = editor.changes()
+        tx_id = editor.tx_id
+        if not updates or tx_id is None:
+            return True
+        if self.apply_inline_edit(tx_id, updates) is None:
+            return False
+        editor.clear()
+        self.force_refresh_after_save(next_id or tx_id, notify_views=False)
+        self.app.statusBar().showMessage("Movimento guardado · Ctrl+Z desfaz", 5000)
+        return True
+
+    def prepare_to_leave(self, reason: str = "navigation") -> bool:
+        return self._settle_side_changes()
 
     def _select_transaction_rows(self, tx_ids: list[int]) -> None:
         from PySide6.QtCore import QItemSelectionModel

@@ -26,14 +26,14 @@ WORD: Final[int] = 1
 # Palavras que os utilizadores escrevem e que não aparecem nos rótulos.
 SYNONYMS: Final[Mapping[str, tuple[str, ...]]] = {
     "dashboard": ("inicio", "resumo", "visao geral", "home"),
-    "panorama": ("panorama financeiro",),
-    "centro": ("centro financeiro", "contas"),
+    "panorama": ("panorama financeiro", "resumo do mes", "mes atual"),
+    "centro": ("centro financeiro", "contas", "alertas", "previsao"),
     "movimentos": ("transacoes", "lancamentos", "despesas", "receitas"),
     "orcamentos": ("budget", "orcamento"),
     "subscricoes": ("subscricao", "recorrentes"),
-    "pagamentos": ("pagamentos futuros", "agendados"),
-    "importacao": ("importar", "extrato", "ofx", "csv"),
-    "divisao": ("dividir", "partilhar", "splits"),
+    "pagamentos": ("pagamentos futuros", "contas a pagar", "calendario", "agendados"),
+    "importacao": ("importar", "importacao inteligente", "extrato", "ofx", "csv"),
+    "divisao": ("dividir", "divisao inteligente", "partilhar", "splits"),
     "documentos": ("ficheiros", "anexos", "recibos"),
     "carteira": (
         "investimentos",
@@ -44,7 +44,7 @@ SYNONYMS: Final[Mapping[str, tuple[str, ...]]] = {
         "independencia financeira",
     ),
     "objetivos": ("goals", "poupanca para objetivos"),
-    "planeador": ("planeamento", "compras planeadas"),
+    "planeador": ("planeador financeiro", "planeamento", "compras planeadas"),
     "metas_mensais": ("metas do mes",),
     "analises": ("relatorios", "analise", "tendencias"),
     "dinamica": ("analise dinamica",),

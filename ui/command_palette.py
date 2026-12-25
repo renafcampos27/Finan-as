@@ -19,6 +19,8 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from services.quick_entry import SpendQuestion, parse_entry, parse_question
+from services.spending_allowance import answer_purchase, current_allowance
 from ui.named_views import View, palette_views
 from ui.navigation import all_navigation_items, navigation_key_for_page
 from ui.workers import AsyncTask
@@ -31,7 +33,7 @@ if TYPE_CHECKING:
 
 @dataclass(frozen=True, slots=True)
 class CommandEntry:
-    kind: str  # "action" | "page" | "movement" | "view"
+    kind: str  # "action" | "page" | "movement" | "view" | "answer"
     title: str
     badge: str
     search_terms: str
@@ -85,7 +87,7 @@ def _quick_actions(
             "Ação · Tema",
             "tema escuro claro dark light modo noturno aparencia",
             lambda: app.toggle_dark_mode(),
-            "theme_toggle_btn",
+            "theme_action",
             "",
         ),
         (
@@ -107,7 +109,7 @@ def _quick_actions(
             "",
         ),
         (
-            "🔔  Abrir Centro Financeiro e Alertas",
+            "🔔  Abrir previsão e alertas",
             "Ação · Alertas",
             "alertas notificacoes avisos centro financeiro calendario",
             None,
@@ -159,7 +161,7 @@ def _quick_actions(
             "Ação · F5",
             "atualizar refresh recarregar dados",
             lambda: app.refresh_all(),
-            "refresh_btn",
+            "refresh_action",
             "",
         ),
         (
@@ -220,6 +222,89 @@ def _movement_entries(rows: list[Any]) -> list[CommandEntry]:
             )
         )
     return entries
+
+
+def _sentence_entry(raw_query: str, app: "LiquidFinanceApp") -> CommandEntry | None:
+    """Turn a sentence with an amount into an answer or a movement to record."""
+    if getattr(app, "_database_maintenance_active", False) or getattr(
+        app, "_closing", False
+    ):
+        return None
+    question = parse_question(raw_query)
+    if question is not None:
+        return _answer_entry(question, app)
+    entry = parse_entry(raw_query)
+    if entry is None or not _route_enabled(app, "movimentos"):
+        return None
+    category = _likely_category(app, entry.description, entry.amount)
+    details = [
+        entry.description,
+        eur(abs(entry.amount), False),
+        entry.day.strftime("%d/%m/%Y"),
+        category or "sem categoria",
+    ]
+    return CommandEntry(
+        "action",
+        f"➕  {'Receita' if entry.amount > 0 else 'Despesa'}: " + " · ".join(details),
+        "Registar",
+        "",
+        lambda: app.quick_add(
+            description=entry.description,
+            amount=abs(entry.amount),
+            income=entry.amount > 0,
+            day=entry.day,
+            category=category,
+        ),
+        button="quick_btn",
+    )
+
+
+def _likely_category(app: "LiquidFinanceApp", description: str, amount: float) -> str:
+    """The category of your rules, or of the last movement with the same name."""
+    repo = getattr(app, "repo", None)
+    by_rule = getattr(repo, "suggested_category_for_description", None)
+    found = str(by_rule(description) or "") if callable(by_rule) else ""
+    last_used = getattr(repo, "last_category_for_description", None)
+    if not found and callable(last_used):
+        found = str(last_used(description, income=amount > 0) or "")
+    return found
+
+
+def _answer_entry(
+    question: SpendQuestion, app: "LiquidFinanceApp"
+) -> CommandEntry | None:
+    if app.theme.privacy:
+        return CommandEntry(
+            "answer", "🙈  Mostra os valores para veres a resposta", "Resposta", "", None
+        )
+    allowance = current_allowance(app.analytics_service)
+    until = allowance.until.strftime("%d/%m")
+    route = "orcamentos" if allowance.limited_by == "budget" else "centro"
+    if question.amount is None:
+        text = (
+            f"💶  Podes gastar {eur(allowance.daily, False)} por dia até {until}"
+            if allowance.amount > 0
+            else "⚠️  Neste momento não há folga para gastar"
+        )
+        return CommandEntry("answer", text, "Resposta", "", route, route)
+    answer = answer_purchase(allowance, question.amount)
+    if answer.verdict == "yes":
+        text = (
+            f"✅  Sim. Ficas com {eur(answer.left, False)} até {until}, "
+            f"{eur(answer.daily, False)} por dia"
+        )
+    elif answer.verdict == "budget":
+        text = (
+            f"⚠️  Tens saldo, mas passas o orçamento em {eur(-answer.left, False)}"
+        )
+        route = "orcamentos"
+    else:
+        text = (
+            f"⛔  Não convém. Faltariam {eur(-answer.left, False)} "
+            "para as contas dos próximos 30 dias"
+        )
+        route = "centro"
+    return CommandEntry("answer", text, "Resposta", "", route, route)
 
 
 def _can_search(raw_query: str, app: "LiquidFinanceApp") -> bool:
@@ -304,6 +389,11 @@ def build_command_entries(
 
     scored.sort(key=lambda item: (-item[0], item[1]))
     entries = [entry for _score, _order, entry in scored]
+    sentence = _sentence_entry(raw_query, app)
+    if sentence is not None:
+        # A bare number may belong to a name: then the search itself comes first.
+        unsure = sentence.kind == "action" and not parse_entry(raw_query).certain
+        entries.insert(len(entries) if unsure else 0, sentence)
     if max_transactions > 0 and _can_search(raw_query, app):
         search = getattr(getattr(app, "repo", None), "transactions_filtered", None)
         if callable(search):
@@ -383,7 +473,7 @@ class CommandPaletteDialog(QDialog):
         self.search = QLineEdit(self)
         self.search.setObjectName("CommandPaletteInput")
         self.search.setPlaceholderText(
-            "Pesquisar páginas, ações ou movimentos · escreve «vista» para filtros"
+            "Pesquisa, «almoço 12,50 ontem» ou «posso gastar 300»"
         )
         self.search.setAccessibleName("Pesquisar na paleta de comandos")
         self.search.setAccessibleDescription(

@@ -24,6 +24,7 @@ from services.pt_invoice_parser import (
     validate_pt_nif,
 )
 from ui.components.decision_briefing import DecisionBriefingCard
+from ui.components.today import SpendTodayCard
 from ui.dialogs import TransactionDialog
 
 
@@ -218,8 +219,9 @@ def test_decision_briefing_safe_to_spend_and_review_queue_with_privacy(qapp) -> 
     assert safe["available"] is True
     assert safe["committed_30d"] == pytest.approx(400.0)
     assert safe["amount"] == pytest.approx(1100.0)
-    assert safe["days_left"] == 11
-    assert safe["daily_allowance"] == pytest.approx(100.0)
+    # Without a budget, the money has to last the 30 days of the counted bills.
+    assert safe["days_left"] == 30
+    assert safe["daily_allowance"] == pytest.approx(36.67)
     assert safe["tone"] == "positive"
 
     queue = briefing["review_queue"]
@@ -227,23 +229,21 @@ def test_decision_briefing_safe_to_spend_and_review_queue_with_privacy(qapp) -> 
     assert queue["primary_page"] == "movimentos"
 
     # UI card rendering + privacy masking + click navigation
-    card = DecisionBriefingCard()
+    card, today = DecisionBriefingCard(), SpendTodayCard()
     emitted: list[tuple[str, str, str]] = []
     card.action_requested.connect(lambda p, c, s: emitted.append((p, c, s)))
     try:
         card.set_data(briefing, privacy=False)
-        assert not card.actionable_strip.isHidden()
-        assert "Livre para gastar" in card.safe_to_spend_label.text()
-        assert "1 100 €" in card.safe_to_spend_label.text()
-        assert "100 €/dia" in card.safe_to_spend_label.text()
+        today.set_data(safe, privacy=False)
+        assert today.amount_label.text() == "36,67 €"
+        assert "1 100 €" in today.left_label.text()
         assert "Por rever (6)" in card.review_queue_btn.text()
         card.review_queue_btn.click()
         assert emitted == [("movimentos", "", "")]
 
-        card.set_data(briefing, privacy=True)
-        assert "••••• €" in card.safe_to_spend_label.text()
-        assert "1100" not in card.safe_to_spend_label.text()
-        assert "1 100" not in card.safe_to_spend_label.text()
+        today.set_data(safe, privacy=True)
+        assert "••••• €" in today.left_label.text()
+        assert "1 100" not in today.left_label.text()
     finally:
         card.close()
         card.deleteLater()

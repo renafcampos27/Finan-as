@@ -122,6 +122,7 @@ def _process_layout(qapp: QApplication, page: FinanceCenterPage) -> None:
 
 def test_finance_center_calendar_and_treasury_stay_compact_at_narrow_width(qapp):
     page = FinanceCenterPage(_App())
+    page.show_section("next")
     page.show()
     qapp.processEvents()
     page.resize(560, 1_500)

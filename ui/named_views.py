@@ -88,7 +88,7 @@ def _compare_months(app: Any) -> None:
             "Ativa o cartão Comparador de períodos nas opções da página.",
         )
         return
-    page._set_reports_section("overview", persist=False)
+    page._set_reports_section("compare", persist=False)
     fields = (
         page.compare_current_start,
         page.compare_current_end,

@@ -69,14 +69,18 @@ from ui.dialogs import DashboardConfigDialog
 from ui.pages.dashboard_layout import (
     DASHBOARD_CARD_SPECS,
     DASHBOARD_CARD_SPEC_BY_KEY,
+    DASHBOARD_SECTIONS,
     arrange_dashboard_companions,
     dashboard_column_stretches,
     dashboard_grid_spacing,
     order_card_entries,
     plan_dashboard_layout,
+    plan_section_layout,
+    SECTION_PAIRS,
     primary_metric_columns,
     uses_balanced_feature_columns,
 )
+from ui.components.today import SpendTodayCard, UpcomingBillsCard
 from services.dashboard_metrics import DEFAULT_WEEKLY_WORK_HOURS
 from ui.dashboard_worker import DashboardWorker
 from utils.app_logging import log_exception
@@ -108,7 +112,7 @@ class DashboardPage(BasePage):
     MAX_DASHBOARD_BUDGET_ROWS = 6
 
     def __init__(self, app: "LiquidFinanceApp"):
-        super().__init__(app, "🏠 Dashboard", "Visão geral das tuas finanças pessoais")
+        super().__init__(app, "Dashboard", "Visão geral das tuas finanças pessoais")
         # The Dashboard already has the richer Compacta/Detalhada selector in
         # its period panel.  Avoid presenting a second density control with a
         # subtly different meaning in the page header.
@@ -174,6 +178,7 @@ class DashboardPage(BasePage):
             bottom_margin=7,
             spacing=4,
         )
+        self.filters_card.title_label.hide()  # The summary line already says it.
         filters_wrap = QWidget()
         filters_wrap.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
         self.filters_grid = QGridLayout(filters_wrap)
@@ -332,14 +337,26 @@ class DashboardPage(BasePage):
             "Ordenar cartões…", self.open_config
         )
 
+        self.show_all_action = self.view_menu.addAction("Mostrar tudo seguido")
+        self.show_all_action.setCheckable(True)
+        self.show_all_action.triggered.connect(
+            lambda checked: self.show_section("all" if checked else "today")
+        )
+
         self.retry_btn = QPushButton("↻ Tentar novamente")
         self.retry_btn.setObjectName("Primary")
         self.retry_btn.setCursor(Qt.PointingHandCursor)
         self.retry_btn.clicked.connect(self.refresh)
         self.retry_btn.hide()
         self.header.addWidget(self.retry_btn)
+        self.today_card = SpendTodayCard(self)
+        self._today_data: tuple[dict[str, Any], list[dict[str, Any]]] | None = None
+        self.metrics_host = QWidget()
+        self.metrics_host.setLayout(self.cards_grid)
+        self.cards_grid.setContentsMargins(0, 0, 0, 0)
+        self.body.addWidget(self.today_card)
         self.body.addWidget(self.filters_card)
-        self.body.addLayout(self.cards_grid)
+        self.body.addWidget(self.metrics_host)
 
         self.chart_card = GlassCard("📈 Saldo histórico e previsão", strong=True)
         self.chart_card.set_compact_header(
@@ -413,6 +430,7 @@ class DashboardPage(BasePage):
             text="Passa o rato para explorar e clica numa barra para abrir os movimentos.",
         )
         self.waterfall_card.v.addWidget(self.waterfall)
+        self._fill_card_with_chart(self.waterfall_card, self.waterfall)
 
         self.budget_chart = BudgetForecastChart(lambda: self.app.theme)
         self.budget_chart.category_clicked.connect(self._open_budget_category)
@@ -556,7 +574,7 @@ class DashboardPage(BasePage):
             )
             self.cashflow_range_group.addButton(chip)
             cashflow_controls.addWidget(chip)
-        self.cashflow_open_btn = QPushButton("Abrir Centro financeiro →")
+        self.cashflow_open_btn = QPushButton("Abrir previsão →")
         self.cashflow_open_btn.setObjectName("Secondary")
         self.cashflow_open_btn.setCursor(Qt.PointingHandCursor)
         self.cashflow_open_btn.clicked.connect(lambda: self.app.goto("centro"))
@@ -590,6 +608,7 @@ class DashboardPage(BasePage):
         self.cashflow_hint.setWordWrap(True)
         self.cashflow_card.v.addWidget(self.cashflow_hint)
         self.cashflow_card.v.addWidget(self.cashflow_chart)
+        self._fill_card_with_chart(self.cashflow_card, self.cashflow_chart)
 
         self.donut_card = GlassCard("🍩 Despesas por categoria")
         self.donut.category_clicked.connect(self._on_treemap_clicked)
@@ -633,6 +652,8 @@ class DashboardPage(BasePage):
 
         self.insights = DecisionBriefingCard(self)
         self.insights.action_requested.connect(self._open_decision_action)
+        self.upcoming_card = UpcomingBillsCard(self)
+        self.upcoming_card.open_requested.connect(lambda: self.app.goto("pagamentos"))
 
         from ui.components.charts import (
             BubbleChart,
@@ -751,6 +772,18 @@ class DashboardPage(BasePage):
         self._migrate_dashboard_card_preferences()
         self._dashboard_layout_signature: tuple[Any, ...] | None = None
         self._dashboard_row_count = 0
+        cards = {key: card for key, _setting, card, _span in self.dashboard_cards}
+        extras = {"today": (self.today_card, self.metrics_host)}
+        self.body.insertWidget(
+            0,
+            self.add_sections(
+                "dashboard_section",
+                [
+                    (key, label, (*extras.get(key, ()), *(cards[name] for name in names)))
+                    for key, label, names in DASHBOARD_SECTIONS
+                ],
+            ),
+        )
 
         self._apply_dashboard_density()
         self.startup_status_label = QLabel(
@@ -1017,6 +1050,7 @@ class DashboardPage(BasePage):
             "expense_work_time_card": ("", "neutral"),
             "goals_card": ("", "neutral"),
             "insights": ("", "neutral"),
+            "upcoming_card": ("Próximos 90 dias", "neutral"),
             "radar_card": ("", "neutral"),
             "treemap_card": ("", "neutral"),
             "bubble_card": ("", "neutral"),
@@ -2089,6 +2123,12 @@ class DashboardPage(BasePage):
         self.rebuild_layout(force=True)
         self.refresh()
 
+    def show_section(self, key: str, *, persist: bool = True) -> None:
+        super().show_section(key, persist=persist)
+        self.section_bar.setVisible(self._active_section != "all")
+        self.show_all_action.setChecked(self._active_section == "all")
+        self.rebuild_layout()
+
     def rebuild_layout(self, force: bool = False):
         if self._initial_load_pending and not force:
             return
@@ -2107,11 +2147,14 @@ class DashboardPage(BasePage):
         visible = [
             (key, widget, preferred_span)
             for key, setting_key, widget, preferred_span in self.dashboard_cards
-            if self.card_should_show(widget) and self._density_allows_card(key)
+            if self.section_shows(widget)
+            and self.card_should_show(widget)
+            and (self._active_section != "all" or self._density_allows_card(key))
         ]
         visible = arrange_dashboard_companions(visible, cols)
         balanced_feature_columns = uses_balanced_feature_columns(visible, cols)
         signature = (
+            self._active_section,
             cols,
             self.dashboard_density,
             tuple(key for key, _widget, _span in visible),
@@ -2131,11 +2174,16 @@ class DashboardPage(BasePage):
         if not visible:
             return
 
-        placements = plan_dashboard_layout(
-            visible,
-            cols,
-            balanced_feature_columns=balanced_feature_columns,
-        )
+        if self._active_section != "all":
+            placements = plan_section_layout(
+                self._active_section, [entry[0] for entry in visible], cols
+            )
+        else:
+            placements = plan_dashboard_layout(
+                visible,
+                cols,
+                balanced_feature_columns=balanced_feature_columns,
+            )
         visible_widgets = {key: widget for key, widget, _span in visible}
         row_minimums: dict[int, int] = {}
         for placement in placements:
@@ -2164,6 +2212,8 @@ class DashboardPage(BasePage):
             cols,
             balanced_feature_columns=balanced_feature_columns,
         )
+        if self._active_section != "all":
+            column_stretches = SECTION_PAIRS.get(self._active_section, ((), (1, 1)))[1]
         for grid_col, stretch in enumerate(column_stretches):
             self.dashboard_grid.setColumnStretch(grid_col, stretch)
         self.dashboard_grid.setSpacing(dashboard_grid_spacing(cols))
@@ -2899,8 +2949,10 @@ class DashboardPage(BasePage):
         enabled_modules = {
             key
             for key, _setting_key, card, _span in self.dashboard_cards
-            if self.should_compute_card(card) and self._density_allows_card(key)
+            if self.should_compute_card(card)
         }
+        if "upcoming" in enabled_modules or self.should_compute_card(self.today_card):
+            enabled_modules.add("insights")  # They read the same figures.
         self.worker = DashboardWorker(
             request_id,
             self.repo,
@@ -3595,8 +3647,11 @@ class DashboardPage(BasePage):
         if self.should_compute_card(self.goals_card):
             self.refresh_goals(data.get("goals", []))
         briefing_data = data.get("decision_briefing", {}) or {}
-        if self.should_compute_card(self.insights):
-            self.refresh_insights(briefing_data)
+        self._today_data = (
+            briefing_data,
+            (data.get("cashflow_forecast") or {}).get("events") or [],
+        )
+        self._show_today_blocks()
         refresh_alerts = getattr(self.app, "refresh_alert_badge", None)
         if callable(refresh_alerts):
             review_total = int(
@@ -3619,6 +3674,20 @@ class DashboardPage(BasePage):
         QTimer.singleShot(120, self.app.sync_content_size)
         QTimer.singleShot(180, self._enforce_category_chart_separation)
         self.mark_data_updated()
+
+    def _show_today_blocks(self) -> None:
+        briefing, events = self._today_data
+        privacy = self.app.theme.privacy
+        self.today_card.set_data(briefing.get("safe_to_spend") or {}, privacy=privacy)
+        self.upcoming_card.set_events(events, privacy=privacy, today=date.today())
+        if self.should_compute_card(self.insights):
+            self.refresh_insights(briefing)
+
+    def update_export_privacy_labels(self) -> None:
+        super().update_export_privacy_labels()
+        if self._today_data is not None:
+            # These amounts are plain text: hide them now, not after the reload.
+            self._show_today_blocks()
 
     def refresh_goals(self, rows: list[Any] | None = None) -> None:
         while self.goals_card.v.count() > 1:

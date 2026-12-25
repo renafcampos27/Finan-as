@@ -66,7 +66,7 @@ from ui.core import (
 )
 from ui.core.smart_table import SmartTableWidgetItem as QTableWidgetItem
 from utils.app_logging import log_exception
-from utils.helpers import decimal_comma, BLUE, GREEN, ORANGE, RED, eur, open_path, safe_float
+from utils.helpers import decimal_comma, BLUE, GREEN, ORANGE, RED, eur, open_path, safe_float, table_date
 from services.documents import (
     AttachmentIntegrityError,
     AttachmentValidationError,
@@ -79,7 +79,7 @@ if TYPE_CHECKING:
 
 class FinanceCenterPage(BasePage):
     def __init__(self, app: "LiquidFinanceApp"):
-        super().__init__(app, "Centro financeiro", "")
+        super().__init__(app, "Previsão e alertas", "")
         self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Minimum)
         self._cashflow_marked_dates: set[str] = set()
         self._cashflow_events_by_date: dict[str, list[dict]] = {}
@@ -119,7 +119,7 @@ class FinanceCenterPage(BasePage):
             self.forecast.title_label.setSizePolicy(
                 QSizePolicy.Expanding, QSizePolicy.Fixed
             )
-        self.alerts = GlassCard("🚦 Centro de alertas", strong=True)
+        self.alerts = GlassCard("🚦 Alertas", strong=True)
         self.recurring = GlassCard("🔔 Próximos eventos")
         self.recurring.v.setAlignment(Qt.AlignTop)
         self.recurring.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Maximum)
@@ -153,19 +153,19 @@ class FinanceCenterPage(BasePage):
             alert_controls_wrap, margin=0, hspacing=6, vspacing=6
         )
         self.alert_filter = QComboBox()
+        self.alert_filter.setAccessibleName("Prioridade dos alertas")
         self.alert_filter.addItem("Todos", "all")
         self.alert_filter.addItem("🚨 Críticos", "critical")
         self.alert_filter.addItem("⚠️ Atenção", "warning")
         self.alert_filter.addItem("ℹ️ Informação", "info")
         self.alert_open_btn = QPushButton("Abrir detalhe")
         self.alert_open_btn.setObjectName("Primary")
-        self.alert_dismiss_btn = QPushButton("Ocultar selecionado")
+        self.alert_dismiss_btn = QPushButton("Ocultar")
         self.alert_restore_btn = QPushButton("Repor ocultos")
         self.alert_snooze_btn = QPushButton("Adiar 7 dias")
         self.alert_snooze_btn.setAccessibleName("Adiar o alerta selecionado por sete dias")
         self.quality_check_btn = QPushButton("Qualidade e origem")
         self.quality_check_btn.setAccessibleName("Abrir checklist opcional de qualidade e origem dos números")
-        alert_controls.addWidget(QLabel("Prioridade"))
         alert_controls.addWidget(self.alert_filter)
         alert_controls.addWidget(self.alert_restore_btn)
         alert_controls.addWidget(self.quality_check_btn)
@@ -328,7 +328,34 @@ class FinanceCenterPage(BasePage):
             max_columns=2,
             min_column_width=520,
         )
+        self.body.insertWidget(
+            0,
+            self.add_sections(
+                "finance_center_section",
+                [
+                    ("alerts", "🔔 Alertas", (self.alerts,)),
+                    ("next", "📅 Próximos", (self.summary_left, self.recurring)),
+                    (
+                        "forecast",
+                        "📈 Previsão",
+                        (
+                            self.cashflow_card,
+                            self.commitments_card,
+                            self.runway_card,
+                            self.recurring_timeline_card,
+                            self.budget_variance_card,
+                        ),
+                    ),
+                ],
+            ),
+        )
         self.alert_filter.currentIndexChanged.connect(self._fill_alert_table)
+        self.enable_with_selection(
+            self.alert_table,
+            self.alert_open_btn,
+            self.alert_dismiss_btn,
+            self.alert_snooze_btn,
+        )
         self.alert_open_btn.clicked.connect(self._open_selected_alert)
         self.alert_dismiss_btn.clicked.connect(self._dismiss_selected_alert)
         self.alert_restore_btn.clicked.connect(self._restore_alerts)
@@ -825,9 +852,9 @@ class FinanceCenterPage(BasePage):
             )
             values = [
                 label,
-                str(alert.get("date") or "—")[:10],
+                table_date(alert.get("date")) or "—",
                 ("Dados ocultos" if self.app.theme.privacy else
-                 f"{alert.get('origin')} · {alert.get('title')} · {alert.get('message')}"),
+                 f"{alert.get('title')} · {alert.get('message')}"),
                 ("•••" if self.app.theme.privacy else alert.get("category") or "—"),
                 eur(alert.get("amount", 0), self.app.theme.privacy),
             ]
@@ -835,7 +862,7 @@ class FinanceCenterPage(BasePage):
                 item = QTableWidgetItem(str(value))
                 if column == 2:
                     item.setToolTip("Dados ocultos" if self.app.theme.privacy else html.escape(
-                        f"Origem: {alert.get('origin')}\nPrazo: {alert.get('deadline') or 'Sem prazo definido'}"
+                        f"Origem: {str(alert.get('origin') or '').split(' · ')[0]}\nPrazo: {alert.get('deadline') or 'Sem prazo definido'}"
                     ))
                 if column == 0:
                     item.setForeground(self.ink(color))
@@ -1255,7 +1282,7 @@ class DocumentsPage(BasePage):
         archive_status.addStretch(1)
         card.v.addLayout(archive_status)
 
-        self.body.addLayout(top)
+        self.add_page_actions(top)
         self.body.addWidget(self.storage_card)
         self.body.addWidget(card)
         self.refresh_btn.clicked.connect(lambda: self.refresh())

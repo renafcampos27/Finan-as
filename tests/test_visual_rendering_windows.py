@@ -97,7 +97,7 @@ def test_real_windows_visual_probe_has_fonts_and_readable_capture(tmp_path) -> N
         assert capture["sticky_summary_visible_on_scroll"] is True
         assert capture["sticky_summary_text"] == capture["filter_summary"]
         assert all(capture["dashboard_card_contexts"].values())
-        assert len(capture["dashboard_card_contexts"]) == 15
+        assert len(capture["dashboard_card_contexts"]) == 16
         assert all(capture["metric_contexts"])
         assert "Dados até" in capture["chart_data_context"]
         assert "confiança" in capture["chart_data_context"]

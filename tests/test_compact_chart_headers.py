@@ -119,6 +119,10 @@ def test_audited_card_headers_and_descriptions_stay_compact(
         simulations_page = window.pages["simulacoes"]
         budgets_page = window.pages["orcamentos"]
         dashboard_page = window.pages["dashboard"]
+        # Cards have no layout before the first load, nor in a closed tab.
+        dashboard_page.start_initial_load()
+        dashboard_page.show_section("all", persist=False)
+        QTest.qWait(300)
         checks = (
             ("dinamica", dynamic_page.results_card),
             ("historico", history_page.monthly_distribution_card),
@@ -185,21 +189,9 @@ def test_audited_card_headers_and_descriptions_stay_compact(
             responsive_dashboard_labels = [
                 dashboard_page.page_title_label,
                 dashboard_page.data_updated_label,
-                dashboard_page.insights.summary_title,
-                dashboard_page.insights.summary_meta,
-                dashboard_page.insights.scope_summary,
-                dashboard_page.insights.method_label,
+                dashboard_page.today_card.left_label,
+                dashboard_page.insights.calm_label,
             ]
-            for row in dashboard_page.insights.priority_rows:
-                responsive_dashboard_labels.extend(
-                    (
-                        row.scope_label,
-                        row.title_label,
-                        row.message_label,
-                        row.metrics_label,
-                        row.evidence_label,
-                    )
-                )
             for label in responsive_dashboard_labels:
                 if not label.isVisibleTo(dashboard_page) or not label.text().strip():
                     continue

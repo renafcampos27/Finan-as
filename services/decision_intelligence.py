@@ -9,9 +9,10 @@ from __future__ import annotations
 
 import math
 from collections.abc import Iterable, Mapping
-from datetime import date, timedelta
+from datetime import date
 from typing import Any
 
+from services.spending_allowance import spending_allowance
 from utils.helpers import decimal_comma, safe_float
 
 
@@ -1070,72 +1071,38 @@ def build_decision_briefing(
     urgent_count = sum(1 for row in ordered if row.get("tone") == "negative")
     warning_count = sum(1 for row in ordered if row.get("tone") == "warning")
 
-    # U5: Deterministic Safe-to-Spend ("Livre para Gastar") synthesis
-    import calendar as _cal
-
+    # What is left to spend: the tighter of cash after bills and the budget.
     liquid_balance: float | None = None
     if current_balance is not None:
         liquid_balance = safe_float(current_balance)
     elif has_cashflow:
         liquid_balance = safe_float(cashflow.get("starting_balance"))
 
-    horizon_end = reference_day + timedelta(days=30)
-    committed_30d = 0.0
-    events_raw = cashflow.get("events") or []
-    for ev in events_raw:
-        if not isinstance(ev, Mapping):
-            continue
-        ev_amount = safe_float(ev.get("amount"))
-        if ev_amount >= 0:
-            continue
-        raw_ev_date = str(ev.get("date") or "")[:10]
-        try:
-            ev_day = date.fromisoformat(raw_ev_date) if len(raw_ev_date) == 10 else None
-        except ValueError:
-            ev_day = None
-        if ev_day is not None and reference_day <= ev_day <= horizon_end:
-            committed_30d += abs(ev_amount)
-    if committed_30d <= 0.0 and safe_float(subscription_total) > 0:
-        committed_30d = max(0.0, safe_float(subscription_total))
-
-    remaining_budgets = sum(
-        max(0.0, safe_float(row.get("budget")) - safe_float(row.get("spent")))
-        for row in budget_rows
-        if safe_float(row.get("budget")) > 0
-    )
-    days_in_month = _cal.monthrange(reference_day.year, reference_day.month)[1]
-    days_left = max(1, days_in_month - reference_day.day + 1)
-
+    safe_to_spend: dict[str, Any] = {"available": False}
     if liquid_balance is not None and has_data:
-        safe_amount = round(liquid_balance - committed_30d, 2)
-        daily_safe = round(max(0.0, safe_amount) / days_left, 2)
-        safe_tone = (
-            "negative"
-            if safe_amount < 0
-            else "warning"
-            if daily_safe < 15.0
-            else "positive"
+        allowance = spending_allowance(
+            liquid_balance,
+            cashflow.get("events") or [],
+            budget_rows,
+            reference_day,
+            monthly_subscriptions=safe_float(subscription_total),
         )
-        safe_to_spend: dict[str, Any] = {
-            "available": True,
-            "liquid_balance": round(liquid_balance, 2),
-            "committed_30d": round(committed_30d, 2),
-            "remaining_budgets": round(remaining_budgets, 2),
-            "amount": safe_amount,
-            "daily_allowance": daily_safe,
-            "days_left": days_left,
-            "tone": safe_tone,
-        }
-    else:
+        total_limit = sum(max(0.0, safe_float(row.get("budget"))) for row in budget_rows)
         safe_to_spend = {
-            "available": False,
-            "liquid_balance": 0.0,
-            "committed_30d": 0.0,
-            "remaining_budgets": round(remaining_budgets, 2),
-            "amount": 0.0,
-            "daily_allowance": 0.0,
-            "days_left": days_left,
-            "tone": "neutral",
+            "available": True,
+            "liquid_balance": allowance.balance,
+            "committed_30d": allowance.bills,
+            "amount": allowance.amount,
+            "daily_allowance": allowance.daily,
+            "days_left": allowance.days,
+            "until": allowance.until.isoformat(),
+            "limited_by": allowance.limited_by,
+            "budget_used": (
+                1 - allowance.budget_left / total_limit
+                if allowance.budget_left is not None and total_limit > 0
+                else None
+            ),
+            "tone": allowance.tone,
         }
 
     # U5: Unified Review Queue ("Fila Por Rever")

@@ -148,7 +148,7 @@ def test_expand_select_similar_sort_edit_and_mask(empty_profile, monkeypatch):
         assert "Secret" not in page.detail_text.text()
         win.theme.privacy = False
         page.update_export_privacy_labels()
-        assert "Secret Account" in page.detail_text.text()
+        assert page.movement_editor.account.currentText() == "Secret Account"
         panel.button.click()
         page.view_mode.setCurrentText("Compacta")
         assert model.expanded_row is None

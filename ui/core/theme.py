@@ -151,7 +151,12 @@ class Theme:
             self.text = "#F8FAFC"
             self.muted = "#A7B2C4"
             self.border = "rgba(255,255,255,0.13)"
-            # Milky input surfaces: more readable than fully transparent glass.
+            # Fields are as dark as the lists beside them.
+            self.field = "rgba(15,23,42,0.72)"
+            self.field_text = "#F8FAFC"
+            self.field_focus = "#0F172A"
+            self.field_border = "rgba(148,163,184,0.42)"
+            # Light surfaces that stay light in both themes, such as tooltips.
             self.input = "rgba(255,255,255,0.66)"
             self.input_text = "#0F172A"
             self.input_popup = "#FFFFFF"
@@ -202,6 +207,10 @@ class Theme:
             self.muted = "#526077"
             self.border = "rgba(20,32,53,0.16)"
             # Milky input surfaces: consistent with the Liquid Glass look.
+            self.field = "rgba(255,255,255,184)"
+            self.field_text = "#142035"
+            self.field_focus = "#FFFFFF"
+            self.field_border = "rgba(20,32,53,0.22)"
             self.input = "rgba(255,255,255,184)"
             self.input_text = "#142035"
             self.input_popup = "#FFFFFF"
@@ -266,6 +275,10 @@ class Theme:
                 "surface_subtle": self.surface_subtle,
                 "surface_subtle_border": self.surface_subtle_border,
                 "sidebar": self.sidebar,
+                "field": self.field,
+                "field_text": self.field_text,
+                "field_focus": self.field_focus,
+                "field_border": self.field_border,
                 "input": self.input,
                 "button_surface": self.button_surface,
                 "input_popup": self.input_popup,

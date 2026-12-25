@@ -47,6 +47,7 @@ except (
     sys.exit(1)
 
 from ui.components.buttons import WrappedTextButton
+from ui.components.section_bar import SectionBar
 from ui.components import (
     BalanceChart,
     CategoryForecastAccuracyChart,
@@ -150,7 +151,7 @@ class MonthlyReviewPage(BasePage):
         self.text.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
         card = GlassCard("Relatório inteligente do mês", strong=True)
         card.v.addWidget(self.text)
-        self.body.addLayout(top)
+        self.add_page_actions(top)
         self.body.addLayout(self.cards)
         self.body.addWidget(card)
         self.gen.clicked.connect(self.refresh)
@@ -421,7 +422,7 @@ class ScoreDetailsPage(BasePage):
         self.method_hint = CardNote(self.actions_card)
         self.actions_card.v.addLayout(self.actions_content)
 
-        self.body.addLayout(top)
+        self.add_page_actions(top)
         self.body.addLayout(self.summary)
         self.body.addLayout(self.visual_grid)
         self.body.addWidget(self.dimension_card)
@@ -663,7 +664,7 @@ class ScoreDetailsPage(BasePage):
 
 class PdfReportsPage(BasePage):
     def __init__(self, app: "LiquidFinanceApp"):
-        super().__init__(app, "Relatórios PDF", "Relatório mensal/anual exportável")
+        super().__init__(app, "Relatórios", "Relatório mensal/anual exportável")
         top = QHBoxLayout()
         self.year = QComboBox()
         self.year.addItems([str(y) for y in self.repo.available_years()])
@@ -680,11 +681,12 @@ class PdfReportsPage(BasePage):
         top.addWidget(self.export)
         self.preview = QTextEdit()
         self.preview.setReadOnly(True)
+        self.preview.setObjectName("PaperPreview")  # Shown as it will print.
         self.preview.setMinimumHeight(320)
         self.preview.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
         card = GlassCard("Pré-visualização", strong=True)
         card.v.addWidget(self.preview)
-        self.body.addLayout(top)
+        self.add_page_actions(top)
         self.body.addWidget(card)
         self.year.currentIndexChanged.connect(self.refresh)
         self.month.currentIndexChanged.connect(self.refresh)
@@ -940,7 +942,7 @@ class HealthPage(BasePage):
         self.open_protection_btn = QPushButton("Abrir proteção e backups")
         self.open_protection_btn.setObjectName("Secondary")
         self.open_protection_btn.clicked.connect(
-            lambda _checked=False: self.app.goto("definicoes")
+            lambda _checked=False: self.app.open_settings("backup")
         )
         self.protection_card = GlassCard("🛡️ Proteção e recuperação", strong=True)
         self.protection_card.setProperty("pageCardKey", "data_protection_health")
@@ -1681,37 +1683,22 @@ class ReportsPage(BasePage):
         self.history_card.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
         self.history_card.v.addWidget(self.table)
 
-        self.section_bar = QFrame()
-        self.section_bar.setObjectName("SegmentedFilterBar")
-        section_bar_layout = FlowLayout(
-            self.section_bar, margin=6, hspacing=6, vspacing=6
-        )
-        self.section_buttons: dict[str, QPushButton] = {}
-        for sec_key, sec_label in (
-            ("overview", "📊 Visão Geral & Comparação"),
-            ("forecast", "🎯 Previsões & Anomalias"),
-            ("seasonality", "🗓️ Sazonalidade & Comerciantes"),
-            ("all", "📑 Tudo"),
-        ):
-            btn = QPushButton(sec_label.replace("&", "&&"))
-            btn.setCheckable(True)
-            btn.setCursor(Qt.PointingHandCursor)
-            btn.setObjectName("WorkspaceTab")
-            btn.clicked.connect(
-                lambda _checked=False, k=sec_key: self._set_reports_section(k)
+        self.section_bar = SectionBar(
+            (
+                ("overview", "📊 Resumo"),
+                ("compare", "↔️ Comparar períodos"),
+                ("forecast", "🎯 Previsões e anomalias"),
+                ("seasonality", "🗓️ Hábitos e comerciantes"),
+                ("all", "📑 Tudo"),
             )
-            section_bar_layout.addWidget(btn)
-            self.section_buttons[sec_key] = btn
+        )
+        self.section_bar.changed.connect(self._set_reports_section)
+        self.section_buttons = self.section_bar.buttons
 
-        self.body.addLayout(top)
+        self.add_page_actions(top)
         self.body.addLayout(self.summary)
         self.body.addWidget(self.section_bar)
-        self.register_filter_panel(
-            self.comparison_card,
-            expander=lambda expanded: (
-                self._set_reports_section("overview") if expanded else None
-            ),
-        )
+        self.register_filter_panel(self.comparison_card)
         self.body.addWidget(self.balance_card)
         self.body.addWidget(self.category_card)
         self.body.addWidget(self.comparison_card)
@@ -1758,10 +1745,9 @@ class ReportsPage(BasePage):
             "overview": (
                 self.balance_card,
                 self.category_card,
-                self.comparison_card,
-                self.comparison_explanations_card,
                 self.history_card,
             ),
+            "compare": (self.comparison_card, self.comparison_explanations_card),
             "forecast": (
                 self.anomaly_card,
                 self.forecast_accuracy_card,
@@ -1785,6 +1771,10 @@ class ReportsPage(BasePage):
         sync = getattr(self.app, "sync_content_size", None)
         if callable(sync):
             sync()
+
+    def focus_primary_filters(self):
+        self._set_reports_section("compare")
+        return super().focus_primary_filters()
 
     def _set_reports_section(self, section_key: str, *, persist: bool = True) -> None:
         if section_key not in self.section_buttons:

@@ -10,7 +10,9 @@ from PySide6.QtWidgets import (
     QDialog,
     QFileDialog,
     QGridLayout,
+    QHBoxLayout,
     QLabel,
+    QInputDialog,
     QMessageBox,
     QPushButton,
 )
@@ -24,18 +26,22 @@ from ui.components import (
     ScoreGauge,
     StackedExpenseChart,
 )
+from services.month_story import StoryFact, month_story, story_window
+from ui.components.month_story import MonthStoryCard
 from ui.components.charts import SankeyChart
 from ui.chart_detail_support import (
     movement_detail_payload,
     open_movements_view,
     period_for_chart_item,
 )
-from ui.core import BasePage, EuroSpinBox, FlowLayout
+from ui.core import BasePage
 from ui.dialogs import BudgetBucketDialog
 from utils.output_security import html_text, safe_hex_colour
 from utils.app_logging import log_exception
 from utils.helpers import (
     APP_TITLE,
+    safe_float,
+    iso,
     BLUE,
     GREEN,
     ORANGE,
@@ -57,38 +63,30 @@ class PanoramaPage(BasePage):
     def __init__(self, app: "LiquidFinanceApp"):
         super().__init__(
             app,
-            "Panorama financeiro",
+            "Resumo do mês",
             "Diagnóstico mensal, metas, análise 50/30/20 e composição de despesas",
         )
-        controls = GlassCard(strong=True)
-        self.filters_card = controls
-        row = FlowLayout(hspacing=10, vspacing=8)
+        row = QHBoxLayout()
+        row.setSpacing(8)
+        row.addStretch()
         self.month = QComboBox()
         self.month.addItems([m.capitalize() for m in PT_MONTHS])
         self.month.setCurrentIndex(date.today().month - 1)
         self.year = QComboBox()
         self.year.addItems([str(y) for y in self.repo.available_years()])
         self.year.setCurrentText(str(date.today().year))
-        self.expense_target = EuroSpinBox()
-        self.expense_target.setRange(0, 100_000_000)
-        self.expense_target.setDecimals(2)
-        self.expense_target.setSuffix(" €")
-        self.expense_target.setMaximumWidth(150)
-        self.save_target_btn = QPushButton("Guardar meta")
-        self.save_target_btn.setObjectName("Primary")
-        self.export_btn = QPushButton("Exportar relatório")
+        self.target_btn = QPushButton("🎯 Meta de gastos")
+        self.target_btn.setObjectName("Secondary")
+        self.target_btn.setToolTip("Definir quanto queres gastar no máximo neste mês")
+        self.export_btn = QPushButton("Exportar")
         for text, field in (
             ("Mês", self.month),
             ("Ano", self.year),
-            ("Meta de gastos", self.expense_target),
         ):
-            label = QLabel(text)
-            label.setFixedHeight(40)  # Centred beside the 40 px fields.
-            row.addWidget(label)
+            row.addWidget(QLabel(text))
             row.addWidget(field)
-        row.addWidget(self.save_target_btn)
+        row.addWidget(self.target_btn)
         row.addWidget(self.export_btn)
-        controls.v.addLayout(row)
 
         self.metrics = QGridLayout()
         self.metrics.setSpacing(14)
@@ -129,18 +127,39 @@ class PanoramaPage(BasePage):
         self.evo_card.v.addWidget(self.evolution)
         self.comp_card = GlassCard("Composição de despesas por mês", strong=True)
         self.comp_card.v.addWidget(self.composition)
-        self.sankey_card = GlassCard("Fluxo de Dinheiro (Sankey)", strong=True)
+        self.sankey_card = GlassCard("Para onde foi o dinheiro", strong=True)
         self.sankey_card.v.addWidget(self.sankey)
+        self.story_card = MonthStoryCard(self)
+        self.story_card.fact_clicked.connect(self._open_story_fact)
         self.content_grid = QGridLayout()
         self.content_grid.setSpacing(16)
-        self.register_filter_panel(controls)
-        self.body.addWidget(controls)
+        self.add_page_actions(row)
         self.body.addLayout(self.metrics)
+        self.body.addWidget(
+            self.add_sections(
+                "month_section",
+                [
+                    (
+                        "month",
+                        "🧭 Este mês",
+                        (
+                            self.story_card,
+                            self.diagnostic,
+                            self.fifty,
+                            self.payment,
+                            self.sankey_card,
+                        ),
+                    ),
+                    ("year", "📈 Ao longo do ano", (self.evo_card, self.comp_card)),
+                ],
+            )
+        )
+        self.body.addWidget(self.story_card)
         self.body.addLayout(self.content_grid)
         self._layout_content_cards()
         self.month.currentIndexChanged.connect(lambda *_: self.refresh())
         self.year.currentTextChanged.connect(lambda *_: self.refresh())
-        self.save_target_btn.clicked.connect(self.save_target)
+        self.target_btn.clicked.connect(self.save_target)
         self.export_btn.clicked.connect(self.export_html)
         self.refresh()
 
@@ -169,10 +188,10 @@ class PanoramaPage(BasePage):
         if columns == 3:
             self.content_grid.addWidget(self.diagnostic, 0, 0, 1, 2)
             self.content_grid.addWidget(self.fifty, 0, 2)
-            self.content_grid.addWidget(self.evo_card, 1, 0, 1, 2)
+            self.content_grid.addWidget(self.sankey_card, 1, 0, 1, 2)
             self.content_grid.addWidget(self.payment, 1, 2)
-            self.content_grid.addWidget(self.comp_card, 2, 0, 1, 3)
-            self.content_grid.addWidget(self.sankey_card, 3, 0, 1, 3)
+            self.content_grid.addWidget(self.evo_card, 2, 0, 1, 3)
+            self.content_grid.addWidget(self.comp_card, 3, 0, 1, 3)
         elif columns == 2:
             self.content_grid.addWidget(self.diagnostic, 0, 0, 1, 2)
             self.content_grid.addWidget(self.fifty, 1, 0)
@@ -315,6 +334,54 @@ class PanoramaPage(BasePage):
             category=category,
         )
 
+    def _refresh_story(self) -> None:
+        _start, _end, _ym, year, month = self.selected_period()
+        window = story_window(year, month, date.today())
+        now = (iso(window.start), iso(window.end))
+        before = (iso(window.previous_start), iso(window.previous_end))
+        facts = month_story(
+            self.repo.totals_for_payment_period(*now)["expenses"],
+            self.repo.totals_for_payment_period(*before)["expenses"],
+            {row[0]: row[1] for row in self.repo.top_categories_payment_period(*now)},
+            {row[0]: row[1] for row in self.repo.top_categories_payment_period(*before)},
+        )
+        self._story_window = window
+        self.story_card.set_story(facts, window, privacy=self.app.theme.privacy)
+        # No facts, no card: an empty one would only take space.
+        self.story_card.setProperty("empty", not facts)
+        self.story_card.setVisible(
+            bool(facts)
+            and self.section_shows(self.story_card)
+            and self.card_should_show(self.story_card)
+        )
+
+    def _apply_sections(self) -> None:
+        super()._apply_sections()
+        if self.story_card.property("empty"):
+            self.story_card.hide()
+
+    def _open_story_fact(self, fact: StoryFact) -> None:
+        window = self._story_window
+        # A category that fell to zero only has movements in the month before.
+        gone = fact.kind == "down" and not any(
+            row[0] == fact.category
+            for row in self.repo.top_categories_payment_period(
+                iso(window.start), iso(window.end)
+            )
+        )
+        start, end = (
+            (window.previous_start, window.previous_end)
+            if gone
+            else (window.start, window.end)
+        )
+        open_movements_view(
+            self.app,
+            start=iso(start),
+            end=iso(end),
+            kind="Despesas",
+            category=fact.category,
+        )
+
     def _reset_page_filters(self) -> None:
         self.month.blockSignals(True)
         self.year.blockSignals(True)
@@ -352,9 +419,13 @@ class PanoramaPage(BasePage):
         self._clear_period_highlight()
         s, e, ym, year, month = self.selected_period()
         targets = self.repo.month_target(ym)
-        self.expense_target.blockSignals(True)
-        self.expense_target.setValue(targets.get("expense_target", 0.0))
-        self.expense_target.blockSignals(False)
+        self._refresh_story()
+        limit = safe_float(targets.get("expense_target", 0.0))
+        self.target_btn.setText(
+            f"🎯 Meta: {eur(limit, self.app.theme.privacy)}"
+            if targets.get("has_row") or limit > 0
+            else "🎯 Meta de gastos"
+        )
         totals = self.repo.totals_for_payment_period(s, e)
         income = totals["income"]
         expenses = totals["expenses"]
@@ -613,8 +684,19 @@ class PanoramaPage(BasePage):
 
     def save_target(self) -> None:
         _s, _e, ym, _year, _month = self.selected_period()
-        self.repo.set_month_target(ym, self.expense_target.value())
-        QMessageBox.information(self, APP_TITLE, f"Meta de gastos guardada para {month_label(ym)}.")
+        current = safe_float(self.repo.month_target(ym).get("expense_target", 0.0))
+        value, accepted = QInputDialog.getDouble(
+            self,
+            "Meta de gastos",
+            f"Gastar no máximo em {month_label(ym)} (€).",
+            current,
+            0,
+            100_000_000,
+            2,
+        )
+        if not accepted:
+            return
+        self.repo.set_month_target(ym, value)
         self.refresh()
 
     def export_html(self) -> None:

@@ -93,7 +93,7 @@ class SplitsPage(BasePage):
     def __init__(self, app: "LiquidFinanceApp"):
         super().__init__(
             app,
-            "Divisão inteligente",
+            "Dividir despesa",
             "Divide uma despesa complexa (ex: fatura de supermercado) em múltiplas categorias.",
         )
         self._updating = False
@@ -646,7 +646,7 @@ class SmartImportPage(BasePage):
     def __init__(self, app: "LiquidFinanceApp"):
         super().__init__(
             app,
-            "Importação inteligente",
+            "Importar extrato",
             "Importar extratos CSV, OFX ou QIF, mapear colunas, ignorar duplicados e aplicar regras",
         )
         self.rows = []

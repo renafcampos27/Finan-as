@@ -21,6 +21,7 @@ from utils.app_logging import log_exception
 from utils.helpers import APP_TITLE
 from utils.qt_runtime import configure_qt_runtime, is_qt_valid
 from .theme import readable_ink
+from ui.components.section_bar import SectionBar
 from .responsive import ResponsivePolicy
 from .read_scope import settings_read_scope, read_setting, invalidate_setting_read
 
@@ -30,7 +31,7 @@ if TYPE_CHECKING:
     from main import LiquidFinanceApp
 
 try:
-    from PySide6.QtCore import QDate, QPoint, Qt, QTimer
+    from PySide6.QtCore import QDate, QEvent, QPoint, Qt, QTimer
     from PySide6.QtGui import QColor
     from PySide6.QtWidgets import (
         QAbstractItemView,
@@ -42,6 +43,7 @@ try:
         QHBoxLayout,
         QGridLayout,
         QLabel,
+        QLayout,
         QLineEdit,
         QMenu,
         QMessageBox,
@@ -145,7 +147,8 @@ class BasePage(QWidget):
         t.setMinimumWidth(0)
         t.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
         # The title says where we are; what the page does is one hover away.
-        t.setToolTip(str(subtitle or title or ""))
+        self._page_hint = str(subtitle or title or "")
+        t.setToolTip(self._page_hint)
         t.setAccessibleDescription(str(subtitle or ""))
         self.page_title_label = t
         names.addWidget(t)
@@ -153,15 +156,12 @@ class BasePage(QWidget):
         self.data_updated_label.setObjectName("PageDataFreshness")
         self.data_updated_label.setProperty("state", "stale")
         self.data_updated_label.setAccessibleName("Atualidade dos dados da página")
-        self.data_updated_label.setWordWrap(True)
-        self.data_updated_label.setMinimumWidth(0)
         self.data_updated_label.setSizePolicy(
-            QSizePolicy.Ignored,
-            QSizePolicy.Preferred,
+            QSizePolicy.Maximum, QSizePolicy.Preferred
         )
-        names.addWidget(self.data_updated_label)
         self._data_updated_at: datetime | None = None
         self.header.addLayout(names, 1)
+        self.header.addWidget(self.data_updated_label, 0, Qt.AlignVCenter)
         self.view_btn = QPushButton("⚙️ Vista ▾")
         self.view_btn.setObjectName("Secondary")
         self.view_btn.setAccessibleName("Opções de vista da página")
@@ -187,6 +187,9 @@ class BasePage(QWidget):
             )
         )
         self.header.addWidget(self.view_btn)
+        self.header.setSpacing(8)
+        self._page_actions: QWidget | None = None
+        self._page_actions_row: QVBoxLayout | None = None
         root.addLayout(self.header, 0)
         self.workspace_host = QWidget()
         self.workspace_host.setObjectName("WorkspaceHost")
@@ -201,6 +204,104 @@ class BasePage(QWidget):
         self.body.setSpacing(8)
         self.body.setAlignment(Qt.AlignTop)
         root.addLayout(self.body, 0)
+
+    def add_sections(
+        self,
+        setting: str,
+        sections: list[tuple[str, str, tuple[QWidget, ...]]],
+    ) -> SectionBar:
+        """Split the page into tabs and remember the one last used."""
+        self._section_setting = setting
+        self._section_widgets = {key: widgets for key, _label, widgets in sections}
+        self.section_bar = SectionBar(
+            ((key, label) for key, label, _widgets in sections), self
+        )
+        self.section_bar.changed.connect(self.show_section)
+        self.show_section(str(self.repo.setting(setting, "") or ""), persist=False)
+        return self.section_bar
+
+    def show_section(self, key: str, *, persist: bool = True) -> None:
+        """Show one section; ``"all"`` shows every one."""
+        if key == "all":
+            self._active_section = key
+        else:
+            self._active_section = self.section_bar.set_active(key)
+        if persist:
+            self.repo.set_setting(self._section_setting, self._active_section)
+        self._apply_sections()
+        self._sync_app_content_size()
+
+    def section_shows(self, widget: QWidget) -> bool:
+        active = getattr(self, "_active_section", "all")
+        homes = [
+            key
+            for key, widgets in getattr(self, "_section_widgets", {}).items()
+            if widget in widgets
+        ]
+        return active == "all" or not homes or active in homes
+
+    def _apply_sections(self) -> None:
+        from ui.components.cards import GlassCard
+
+        for widgets in getattr(self, "_section_widgets", {}).values():
+            for widget in widgets:
+                widget.setVisible(
+                    self.section_shows(widget)
+                    and (not isinstance(widget, GlassCard) or self.card_should_show(widget))
+                )
+        self.updateGeometry()
+
+    def add_page_actions(self, actions: QLayout) -> None:
+        """Keep the page's own controls beside its title.
+
+        They drop to a row of their own only when the window is too narrow.
+        """
+        host = QWidget(self)
+        host.setObjectName("PageActions")
+        actions.setContentsMargins(0, 0, 0, 0)
+        host.setLayout(actions)
+        self._page_actions = host
+        self._page_actions_row = QVBoxLayout()
+        self._page_actions_row.setContentsMargins(0, 0, 0, 0)
+        self.body.addLayout(self._page_actions_row)
+        self._page_actions_row.addWidget(host)
+        host.installEventFilter(self)
+        self._place_page_actions()
+
+    def eventFilter(self, watched, event):  # type: ignore[override]
+        if (
+            watched is getattr(self, "_page_actions", None)
+            and event.type() == QEvent.LayoutRequest
+        ):
+            QTimer.singleShot(0, self, self._place_page_actions)
+        return super().eventFilter(watched, event)
+
+    def _place_page_actions(self) -> None:
+        host, row = self._page_actions, self._page_actions_row
+        if host is None or row is None or not _is_qt_object_valid(host):
+            return
+        title = self.page_title_label
+        needed = (
+            title.fontMetrics().horizontalAdvance(title.text())
+            + host.layout().sizeHint().width()
+            + self.view_btn.sizeHint().width()
+            + 110  # margins and the short "a atualizar" note
+        )
+        beside_title = needed <= self.width()
+        if beside_title == (self.header.indexOf(host) >= 0):
+            return
+        if beside_title:
+            row.removeWidget(host)
+            self.header.addWidget(host)
+        else:
+            self.header.removeWidget(host)
+            row.addWidget(host)
+        QTimer.singleShot(0, self, self._sync_app_content_size)
+
+    def _sync_app_content_size(self) -> None:
+        sync = getattr(self.app, "sync_content_size", None)
+        if callable(sync):
+            sync()
 
     @staticmethod
     def _repolish(widget: QWidget) -> None:
@@ -219,7 +320,8 @@ class BasePage(QWidget):
         label = getattr(self, "data_updated_label", None)
         if label is not None and _is_qt_object_valid(label):
             try:
-                label.setText("⏳ A atualizar os dados…")
+                label.setText("⏳ A atualizar…")
+                label.show()
                 label.setProperty("state", "loading")
                 self._repolish(label)
             except RuntimeError:
@@ -242,6 +344,11 @@ class BasePage(QWidget):
                 )
                 label.setProperty("state", "fresh")
                 self._repolish(label)
+                # Up to date is the normal state: it needs no line of its own.
+                label.hide()
+                self.page_title_label.setToolTip(
+                    "\n".join(filter(None, (self._page_hint, label.text())))
+                )
             except RuntimeError:
                 pass
         self.apply_chart_calculation_contexts()
@@ -267,6 +374,7 @@ class BasePage(QWidget):
                 )
                 label.setProperty("state", "stale")
                 self._repolish(label)
+                label.show()
             except RuntimeError:
                 pass
 
@@ -287,6 +395,7 @@ class BasePage(QWidget):
                 )
                 label.setProperty("state", "stale")
                 self._repolish(label)
+                label.show()
             except RuntimeError:
                 pass
 
@@ -765,6 +874,7 @@ class BasePage(QWidget):
 
     def resizeEvent(self, event):  # type: ignore[override]
         super().resizeEvent(event)
+        self._place_page_actions()
         if self._responsive_grids:
             self._schedule_responsive_reflow()
 
@@ -799,18 +909,28 @@ class BasePage(QWidget):
         dark = bool(getattr(getattr(self.app, "theme", None), "dark", False))
         return QColor(readable_ink(color, dark))
 
-    def enable_with_selection(self, table: QAbstractItemView, *buttons: QPushButton) -> None:
-        """Turn on the buttons that act on a row only while there is one."""
-        hints = {button: button.toolTip() for button in buttons}
+    def enable_with_selection(
+        self,
+        table: QAbstractItemView,
+        *buttons: QPushButton,
+        in_menus: tuple[QPushButton, ...] = (),
+    ) -> None:
+        """Offer the buttons that act on a row only while there is one.
+
+        ``in_menus`` are never on the page: they only feed menu entries.
+        """
 
         def update(*_args: Any) -> None:
             if not _is_qt_object_valid(table):
                 return
             chosen = table.selectionModel().hasSelection()
-            for button, hint in hints.items():
+            for button in buttons:
                 if _is_qt_object_valid(button):
                     button.setEnabled(chosen)
-                    button.setToolTip(hint if chosen else "Seleciona primeiro uma linha")
+                    button.setVisible(chosen)
+            for button in in_menus:
+                if _is_qt_object_valid(button):
+                    button.setEnabled(chosen)
 
         table.selectionModel().selectionChanged.connect(update)
         for signal in (table.model().modelReset, table.model().rowsRemoved):
@@ -1297,6 +1417,7 @@ class BasePage(QWidget):
                     card.apply_phrase_preferences()
             except RuntimeError:
                 continue
+        self._apply_sections()
         self.updateGeometry()
 
     def open_card_customization(self) -> None:

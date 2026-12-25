@@ -254,11 +254,11 @@ def test_decision_card_masks_every_structured_money_value_and_emits_action(
         assert "900,00" not in texts
         assert "300,00" not in texts
         assert card.priority_rows[0].objectName() == "DecisionPriorityRow"
-        assert card.priority_rows[0].scope_label.text() == (
-            "🗓️  Orçamento · mês atual (07/2026)"
-        )
-        assert "cada prioridade" in card.scope_summary.text().casefold()
-        assert "Filtro: julho" in card.method_label.text()
+        # Period, reason and figures are one hover away, masked like the rest.
+        reason = card.priority_rows[0].toolTip()
+        assert "Período: Orçamento · mês atual (07/2026)" in reason
+        assert "520,00" not in reason and "900,00" not in reason
+        assert "Filtro: julho" in card.toolTip()
         assert not card.grab().isNull()
 
         card.priority_rows[0].action_button.click()

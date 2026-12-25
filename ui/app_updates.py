@@ -60,7 +60,7 @@ class AppUpdateController(QObject):
         self.download_progress.connect(self._progress)
         self.notification = QPushButton("Nova versão disponível")
         self.notification.setVisible(False)
-        self.notification.clicked.connect(lambda: app.goto("definicoes"))
+        self.notification.clicked.connect(lambda: app.open_settings("general"))
         app.statusBar().addPermanentWidget(self.notification)
 
     def schedule_startup_check(self) -> None:

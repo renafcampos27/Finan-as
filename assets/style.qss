@@ -120,117 +120,54 @@
         QLabel#MetricStatus[tone="warning"] { background: rgba(@warning_rgb@,38); border-color: rgba(@warning_rgb@,74); }
         QLabel#MetricStatus[tone="negative"] { background: rgba(@negative_rgb@,34); border-color: rgba(@negative_rgb@,70); }
         QLabel#MetricStatus[tone="neutral"] { background: rgba(@primary_rgb@,32); border-color: rgba(@primary_rgb@,66); }
-        QFrame#DecisionSummary {
-            background: @button_surface@;
-            border: 1px solid @input_border@;
-            border-left: 4px solid @primary@;
-            border-radius: 15px;
-        }
-        QFrame#DecisionSummary[tone="positive"] { border-left-color: @positive@; }
-        QFrame#DecisionSummary[tone="warning"] { border-left-color: @warning@; }
-        QFrame#DecisionSummary[tone="negative"] { border-left-color: @negative@; }
-        QLabel#DecisionEyebrow {
-            color: @muted@;
+        QFrame#DecisionPriorityRow {
             background: transparent;
-            font-size: @fs_xs@;
-            font-weight: 850;
-            letter-spacing: 0.5px;
+            border: 0;
+            border-bottom: 1px solid @border@;
         }
-        QLabel#DecisionSummaryTitle {
+        QFrame#DecisionPriorityRow:hover { background: @hover@; }
+        QPushButton#StoryRow {
             color: @text@;
             background: transparent;
-            font-size: @fs_xl@;
-            font-weight: 850;
-        }
-        QLabel#DecisionSummaryMeta {
-            color: @muted@;
-            background: transparent;
-            font-size: @fs_sm@;
+            border: 0;
+            border-radius: @r_lg@;
+            padding: 7px 8px;
+            font-size: @fs_md@;
             font-weight: 650;
+            text-align: left;
         }
-        QLabel#DecisionScopeSummary {
+        QPushButton#StoryRow:hover, QPushButton#StoryRow:focus { background: @hover@; }
+        QLabel#DecisionDot { background: transparent; color: @primary@; font-size: @fs_md@; }
+        QLabel#DecisionDot[tone="positive"] { color: @positive@; }
+        QLabel#DecisionDot[tone="warning"] { color: @warning@; }
+        QLabel#DecisionDot[tone="negative"] { color: @negative@; }
+        QLabel#DecisionValue, QLabel#TodayValue {
             color: @text@;
-            background: rgba(@primary_rgb@,20);
-            border: 1px solid rgba(@primary_rgb@,46);
-            border-radius: 9px;
-            padding: 5px 8px;
-            font-size: @fs_xs@;
-            font-weight: 650;
-        }
-        QLabel#DecisionCoverage,
-        QLabel#DecisionRank,
-        QLabel#DecisionImpact {
-            color: @text@;
-            background: rgba(@primary_rgb@,28);
-            border: 1px solid rgba(@primary_rgb@,62);
-            border-radius: 9px;
-            padding: 3px 7px;
-            font-size: @fs_xs@;
+            background: transparent;
+            font-size: @fs_base@;
             font-weight: 800;
         }
-        QLabel#DecisionCoverage[tone="positive"],
-        QLabel#DecisionRank[tone="positive"],
-        QLabel#DecisionImpact[tone="positive"] {
-            background: rgba(@positive_rgb@,30);
-            border-color: rgba(@positive_rgb@,68);
+        QLabel#TodayName { color: @text@; background: transparent; font-size: @fs_base@; font-weight: 600; }
+        QLabel#TodayWhen, QLabel#TodayDetail {
+            color: @muted@;
+            background: transparent;
+            font-size: @fs_base@;
+            font-weight: 600;
         }
-        QLabel#DecisionCoverage[tone="warning"],
-        QLabel#DecisionRank[tone="warning"],
-        QLabel#DecisionImpact[tone="warning"] {
-            background: rgba(@warning_rgb@,34);
-            border-color: rgba(@warning_rgb@,72);
+        QLabel#TodayAmount {
+            color: @text@;
+            background: transparent;
+            font-size: 32px;
+            font-weight: 850;
         }
-        QLabel#DecisionCoverage[tone="negative"],
-        QLabel#DecisionRank[tone="negative"],
-        QLabel#DecisionImpact[tone="negative"] {
-            background: rgba(@negative_rgb@,30);
-            border-color: rgba(@negative_rgb@,68);
-        }
-        QFrame#DecisionPriorityRow {
-            background: @card@;
-            border: 1px solid @input_border@;
-            border-left: 4px solid @primary@;
-            border-radius: 15px;
-        }
-        QFrame#DecisionPriorityRow:hover {
-            background: @card_strong@;
-            border-color: rgba(@primary_rgb@,86);
-        }
-        QFrame#DecisionPriorityRow[tone="positive"] { border-left-color: @positive@; }
-        QFrame#DecisionPriorityRow[tone="warning"] { border-left-color: @warning@; }
-        QFrame#DecisionPriorityRow[tone="negative"] { border-left-color: @negative@; }
+        QLabel#TodayAmount[tone="negative"] { color: @negative@; }
+        QProgressBar#TodayBar { background: @input_border@; border: 0; border-radius: 4px; }
+        QProgressBar#TodayBar::chunk { background: @primary@; border-radius: 4px; }
         QLabel#DecisionPriorityTitle {
             color: @text@;
             background: transparent;
             font-size: @fs_md@;
             font-weight: 850;
-        }
-        QLabel#DecisionPriorityMessage {
-            color: @text@;
-            background: transparent;
-            font-size: @fs_sm@;
-            font-weight: 600;
-        }
-        QLabel#DecisionScope {
-            color: @muted@;
-            background: transparent;
-            font-size: 10px;
-            font-weight: 750;
-        }
-        QLabel#DecisionMetrics {
-            color: @text@;
-            background: rgba(148,163,184,22);
-            border: 1px solid rgba(148,163,184,48);
-            border-radius: 9px;
-            padding: 5px 7px;
-            font-size: 10px;
-            font-weight: 750;
-        }
-        QLabel#DecisionEvidence {
-            color: @muted@;
-            background: transparent;
-            font-size: 10px;
-            font-weight: 600;
         }
         QPushButton#DecisionAction {
             color: @primary@;
@@ -245,12 +182,6 @@
             color: @text@;
             background: @hover@;
             border-color: @primary@;
-        }
-        QLabel#DecisionMethod {
-            color: @muted@;
-            background: transparent;
-            font-size: 10px;
-            font-weight: 600;
         }
         QWidget#DecisionRows { background: transparent; }
         QLabel#DashboardFilterSummary {
@@ -568,8 +499,8 @@
             border-radius: 18px;
         }
         QLineEdit#CommandPaletteInput {
-            background: @input@;
-            color: @input_text@;
+            background: @field@;
+            color: @field_text@;
             border: 1.5px solid rgba(@primary_rgb@,0.42);
             border-radius: 12px;
             padding: 10px 14px;
@@ -627,19 +558,19 @@
             border-color: rgba(@primary_rgb@,0.38);
         }
         QPushButton#BudgetEditButton {
-            background: rgba(255,255,255,0.86);
-            color: #0B1220;
-            border: 1.2px solid rgba(15,23,42,0.14);
+            background: @field@;
+            color: @field_text@;
+            border: 1.2px solid @field_border@;
             border-radius: 15px;
             padding: 10px 14px;
             font-weight: 700;
         }
         QPushButton#BudgetEditButton:pressed {
-            background: rgba(255,255,255,0.95);
+            background: @hover@;
             border: 1.4px solid rgba(@primary_rgb@,0.34);
         }
         QPushButton#BudgetEditButton:hover {
-            background: rgba(255,255,255,0.96);
+            background: @hover@;
             border-color: rgba(@primary_rgb@,0.38);
         }
         QPushButton#Danger { background: rgba(@negative_rgb@,0.14); color: @danger_on_tint@; }
@@ -715,10 +646,10 @@
             color: @primary@;
             border: 1px solid @nav_active_border@;
         }
-        QLineEdit, QComboBox, QDateEdit, QDoubleSpinBox, QSpinBox, QTextEdit {
-            background: @input@;
-            color: @input_text@;
-            border: 1.2px solid @input_border@;
+        QLineEdit, QComboBox, QDateEdit, QDoubleSpinBox, QSpinBox, QTextEdit, QPlainTextEdit {
+            background: @field@;
+            color: @field_text@;
+            border: 1.2px solid @field_border@;
             border-radius: 12px;
             padding: 8px 13px;
             min-height: 22px;
@@ -728,15 +659,16 @@
             selection-color: white;
         }
         QTextEdit { min-height: 40px; }
+        QTextEdit#PaperPreview, QTextEdit#PaperPreview:focus { background: #FFFFFF; color: #172033; }
         QDoubleSpinBox, QSpinBox { padding: 6px 13px; }
-        QLineEdit:disabled, QComboBox:disabled, QDateEdit:disabled, QDoubleSpinBox:disabled, QSpinBox:disabled, QTextEdit:disabled {
-            background: rgba(255,255,255,0.42);
-            color: rgba(15,23,42,0.56);
-            border: 1px solid rgba(15,23,42,0.12);
+        QLineEdit:disabled, QComboBox:disabled, QDateEdit:disabled, QDoubleSpinBox:disabled, QSpinBox:disabled, QTextEdit:disabled, QPlainTextEdit:disabled {
+            background: rgba(148,163,184,0.14);
+            color: @muted@;
+            border: 1px solid rgba(148,163,184,0.22);
         }
-        QLineEdit:focus, QComboBox:focus, QDateEdit:focus, QDoubleSpinBox:focus, QSpinBox:focus, QTextEdit:focus {
+        QLineEdit:focus, QComboBox:focus, QDateEdit:focus, QDoubleSpinBox:focus, QSpinBox:focus, QTextEdit:focus, QPlainTextEdit:focus {
             border: 2px solid @primary@;
-            background: @input_popup@;
+            background: @field_focus@;
         }
         QAbstractItemView:focus {
             border: 2px solid @primary@;
@@ -1120,10 +1052,29 @@
             font-size: @fs_xs@;
             font-weight: 600;
         }
-        QFrame#SegmentedFilterBar {
-            background: @card@;
-            border: 1px solid @border@;
-            border-radius: 14px;
+        /* Second level of tabs: lighter than the page tabs above them. */
+        QFrame#SectionBar {
+            background: transparent;
+            border: 0;
+            border-bottom: 1px solid @border@;
+        }
+        QPushButton#SectionTab {
+            background: transparent;
+            color: @muted@;
+            border: 0;
+            border-bottom: 3px solid transparent;
+            border-radius: 0;
+            padding: 6px 12px;
+            min-height: 20px;
+            font-weight: 700;
+        }
+        QPushButton#SectionTab:hover, QPushButton#SectionTab:focus {
+            color: @text@;
+            border-bottom-color: @nav_active_border@;
+        }
+        QPushButton#SectionTab:checked {
+            color: @primary@;
+            border-bottom-color: @primary@;
         }
         QFrame#EmptyStatePanel {
             background: @surface_subtle@;

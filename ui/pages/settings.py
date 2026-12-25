@@ -496,10 +496,23 @@ class SettingsPage(BasePage):
         bottom.addStretch(1)
         paths.v.addLayout(bottom)
 
-        self.body.addWidget(prefs)
         updater = getattr(self.app, "app_updates", None)
+        general = [prefs]
         if isinstance(updater, AppUpdateController):
-            self.body.addWidget(updater.make_card())
+            general.append(updater.make_card())
+        self.body.addWidget(
+            self.add_sections(
+                "settings_section",
+                [
+                    ("general", "🎨 Geral", tuple(general)),
+                    ("backup", "🛡️ Backups", (backup_card,)),
+                    ("ai", "✨ IA", (ai_card,)),
+                    ("data", "🗂️ Dados", (maintenance_card, paths)),
+                ],
+            )
+        )
+        for card in general:
+            self.body.addWidget(card)
         self.body.addWidget(backup_card)
         self.body.addWidget(ai_card)
         self.body.addWidget(maintenance_card)

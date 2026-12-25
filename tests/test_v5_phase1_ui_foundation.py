@@ -48,11 +48,8 @@ def test_scoped_transparent_styles_preserve_primary_buttons_and_version_badge(
         assert win.version_badge.text() == expected_major
         assert win.version_badge.text() != "v3"
 
-        # Ampersands in sidebar group headers must be escaped as '&&' for Qt QPushButton
         win.set_sidebar_compact(False, persist=False, contextual=False)
-        header = win.nav_group_headers.get("Dinheiro & Movimentos")
-        assert header is not None
-        assert "&&" in header.text()
+        assert list(win.nav_group_headers) == ["Dia a dia", "Perceber", "Sistema"]
     finally:
         win.auto_backup_timer.stop()
         win.pages["dashboard"].shutdown_workers()
@@ -67,9 +64,9 @@ def test_topbar_controls_subpage_favorites_and_command_palette_2(
     qapp, win = _isolated_window(tmp_path, monkeypatch)
     try:
         # Topbar executive controls exist and work
-        assert hasattr(win, "palette_btn")
+        assert hasattr(win, "palette_action")
         assert hasattr(win, "alerts_btn")
-        assert hasattr(win, "theme_toggle_btn")
+        assert hasattr(win, "theme_action")
 
         initial_dark = bool(win.theme.dark)
         win.toggle_dark_mode()

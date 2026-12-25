@@ -2134,6 +2134,16 @@ class TransactionsRepoMixin:
         rows = self.q("SELECT * FROM transactions WHERE id=?", (tx_id,))
         return rows[0] if rows else None
 
+    def last_category_for_description(self, description: str, *, income: bool) -> str:
+        """The category given to the latest movement with exactly this name."""
+        rows = self.q(
+            "SELECT category FROM transactions "
+            "WHERE description=? COLLATE NOCASE AND (amount>0)=? "
+            "AND COALESCE(category,'')<>'' ORDER BY date DESC, id DESC LIMIT 1",
+            (str(description or "").strip(), int(bool(income))),
+        )
+        return str(rows[0]["category"]) if rows else ""
+
     def transaction_splits(self, tx_id: int) -> list[Any]:
         return self.q(
             "SELECT category,category_id,percent,amount "

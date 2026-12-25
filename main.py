@@ -13,7 +13,7 @@ import os
 import sqlite3
 import sys
 import time
-from datetime import datetime
+from datetime import date, datetime
 from importlib import import_module
 from pathlib import Path
 from typing import Optional
@@ -73,6 +73,7 @@ if "--package-self-test" in sys.argv:
 
 try:
     from PySide6.QtCore import (
+        QDate,
         QEvent,
         QLockFile,
         QPoint,
@@ -81,7 +82,6 @@ try:
         QTimer,
         QUrl,
     )
-    from PySide6.QtGui import QColor
     from PySide6.QtMultimedia import QSoundEffect
     from PySide6.QtWidgets import (
         QApplication,
@@ -91,7 +91,6 @@ try:
         QDialog,
         QFileDialog,
         QFrame,
-        QGraphicsDropShadowEffect,
         QHBoxLayout,
         QInputDialog,
         QLabel,
@@ -155,6 +154,7 @@ from ui.navigation import (
     navigation_key_for_page,
     workspace_for_page,
 )
+from services.quick_entry import parse_entry, parse_question
 from ui.search_routing import resolve_route
 from ui.pages.dashboard import DashboardPage
 from ui.startup import (
@@ -1353,9 +1353,15 @@ class LiquidFinanceApp(QMainWindow):
             )
 
     def closeEvent(self, event) -> None:  # type: ignore[override]
-        history_page = self.pages.existing("historico") if hasattr(self, "pages") else None
-        prepare_to_leave = getattr(history_page, "prepare_to_leave", None)
-        if callable(prepare_to_leave) and not prepare_to_leave("close"):
+        opened = [
+            self.pages.existing(key) if hasattr(self, "pages") else None
+            for key in ("historico", "movimentos")
+        ]
+        if not all(
+            page.prepare_to_leave("close")
+            for page in opened
+            if callable(getattr(page, "prepare_to_leave", None))
+        ):
             updater = getattr(self, "app_updates", None)
             if updater is not None:
                 updater.cancel_pending()
@@ -1792,30 +1798,18 @@ class LiquidFinanceApp(QMainWindow):
         if not hasattr(self, "quick_btn"):
             return
         self._topbar_compact = bool(compact)
-        privacy_icon = "🙈" if self.theme.privacy else "👁"
+        self.privacy_btn.setText("🙈" if self.theme.privacy else "👁")
         if self._topbar_compact:
-            actions = (
-                (self.refresh_btn, "🔄", "Atualizar"),
-                (self.privacy_btn, privacy_icon, "Privacidade"),
-                (self.quick_btn, "＋", "Novo movimento"),
-            )
-            for button, text, accessible_name in actions:
-                button.setText(text)
-                button.setAccessibleName(accessible_name)
-                button.setFixedWidth(44)
+            self.quick_btn.setText("＋")
+            self.quick_btn.setFixedWidth(44)
             self.search.setPlaceholderText("🔍  Pesquisar... (Ctrl+K)")
             return
 
-        for button in (self.refresh_btn, self.privacy_btn, self.quick_btn):
-            button.setMinimumWidth(0)
-            button.setMaximumWidth(16777215)
-        self.refresh_btn.setText("🔄  Atualizar")
-        self.privacy_btn.setText(
-            "🙈  Valores ocultos" if self.theme.privacy else "👁  Privacidade"
-        )
+        self.quick_btn.setMinimumWidth(0)
+        self.quick_btn.setMaximumWidth(16777215)
         self.quick_btn.setText("＋  Novo movimento")
         self.search.setPlaceholderText(
-            "🔍  Pesquisar movimentos, categorias, páginas... (Ctrl+K)"
+            "🔍  Pesquisa, ou escreve «almoço 12,50 ontem»"
         )
 
     def _setting_list(self, key: str, default: list[str]) -> list[str]:
@@ -1919,14 +1913,6 @@ class LiquidFinanceApp(QMainWindow):
                 "true" if key in {current_key, current_navigation_key} else "false",
             )
 
-            # Ambient Glow Effect
-            shadow = QGraphicsDropShadowEffect(btn)
-            shadow.setBlurRadius(0)
-            shadow.setColor(QColor("#00E5FF"))
-            shadow.setOffset(0, 0)
-            btn.setGraphicsEffect(shadow)
-            btn.setProperty("glow", shadow)
-
             btn.clicked.connect(lambda _=False, k=key: self.goto(k))
             btn.setContextMenuPolicy(Qt.CustomContextMenu)
 
@@ -1997,21 +1983,34 @@ class LiquidFinanceApp(QMainWindow):
         self.search = QLineEdit()
         self.search.setObjectName("GlobalSearch")
         self.search.setPlaceholderText(
-            "🔍  Pesquisar movimentos, categorias, páginas... (Ctrl+K paleta)"
+            "🔍  Pesquisa, ou escreve «almoço 12,50 ontem»"
         )
         self.search.setToolTip(
-            "Omnibar: pesquisa global e navegação rápida.\nAtalhos: Ctrl+F focar pesquisa · Ctrl+K abrir Paleta de Comandos"
+            "Pesquisa páginas e movimentos.\n«almoço 12,50 ontem» regista um movimento.\n«posso gastar 300» responde logo.\nCtrl+F para escrever aqui · Ctrl+K para todos os comandos"
         )
         self.search.returnPressed.connect(self.global_search)
 
-        self.palette_btn = QPushButton("⌘")
-        self.palette_btn.setObjectName("Secondary")
-        self.palette_btn.setFixedSize(40, 40)
-        self.palette_btn.setStyleSheet("padding: 0px; font-size: 16px;")
-        self.palette_btn.setCursor(Qt.PointingHandCursor)
-        self.palette_btn.setAccessibleName("Abrir Paleta de Comandos")
-        self.palette_btn.setToolTip("Paleta de Comandos (páginas, ações e movimentos)  [Ctrl+K]")
-        self.palette_btn.clicked.connect(self.open_command_palette)
+        # Things used now and then share one menu, so the bar only keeps what
+        # is needed at any moment: search, alerts, privacy, undo and add.
+        self.more_btn = QPushButton("⋯")
+        self.more_btn.setObjectName("Secondary")
+        self.more_btn.setFixedSize(40, 40)
+        self.more_btn.setStyleSheet("padding: 0px; font-size: 16px;")
+        self.more_btn.setCursor(Qt.PointingHandCursor)
+        self.more_btn.setAccessibleName("Mais opções")
+        self.more_btn.setToolTip("Mais opções")
+        self.more_menu = QMenu(self.more_btn)
+        self.palette_action = self.more_menu.addAction(
+            "⌘  Todos os comandos\tCtrl+K", lambda: self.open_command_palette()
+        )
+        self.refresh_action = self.more_menu.addAction(
+            "🔄  Atualizar\tF5", self.refresh_all
+        )
+        self.history_action = self.more_menu.addAction(
+            "🕘  Histórico de alterações", self.open_change_history
+        )
+        self.theme_action = self.more_menu.addAction("", self.toggle_dark_mode)
+        self.more_btn.clicked.connect(self._open_more_menu)
 
         self.alerts_btn = QPushButton("🔔")
         self.alerts_btn.setObjectName("TopbarAlertBtn")
@@ -2019,20 +2018,9 @@ class LiquidFinanceApp(QMainWindow):
         self.alerts_btn.setFixedHeight(40)
         self.alerts_btn.setCursor(Qt.PointingHandCursor)
         self.alerts_btn.setProperty("hasAlerts", "false")
-        self.alerts_btn.setAccessibleName("Abrir Centro de Alertas")
-        self.alerts_btn.setToolTip("Abrir Centro Financeiro e Alertas")
+        self.alerts_btn.setAccessibleName("Abrir previsão e alertas")
+        self.alerts_btn.setToolTip("Ver previsão e alertas")
         self.alerts_btn.clicked.connect(self.open_alerts_center)
-
-        self.theme_toggle_btn = QPushButton("☀️" if self.theme.dark else "🌙")
-        self.theme_toggle_btn.setObjectName("Secondary")
-        self.theme_toggle_btn.setFixedSize(40, 40)
-        self.theme_toggle_btn.setStyleSheet("padding: 0px; font-size: 15px;")
-        self.theme_toggle_btn.setCursor(Qt.PointingHandCursor)
-        self.theme_toggle_btn.setAccessibleName("Alternar tema claro ou escuro")
-        self.theme_toggle_btn.setToolTip(
-            "Mudar para tema claro" if self.theme.dark else "Mudar para tema escuro"
-        )
-        self.theme_toggle_btn.clicked.connect(self.toggle_dark_mode)
 
         self.quick_btn = QPushButton("＋  Novo movimento")
         self.quick_btn.setObjectName("Primary")
@@ -2040,12 +2028,11 @@ class LiquidFinanceApp(QMainWindow):
         self.quick_btn.setToolTip("Adicionar novo movimento  [Ctrl+N]")
         self.quick_btn.clicked.connect(self.quick_add)
 
-        self.refresh_btn = QPushButton("🔄  Atualizar")
-        self.refresh_btn.setAccessibleName("Atualizar")
-        self.refresh_btn.setToolTip("Atualizar página atual  [F5 / Ctrl+R]")
-        self.refresh_btn.clicked.connect(self.refresh_all)
-
-        self.privacy_btn = QPushButton("👁  Privacidade")
+        self.privacy_btn = QPushButton("👁")
+        self.privacy_btn.setObjectName("Secondary")
+        self.privacy_btn.setFixedSize(40, 40)
+        self.privacy_btn.setStyleSheet("padding: 0px; font-size: 15px;")
+        self.privacy_btn.setCursor(Qt.PointingHandCursor)
         self.privacy_btn.setAccessibleName("Privacidade")
         self.privacy_btn.setToolTip("Esconder/mostrar todos os valores monetários")
         self.privacy_btn.clicked.connect(self.toggle_privacy)
@@ -2055,25 +2042,24 @@ class LiquidFinanceApp(QMainWindow):
         self.undo_btn.setFixedSize(40, 40)
         self.undo_btn.setAccessibleName("Desfazer alteração mais recente")
         self.undo_btn.clicked.connect(self.undo_latest_change)
-        self.history_btn = QPushButton("🕘")
-        self.history_btn.setObjectName("Secondary")
-        self.history_btn.setFixedSize(40, 40)
-        self.history_btn.setAccessibleName("Abrir histórico de alterações")
-        self.history_btn.setToolTip("Abrir histórico de alterações")
-        self.history_btn.clicked.connect(self.open_change_history)
 
         top.addWidget(self.search, 1)
 
-        top.addWidget(self.palette_btn)
         top.addWidget(self.alerts_btn)
-        top.addWidget(self.theme_toggle_btn)
-        top.addWidget(self.undo_btn)
-        top.addWidget(self.history_btn)
-        top.addWidget(self.refresh_btn)
         top.addWidget(self.privacy_btn)
+        top.addWidget(self.undo_btn)
+        top.addWidget(self.more_btn)
         top.addWidget(self.quick_btn)
         content.addLayout(top)
         self.refresh_undo_actions()
+
+    def _open_more_menu(self) -> None:
+        from ui.core.theme import apply_menu_theme
+
+        apply_menu_theme(self.more_menu, self.theme)
+        self.more_menu.exec(
+            self.more_btn.mapToGlobal(QPoint(0, self.more_btn.height() + 4))
+        )
 
     def refresh_undo_actions(self) -> None:
         if not hasattr(self, "undo_btn"):
@@ -2160,17 +2146,14 @@ class LiquidFinanceApp(QMainWindow):
             self.setStyleSheet(sheet)
         if not first or popup_theme_changed:
             apply_tooltip_theme(self.theme)
-        if hasattr(self, "theme_toggle_btn"):
-            self.theme_toggle_btn.setText("☀️" if self.theme.dark else "🌙")
-            self.theme_toggle_btn.setToolTip(
-                "Mudar para tema claro" if self.theme.dark else "Mudar para tema escuro"
+        if hasattr(self, "theme_action"):
+            self.theme_action.setText(
+                "☀️  Tema claro" if self.theme.dark else "🌙  Tema escuro"
             )
         if hasattr(self, "privacy_btn"):
             if self.theme.privacy:
-                self.privacy_btn.setText("🙈  Valores ocultos")
                 self.privacy_btn.setToolTip("Mostrar todos os valores monetários")
             else:
-                self.privacy_btn.setText("👁  Privacidade")
                 self.privacy_btn.setToolTip("Esconder todos os valores monetários")
             self._apply_topbar_density(self.width() < self.COMPACT_CHROME_BREAKPOINT)
         try:
@@ -2246,12 +2229,14 @@ class LiquidFinanceApp(QMainWindow):
         QTimer.singleShot(0, self.sync_content_size)
         QTimer.singleShot(120, self.sync_content_size)
 
-    def open_command_palette(self) -> None:
+    def open_command_palette(self, text: str = "") -> None:
         from ui.command_palette import CommandPaletteDialog
 
-        if not self.palette_btn.isEnabled() or self._closing:
+        if not self.palette_action.isEnabled() or self._closing:
             return
         dialog = self._active_palette = CommandPaletteDialog(self)
+        if text:
+            dialog.search.setText(text)
         try:
             if dialog.exec() == QDialog.Accepted:
                 dialog.execute_selected()
@@ -2263,8 +2248,13 @@ class LiquidFinanceApp(QMainWindow):
         self.repo.set_setting("liquid_dark", "0" if self.theme.dark else "1")
         self.apply_theme()
 
+    def open_settings(self, section: str) -> None:
+        self.goto("definicoes")
+        self.pages["definicoes"].show_section(section, persist=False)
+
     def open_alerts_center(self) -> None:
         self.goto("centro")
+        self.pages["centro"].show_section("alerts", persist=False)
 
     def refresh_alert_badge(self, count: int | None = None) -> None:
         if not hasattr(self, "alerts_btn"):
@@ -2274,12 +2264,12 @@ class LiquidFinanceApp(QMainWindow):
             self.alerts_btn.setText(f"🔔 {total}")
             self.alerts_btn.setProperty("hasAlerts", "true")
             self.alerts_btn.setToolTip(
-                f"{total} alerta(s) ativo(s) · abrir Centro Financeiro"
+                f"{total} alerta(s) ativo(s) · ver previsão e alertas"
             )
         else:
             self.alerts_btn.setText("🔔")
             self.alerts_btn.setProperty("hasAlerts", "false")
-            self.alerts_btn.setToolTip("Abrir Centro Financeiro e Alertas")
+            self.alerts_btn.setToolTip("Ver previsão e alertas")
         try:
             self.alerts_btn.style().unpolish(self.alerts_btn)
             self.alerts_btn.style().polish(self.alerts_btn)
@@ -2346,11 +2336,6 @@ class LiquidFinanceApp(QMainWindow):
             b.setProperty("active", "true" if is_active else "false")
             b.style().unpolish(b)
             b.style().polish(b)
-
-            shadow = b.property("glow")
-            if shadow:
-                shadow.setBlurRadius(20 if is_active else 0)
-                shadow.setColor(QColor("#00E5FF" if self.theme.dark else "#00B0FF"))
         last_refresh = self._page_refreshed_at.get(key, 0.0)
         needs_refresh = (
             key in self._dirty_page_keys
@@ -2594,6 +2579,9 @@ class LiquidFinanceApp(QMainWindow):
         qr_payload: str = "",
         description: str = "",
         amount: float = 0.0,
+        income: bool = False,
+        day: Optional[date] = None,
+        category: str = "",
     ) -> bool:
         """Open a new movement; return whether it was saved."""
         dialog = TransactionDialog(self.repo, self)
@@ -2601,6 +2589,15 @@ class LiquidFinanceApp(QMainWindow):
             dialog.desc.setText(description)
         if amount:
             dialog.amount.setValue(abs(amount))
+        if income:
+            dialog.kind.setCurrentText("Receita")
+        if day is not None:
+            for field in (dialog.purchase_date, dialog.payment_date):
+                field.setDate(QDate(day.year, day.month, day.day))
+        if category:
+            index = dialog.category.findText(category)
+            if index >= 0:
+                dialog.category.setCurrentIndex(index)
         if qr_payload:
             from services.pt_invoice_parser import parse_at_qr_payload
 
@@ -2683,6 +2680,12 @@ class LiquidFinanceApp(QMainWindow):
         if target:
             self.goto(target)
             self.search.clear()
+            return
+
+        if parse_question(text) is not None or parse_entry(text) is not None:
+            # A sentence with an amount is something to record or to answer.
+            self.search.clear()
+            self.open_command_palette(text)
             return
 
         # Fallback: pesquisar nos movimentos

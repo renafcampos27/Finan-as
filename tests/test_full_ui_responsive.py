@@ -140,6 +140,7 @@ def _exercise_full_app_state(tmp_path, monkeypatch, visual_state):
         window.check_subscription_reminders = lambda: None
         window.show()
         window.pages["dashboard"].start_initial_load()
+        window.pages["dashboard"].show_section("all", persist=False)
         QTest.qWait(350)
         if visual_state is None:
             # Startup must stay light: only the dashboard is materialised and a
@@ -148,8 +149,7 @@ def _exercise_full_app_state(tmp_path, monkeypatch, visual_state):
             assert window.pages["dashboard"]._dashboard_request_id == 1
             window.refresh_all()
             assert set(window.pages.keys()) == {"dashboard"}
-            # Phase 4 consolidation: 5 thematic navigation families
-            assert len(window.nav_group_headers) == 5
+            assert len(window.nav_group_headers) == 3
             assert (
                 window.repo.scalar("SELECT COUNT(*) FROM financial_state_snapshots")
                 == 1
@@ -234,8 +234,8 @@ def _exercise_full_app_state(tmp_path, monkeypatch, visual_state):
             assert visible_revenue_cards
             assert all(not card.isHidden() for card in visible_revenue_cards)
             assert set(all_pages) == set(window.page_factories)
-            # Phase 4 consolidation: 14 primary sidebar destinations (folded pages accessed via workspace tabs)
-            assert len(window.nav_buttons) == 14
+            # One destination per task; related pages are tabs inside it
+            assert len(window.nav_buttons) == 11
             assert window.version_badge.text() == f"v{APP_VERSION}"
             assert window._sidebar_contextual is True
             assert any(
@@ -578,11 +578,10 @@ def _exercise_full_app_state(tmp_path, monkeypatch, visual_state):
                 == QSizePolicy.Fixed
             )
             assert dashboard.insights.priority_rows
-            assert dashboard.insights.summary_panel.objectName() == "DecisionSummary"
             assert all(
                 row.objectName() == "DecisionPriorityRow"
                 and row.action_button.objectName() == "DecisionAction"
-                and row.metrics_label.wordWrap()
+                and row.toolTip()
                 for row in dashboard.insights.priority_rows
             )
             pdf_reports.month.setCurrentIndex(0)

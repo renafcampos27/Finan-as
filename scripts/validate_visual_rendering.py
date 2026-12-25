@@ -356,6 +356,7 @@ def _run_stress_validation(
         ):
             raise RuntimeError("O Dashboard denso não terminou a atualização.")
         window.goto("dashboard")
+        dashboard.show_section("all", persist=False)
         window.sync_content_size()
         _settle_render(app, 180)
         dashboard._enforce_category_chart_separation()
@@ -820,6 +821,7 @@ def main() -> int:
                     "O tema capturado não corresponde ao estado solicitado."
                 )
             window.goto("dashboard")
+            dashboard.show_section("all", persist=False)
             app.processEvents()
             window.sync_content_size()
             _settle_render(app)
@@ -1302,8 +1304,11 @@ def main() -> int:
 
                 portfolio_page = window.pages["carteira"]
                 window.goto("carteira")
+                portfolio_page._set_portfolio_section("all", persist=False)
                 _settle_render(app)
                 finance_page = window.pages["centro"]
+                finance_page.show_section("all", persist=False)
+                window.pages["analises"]._set_reports_section("all", persist=False)
                 health_page = window.pages["saude"]
                 visual_feature_charts = (
                     (

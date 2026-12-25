@@ -52,7 +52,7 @@ if TYPE_CHECKING:
 
 class PlanningPage(BasePage):
     def __init__(self, app: "LiquidFinanceApp"):
-        super().__init__(app, "Planeador", "")
+        super().__init__(app, "Compras planeadas", "")
         self.layout().setSpacing(2)
         self.body.setSpacing(5)
         top = QHBoxLayout()
@@ -100,7 +100,7 @@ class PlanningPage(BasePage):
             "+ Nova compra",
             self.add_purchase,
         )
-        self.body.addLayout(top)
+        self.add_page_actions(top)
         self.body.addLayout(self.summary)
         self.body.addWidget(card)
         self.body.addWidget(self.scenarios)

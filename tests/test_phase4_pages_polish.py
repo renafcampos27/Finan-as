@@ -129,7 +129,7 @@ def test_phase4_pages_end_to_end_sections_toolbars_grids_and_kpis(
         win.goto("carteira")
         portfolio = win.pages["carteira"]
         assert portfolio._active_portfolio_section == "portfolio"
-        assert not portfolio.net_worth_bridge_card.isHidden()
+        assert portfolio.net_worth_bridge_card.isHidden()
         assert not portfolio.portfolio_contribution_card.isHidden()
         assert portfolio.projection_card.isHidden()
         assert portfolio.fire_card.isHidden()
@@ -138,6 +138,8 @@ def test_phase4_pages_end_to_end_sections_toolbars_grids_and_kpis(
         portfolio._set_portfolio_section("fire")
         assert not portfolio.fire_card.isHidden()
         assert portfolio.net_worth_bridge_card.isHidden()
+        portfolio._set_portfolio_section("wealth")
+        assert not portfolio.net_worth_bridge_card.isHidden()
         portfolio._set_portfolio_section("portfolio")
 
         # 4. MovementsPage: consolidated dropdown toolbar + aboutToShow sync + alive buttons

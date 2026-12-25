@@ -282,8 +282,8 @@ def test_bugdec04_summary_count_matches_rendered_rows(qapp) -> None:
     try:
         card.set_data(_briefing_data(4), privacy=False, max_items=3)
         assert len(card.priority_rows) == 3
-        assert "3 prioridades" in card.summary_meta.text()
-        assert "4 prioridades" not in card.summary_meta.text()
+        assert "3 prioridades" in card.accessibleDescription()
+        assert "4 prioridades" not in card.accessibleDescription()
     finally:
         card.close()
 
@@ -293,7 +293,7 @@ def test_bugdec04_summary_count_all_rows_fit(qapp) -> None:
     try:
         card.set_data(_briefing_data(4), privacy=False, max_items=6)
         assert len(card.priority_rows) == 4
-        assert "4 prioridades" in card.summary_meta.text()
+        assert "4 prioridades" in card.accessibleDescription()
     finally:
         card.close()
 

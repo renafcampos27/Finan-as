@@ -28,6 +28,7 @@ DASHBOARD_CARD_SPECS = (
     DashboardCardSpec("chart", "show_chart", "chart_card", 99),
     DashboardCardSpec("donut", "show_donut", "donut_card", 2),
     DashboardCardSpec("insights", "show_insights", "insights", 1),
+    DashboardCardSpec("upcoming", "show_upcoming", "upcoming_card", 99),
     DashboardCardSpec(
         "budget_forecast",
         "show_budget_forecast",
@@ -111,7 +112,32 @@ DASHBOARD_CARD_SPECS = (
 
 DASHBOARD_CARD_SPEC_BY_KEY = {spec.key: spec for spec in DASHBOARD_CARD_SPECS}
 
+# What opens the Dashboard, and where everything else now lives.
+DASHBOARD_SECTIONS = (
+    ("today", "Hoje", ("insights", "upcoming", "chart")),
+    (
+        "money",
+        "Dinheiro",
+        ("cashflow_pulse", "savings_efficiency", "waterfall", "cashflow_calendar"),
+    ),
+    (
+        "categories",
+        "Categorias",
+        (
+            "donut",
+            "expense_work_time",
+            "radar",
+            "treemap",
+            "bubble",
+            "sankey",
+            "heatmap",
+        ),
+    ),
+    ("plans", "Planos", ("budget_forecast", "goals")),
+)
+
 _ORDER_MIGRATIONS = (
+    ("show_upcoming", "show_insights"),
     ("show_waterfall", "show_chart"),
     ("show_cashflow_pulse", "show_chart"),
     ("show_savings_efficiency", "show_cashflow_pulse"),
@@ -181,6 +207,38 @@ def arrange_dashboard_companions(
     place_companion("donut", frozenset({"insights"}))
     place_companion("cashflow_pulse", frozenset({"savings_efficiency"}))
     return arranged
+
+
+#: Short cards that share a row in their section, and how they divide it.
+SECTION_PAIRS = {
+    "today": (("insights", "upcoming"), (3, 2)),
+    "money": (("cashflow_pulse", "savings_efficiency"), (1, 1)),
+    "plans": (("budget_forecast", "goals"), (2, 1)),
+}
+
+
+def plan_section_layout(
+    section: str, keys: Sequence[str], columns: int
+) -> tuple[DashboardCardPlacement, ...]:
+    """A pair of short cards side by side, then the others across the page."""
+    placements: list[DashboardCardPlacement] = []
+    names, _shares = SECTION_PAIRS.get(section, ((), (1, 1)))
+    pair = [key for key in names if key in keys]
+    side_by_side = len(pair) == 2 and columns > 1
+    row = 0
+    for index, key in enumerate(pair):
+        placements.append(
+            DashboardCardPlacement(key, row, index, 1)
+            if side_by_side
+            else DashboardCardPlacement(key, row, 0, 2)
+        )
+        if not side_by_side or index == 1:
+            row += 1
+    for key in keys:
+        if key not in pair:
+            placements.append(DashboardCardPlacement(key, row, 0, 2))
+            row += 1
+    return tuple(placements)
 
 
 def uses_balanced_feature_columns(

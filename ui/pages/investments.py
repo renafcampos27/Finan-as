@@ -29,7 +29,6 @@ try:
         QDialog,
         QDoubleSpinBox,
         QFileDialog,
-        QFrame,
         QGridLayout,
         QHBoxLayout,
         QHeaderView,
@@ -55,6 +54,7 @@ from ui.workers import AsyncTask
 from ui.portfolio_table import HoldingsTable
 from ui.table_amounts import table_eur
 from ui.company_analysis import CompanyAnalysisSection
+from ui.components.section_bar import SectionBar
 from ui.components import (
     BenchmarkDrawdownChart,
     DebtPayoffChart,
@@ -818,34 +818,23 @@ class PortfolioPage(BasePage):
             self.summary, max_columns=4, min_column_width=190
         )
 
-        self.section_bar = QFrame()
-        self.section_bar.setObjectName("SegmentedFilterBar")
-        section_bar_layout = FlowLayout(
-            self.section_bar, margin=6, hspacing=6, vspacing=6
-        )
-        self.section_buttons: dict[str, QPushButton] = {}
-        for sec_key, sec_label in (
-            ("portfolio", "💼 Carteira & Património"),
-            ("debt", "💳 Dívidas & CH"),
-            ("projections", "🎲 Projeções & Monte Carlo"),
-            ("fire", "🔥 Independência FIRE"),
-            ("all", "📑 Tudo"),
-        ):
-            btn = QPushButton(sec_label.replace("&", "&&"))
-            btn.setCheckable(True)
-            btn.setCursor(Qt.PointingHandCursor)
-            btn.setObjectName("WorkspaceTab")
-            btn.clicked.connect(
-                lambda _checked=False, k=sec_key: self._set_portfolio_section(k)
+        self.section_bar = SectionBar(
+            (
+                ("portfolio", "💼 Carteira"),
+                ("wealth", "💎 Património"),
+                ("debt", "💳 Dívidas e casa"),
+                ("projections", "🎲 Projeções"),
+                ("fire", "🔥 Independência FIRE"),
+                ("all", "📑 Tudo"),
             )
-            section_bar_layout.addWidget(btn)
-            self.section_buttons[sec_key] = btn
+        )
+        self.section_bar.changed.connect(self._set_portfolio_section)
+        self.section_buttons = self.section_bar.buttons
 
         grid = QGridLayout()
         grid.setSpacing(16)
         grid.addWidget(self.net_worth_card, 0, 0, 1, 2)
         grid.addWidget(self.net_worth_bridge_card, 1, 0, 1, 2)
-        grid.addWidget(self.quant_cockpit_card, 2, 0, 1, 2)
         self.holdings_grid = QGridLayout()
         self.holdings_grid.setSpacing(16)
         self.holdings_grid.addWidget(self.chart_card, 0, 0)
@@ -855,6 +844,7 @@ class PortfolioPage(BasePage):
         grid.addLayout(self.holdings_grid, 3, 0, 1, 2)
         grid.addWidget(self.portfolio_contribution_card, 4, 0, 1, 2)
         grid.addWidget(self.evolution_card, 5, 0, 1, 2)
+        grid.addWidget(self.quant_cockpit_card, 11, 0, 1, 2)
         grid.addWidget(self.debt_optimizer_card, 6, 0, 1, 2)
         grid.addWidget(self.mortgage_shock_card, 7, 0, 1, 2)
         grid.addWidget(self.projection_card, 8, 0, 1, 2)
@@ -863,7 +853,7 @@ class PortfolioPage(BasePage):
         grid.setColumnStretch(0, 1)
         grid.setColumnStretch(1, 2)
 
-        self.body.addLayout(top)
+        self.add_page_actions(top)
         self.body.addLayout(self.summary)
         self.body.addWidget(self.section_bar)
         self.body.addLayout(grid)
@@ -1625,8 +1615,8 @@ class PortfolioPage(BasePage):
         )
         input_style = (
             "QDoubleSpinBox, QComboBox { "
-            f"background: {theme.input_popup}; color: {theme.input_text}; "
-            f"border: 1.2px solid {theme.input_border}; }}"
+            f"background: {theme.field}; color: {theme.field_text}; "
+            f"border: 1.2px solid {theme.field_border}; }}"
         )
         for input_widget in (
             self.projection_mode,
@@ -1950,14 +1940,13 @@ class PortfolioPage(BasePage):
     def _portfolio_section_groups(self) -> dict[str, tuple[GlassCard, ...]]:
         return {
             "portfolio": (
-                self.net_worth_card,
-                self.net_worth_bridge_card,
-                self.quant_cockpit_card,
                 self.chart_card,
                 self.table_card,
                 self.portfolio_contribution_card,
                 self.evolution_card,
+                self.quant_cockpit_card,
             ),
+            "wealth": (self.net_worth_card, self.net_worth_bridge_card),
             "debt": (
                 self.debt_optimizer_card,
                 self.mortgage_shock_card,

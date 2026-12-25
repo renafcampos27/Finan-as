@@ -42,7 +42,7 @@ def test_dashboard_card_registry_is_complete_and_unique() -> None:
     keys = [spec.key for spec in DASHBOARD_CARD_SPECS]
     setting_keys = [spec.setting_key for spec in DASHBOARD_CARD_SPECS]
 
-    assert len(keys) == len(set(keys)) == 15
+    assert len(keys) == len(set(keys)) == 16
     assert len(setting_keys) == len(set(setting_keys))
     assert {
         "chart",
@@ -159,23 +159,23 @@ def test_navigation_registry_has_unique_page_keys() -> None:
     all_keys = [item.key for item in all_navigation_items()]
     legacy_groups = navigation_groups()
 
-    # Phase 4 consolidation: 14 primary sidebar destinations across 5 thematic families
-    assert len(keys) == len(set(keys)) == 14
+    # One entry per task: 11 destinations in 3 groups
+    assert len(keys) == len(set(keys)) == 11
     # All 29 routes remain reachable and indexed in all_navigation_items()
     assert len(all_keys) == len(set(all_keys)) == 29
-    assert len(legacy_groups) == len(NAVIGATION_GROUPS) == 5
-    assert legacy_groups[0][0] in {"Início", "Visão geral"}
-    assert len(WORKSPACES) == 8
+    assert len(legacy_groups) == len(NAVIGATION_GROUPS) == 3
+    assert legacy_groups[0][0] == "Dia a dia"
+    assert len(WORKSPACES) == 7
     assert navigation_key_for_page("risco") == "saude"
     assert navigation_key_for_page("juros") == "simulacoes"
-    assert navigation_key_for_page("centro") == "panorama"
+    assert navigation_key_for_page("centro") == "pagamentos"
     assert navigation_key_for_page("importacao") == "movimentos"
     assert navigation_key_for_page("objetivos") == "orcamentos"
-    assert navigation_key_for_page("metas_mensais") == "planeador"
+    assert navigation_key_for_page("metas_mensais") == "orcamentos"
     contextual = [contextual_navigation_label(key) for key in keys]
     assert all(contextual)
     assert max(map(len, contextual)) <= 18
-    assert contextual_navigation_label("panorama") == "🧭 Panorama"
+    assert contextual_navigation_label("pagamentos") == "📅 A pagar"
     assert contextual_navigation_label("analises") == "📊 Análises"
 
 
