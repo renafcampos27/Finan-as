@@ -3457,7 +3457,7 @@ class PortugueseTaxDialog(QDialog):
             (
                 "Mais-Valias Brutas",
                 eur(total_gains_gross, privacy),
-                "ganho potencial total",
+                "",
                 BLUE,
                 "📈",
             ),
@@ -3578,7 +3578,7 @@ class PortugueseTaxDialog(QDialog):
             (
                 "Margem ainda aproveitável",
                 eur(summary["remaining_headroom_eur"], privacy),
-                f"ano fiscal {year}",
+                "",
                 ORANGE,
                 "🎯",
             ),
@@ -3760,7 +3760,7 @@ class PortugueseTaxDialog(QDialog):
             (
                 "Retenção estrangeira",
                 eur(summary["total_foreign_tax_withheld"], privacy),
-                "retido na fonte (país emissor)",
+                "",
                 ORANGE,
                 "🌍",
             ),
@@ -3777,7 +3777,7 @@ class PortugueseTaxDialog(QDialog):
                 (
                     f"⚠ Fuga s/ W-8BEN: {eur(leak, privacy)}"
                     if leak > 0.01
-                    else "0,00 € de dupla tributação perdida"
+                    else ""
                 ),
                 RED if leak > 0.01 else GREEN,
                 "🏛️",

@@ -242,12 +242,12 @@ class DynamicAnalysisPage(BasePage):
             (
                 "Total",
                 eur(total, self.app.theme.privacy),
-                kind,
+                "",
                 BLUE,
                 "Σ",
             ),
-            ("Movimentos", str(movements), "no período", GREEN, "#"),
-            ("Grupos", str(len(rows)), self.group.currentText(), PURPLE, "▥"),
+            ("Movimentos", str(movements), "", GREEN, "#"),
+            ("Grupos", str(len(rows)), "", PURPLE, "▥"),
         ]
         for i, m in enumerate(metrics):
             self.summary.addWidget(MetricCard(*m), 0, i)

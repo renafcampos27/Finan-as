@@ -370,25 +370,27 @@ class PanoramaPage(BasePage):
             (
                 "Receitas",
                 eur(income, self.app.theme.privacy),
-                "mês de pagamento",
+                "",
                 GREEN,
                 "↓",
+                "Pela data de pagamento",
             ),
             (
                 "Despesas",
                 eur(expenses, self.app.theme.privacy),
-                "mês de pagamento",
+                "",
                 RED,
                 "↑",
+                "Pela data de pagamento",
             ),
             (
                 "Saldo",
                 eur(savings, self.app.theme.privacy),
-                "receitas - despesas",
+                "",
                 BLUE,
                 "✓",
             ),
-            ("Taxa de poupança", percent(rate), "resultado do mês", PURPLE, "◎"),
+            ("Taxa de poupança", percent(rate), "", PURPLE, "◎"),
         ]
         if target:
             cards.append(

@@ -103,7 +103,9 @@
             background: transparent;
         }
         QLabel#MetricDelta {
+            color: @muted@;
             font-size: @fs_base@;
+            font-weight: 600;
             background: transparent;
         }
         QLabel#MetricStatus {

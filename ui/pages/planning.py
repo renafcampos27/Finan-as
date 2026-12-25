@@ -456,7 +456,7 @@ class BudgetsPage(BasePage):
                 (
                     "Orçamento total",
                     eur(total_budget, self.app.theme.privacy),
-                    str(forecast.get("month_label") or "mês selecionado"),
+                    "",
                     BLUE,
                     "🎯",
                 ),
@@ -480,9 +480,10 @@ class BudgetsPage(BasePage):
                 (
                     "Realizado",
                     eur(total_spent, self.app.theme.privacy),
-                    f"dia {forecast.get('days_elapsed', 0)} de {forecast.get('days_in_month', 0)}",
+                    "",
                     PINK,
                     "📍",
+                    f"Dia {forecast.get('days_elapsed', 0)} de {forecast.get('days_in_month', 0)}",
                 ),
                 {
                     "status": f"{percent(actual_utilisation * 100)} do orçamento",
@@ -500,9 +501,10 @@ class BudgetsPage(BasePage):
                 (
                     "Previsão fim do mês",
                     eur(total_projected, self.app.theme.privacy),
-                    "ritmo atual + histórico",
+                    "",
                     ORANGE,
                     "🔮",
+                    "Calculada com o ritmo atual e o histórico",
                 ),
                 {
                     "status": str(forecast.get("overall_status") or "Sem estado"),
@@ -514,7 +516,13 @@ class BudgetsPage(BasePage):
                 (
                     "Margem prevista",
                     eur(projected_margin, self.app.theme.privacy),
-                    f"{critical_count} categoria(s) crítica(s)",
+                    (
+                        ""
+                        if not critical_count
+                        else "1 categoria em risco"
+                        if critical_count == 1
+                        else f"{critical_count} categorias em risco"
+                    ),
                     GREEN if projected_margin >= 0 else RED,
                     "🛟" if projected_margin >= 0 else "🚨",
                 ),
@@ -1000,25 +1008,25 @@ class GoalsPage(BasePage):
         )
         for i, metric in enumerate(
             [
-                ("Objetivos", str(len(rows)), f"{completed} concluídos", BLUE, "◎"),
+                ("Objetivos", str(len(rows)), f"{completed} concluídos" if completed else "", BLUE, "◎"),
                 (
                     "Progresso médio",
                     percent(avg_progress),
-                    "global",
+                    "",
                     GREEN if avg_progress >= 50 else ORANGE,
                     "%",
                 ),
                 (
                     "Poupado",
                     eur(total_saved, self.app.theme.privacy),
-                    "em objetivos",
+                    "",
                     PURPLE,
                     "↗",
                 ),
                 (
                     "Falta",
                     eur(total_missing, self.app.theme.privacy),
-                    "para as metas",
+                    "",
                     ORANGE if total_missing else GREEN,
                     "→",
                 ),

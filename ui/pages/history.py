@@ -40,6 +40,7 @@ from ui.core.smart_table import SmartTableWidgetItem as QTableWidgetItem
 from utils.app_logging import log_exception
 from utils.output_security import privacy_export_cell
 from utils.helpers import (
+    format_iso_date,
     APP_TITLE,
     BLUE,
     GREEN,
@@ -429,12 +430,12 @@ class HistoryPage(BasePage):
 
         self.clear_summary()
         metrics = [
-            ("Receitas", eur(income, self.app.theme.privacy), "mês", GREEN, "↓"),
-            ("Gastos", eur(expenses, self.app.theme.privacy), "mês", RED, "↑"),
+            ("Receitas", eur(income, self.app.theme.privacy), "", GREEN, "↓"),
+            ("Gastos", eur(expenses, self.app.theme.privacy), "", RED, "↑"),
             (
                 "Poupança",
                 eur(savings, self.app.theme.privacy),
-                percent(rate, self.app.theme.privacy),
+                f"{percent(rate, self.app.theme.privacy)} das receitas" if income else "",
                 BLUE,
                 "◎",
             ),
@@ -446,9 +447,9 @@ class HistoryPage(BasePage):
                     else "—"
                 ),
                 (
-                    f"snapshot de {investment_as_of}"
+                    f"em {format_iso_date(investment_as_of)}"
                     if investment_available and investment_as_of
-                    else "sem snapshot histórico"
+                    else "sem registo neste mês"
                 ),
                 PURPLE,
                 "◆",

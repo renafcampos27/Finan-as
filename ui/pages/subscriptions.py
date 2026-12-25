@@ -135,7 +135,7 @@ class SubscriptionsPage(BasePage):
         self.summary = QGridLayout()
         self.summary.setSpacing(14)
         self.register_responsive_grid(
-            self.summary, max_columns=3, min_column_width=190
+            self.summary, max_columns=4, min_column_width=190
         )
         self.table = QTableWidget(0, 13)
         self.table.setProperty("columnPersistenceId", "subscriptions.list")
@@ -218,57 +218,56 @@ class SubscriptionsPage(BasePage):
             <= 7
         ]
         monthly_color = PURPLE
-        monthly_value = eur(monthly, self.app.theme.privacy)
+        effort = ""
         if income > 0:
             total_effort = monthly / income * 100
             monthly_color = _effort_color(total_effort) or PURPLE
-            monthly_value += (
-                f" <span style='color: {monthly_color};'>({decimal_comma(total_effort)}%)</span>"
-            )
+            effort = f"{decimal_comma(total_effort)}% das receitas do mês"
         metrics = [
-            ("Custo mensal", monthly_value, "estimado", monthly_color, "◔"),
+            ("Custo mensal", eur(monthly, self.app.theme.privacy), effort, monthly_color, "◔"),
             (
                 "Custo anual",
                 eur(monthly * 12, self.app.theme.privacy),
-                "projeção",
+                "",
                 BLUE,
                 "Σ",
             ),
             (
                 "Pago no ano",
                 eur(year_to_date, self.app.theme.privacy),
-                str(date.today().year),
+                "",
                 ORANGE,
                 "📅",
             ),
             (
-                "Total Histórico",
+                "Pago desde sempre",
                 eur(all_time, self.app.theme.privacy),
-                "desde sempre",
+                "",
                 TEAL,
                 "∞",
             ),
-            ("Ativas", str(len(active)), "subscrições", GREEN, "✓"),
-            ("Próximos 7 dias", str(len(next_week)), "renovações", ORANGE, "→"),
+            ("Ativas", str(len(active)), "", GREEN, "✓"),
+            ("Renovam em 7 dias", str(len(next_week)), "", ORANGE, "→"),
             (
-                "Histórico associado",
+                "Movimentos associados",
                 str(linkage.linked),
-                "movimentos confirmados",
+                "",
                 TEAL,
                 "🔗",
             ),
             (
                 "A confirmar",
                 str(linkage.probable + linkage.unlinked + linkage.ambiguous),
-                "não entra nos totais",
+                "",
                 ORANGE
                 if linkage.probable + linkage.unlinked + linkage.ambiguous
                 else GREEN,
                 "?",
+                "Ainda não entram nos totais",
             ),
         ]
         for index, metric in enumerate(metrics):
-            self.summary.addWidget(MetricCard(*metric), index // 3, index % 3)
+            self.summary.addWidget(MetricCard(*metric), index // 4, index % 4)
         self.reflow_responsive_grid(self.summary)
 
     def refresh(self) -> None:

@@ -1493,14 +1493,14 @@ class MovementsPage(BasePage):
             (
                 "Entradas",
                 eur(income, self.app.theme.privacy),
-                "período filtrado",
+                "",
                 GREEN,
                 "↓",
             ),
             (
                 "Saídas",
                 eur(expenses, self.app.theme.privacy),
-                "período filtrado",
+                "",
                 RED,
                 "↑",
             ),
@@ -1516,9 +1516,9 @@ class MovementsPage(BasePage):
                 "=",
             ),
             (
-                "Média diária",
+                "Gasto médio por dia",
                 eur(expenses / days, self.app.theme.privacy),
-                "gastos/dia",
+                "",
                 ORANGE,
                 "≈",
             ),

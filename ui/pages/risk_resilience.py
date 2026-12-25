@@ -295,7 +295,7 @@ class RiskResiliencePage(BasePage):
                 self._tone_colour(str(data.get("tone"))),
                 "🛡️",
                 status=(
-                    "Score do cenário atual"
+                    ""
                     if score_available
                     else "São necessários pelo menos 3 meses completos"
                 ),
@@ -305,11 +305,7 @@ class RiskResiliencePage(BasePage):
             MetricCard(
                 "Risco de saldo negativo",
                 percent(probability) if score_available else "—",
-                (
-                    "em trajetórias simuladas"
-                    if score_available
-                    else "Aguardando histórico suficiente"
-                ),
+                "",
                 (
                     RED
                     if score_available and probability >= 40
@@ -324,6 +320,7 @@ class RiskResiliencePage(BasePage):
                     if not score_available or probability >= 15
                     else "✅"
                 ),
+                "Em quantas das simulações o saldo fica abaixo de zero",
                 status=(
                     "Dados insuficientes"
                     if not score_available
@@ -353,15 +350,12 @@ class RiskResiliencePage(BasePage):
                     if score_available
                     else "—"
                 ),
-                (
-                    "após a despesa inesperada"
-                    if score_available
-                    else "Aguardando histórico suficiente"
-                ),
+                "",
                 GREEN if score_available and runway >= 6 else ORANGE,
                 "⏳",
+                "Depois de pagar a despesa inesperada",
                 status=(
-                    "Reserva disponível" if score_available else "Dados insuficientes"
+                    "" if score_available else "Dados insuficientes"
                 ),
                 tone=(
                     "positive"
@@ -380,14 +374,13 @@ class RiskResiliencePage(BasePage):
                 (
                     f"saldo negativo no mês {data.get('negative_month')}"
                     if score_available and data.get("negative_month")
-                    else "sem rutura no horizonte"
-                    if score_available
-                    else "Aguardando histórico suficiente"
+                    else ""
                 ),
                 RED if score_available and minimum < 0 else PURPLE,
                 "📍",
+                "O saldo mais baixo previsto no cenário",
                 status=(
-                    "Pior ponto estimado" if score_available else "Dados insuficientes"
+                    "" if score_available else "Dados insuficientes"
                 ),
                 tone=(
                     "negative"
@@ -406,7 +399,6 @@ class RiskResiliencePage(BasePage):
                 ),
                 self._tone_colour(confidence_tone),
                 "🧪",
-                status="Qualidade da base histórica",
                 tone=confidence_tone,
                 progress=confidence_score,
             ),

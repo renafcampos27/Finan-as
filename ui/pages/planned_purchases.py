@@ -139,25 +139,25 @@ class PlanningPage(BasePage):
 
         self.clear(self.summary)
         summary_metrics = [
-            ("Compras planeadas", str(len(rows)), "ativas", BLUE, "□"),
+            ("Compras planeadas", str(len(rows)), "", BLUE, "□"),
             (
                 "Valor em falta",
                 eur(missing, self.app.theme.privacy),
-                "para todas",
+                "",
                 ORANGE,
                 "Σ",
             ),
             (
                 "Próxima data",
                 next_due[0][0].strftime("%d/%m/%Y") if next_due else "—",
-                next_due[0][1]["name"] if next_due else "sem data",
+                next_due[0][1]["name"] if next_due else "",
                 PURPLE,
                 "→",
             ),
             (
-                "Poupança média",
+                "Poupança do mês",
                 eur(monthly_savings, self.app.theme.privacy),
-                "mês atual",
+                "",
                 GREEN,
                 "↓",
             ),

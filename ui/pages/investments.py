@@ -1368,9 +1368,9 @@ class PortfolioPage(BasePage):
         sn = comp["snowball"]
         if not debts:
             cards = (
-                ("Dívidas ativas", "0", "sem passivos registados", GREEN, "✅"),
-                ("Estratégia", "Avalanche", "ataca juro mais alto primeiro", BLUE, "⚡"),
-                ("Reforço simulado", eur(self.debt_extra_payment.value(), privacy), "ajustável acima", PURPLE, "💶"),
+                ("Dívidas ativas", "0", "", GREEN, "✅"),
+                ("Estratégia", "Avalanche", "juro mais alto primeiro", BLUE, "⚡"),
+                ("Reforço simulado", eur(self.debt_extra_payment.value(), privacy), "", PURPLE, "💶"),
                 ("Poupança de juros", eur(0.0, privacy), "adiciona dívidas para simular", ORANGE, "📉"),
             )
             self.debt_order_label.setText(
@@ -2109,21 +2109,27 @@ class PortfolioPage(BasePage):
             (
                 "Património líquido",
                 eur(net_worth.get("net_worth", 0), self.app.theme.privacy),
-                "ativos − passivos",
+                "",
                 GREEN if safe_float(net_worth.get("net_worth")) >= 0 else RED,
                 "💎",
+                "Ativos menos passivos",
             ),
             (
                 "Ativos totais",
                 eur(net_worth.get("total_assets", 0), self.app.theme.privacy),
-                "contas + investimentos",
+                "",
                 BLUE,
                 "📈",
+                "Contas e investimentos",
             ),
             (
                 "Passivos",
                 eur(net_worth.get("total_liabilities", 0), self.app.theme.privacy),
-                f"rácio {percent(net_worth.get('debt_ratio_pct', 0), self.app.theme.privacy)}",
+                (
+                    f"{percent(net_worth.get('debt_ratio_pct', 0), self.app.theme.privacy)} dos ativos"
+                    if safe_float(net_worth.get("total_liabilities")) > 0
+                    else ""
+                ),
                 RED if safe_float(net_worth.get("total_liabilities")) > 0 else GREEN,
                 "🧾",
             ),
@@ -2131,7 +2137,12 @@ class PortfolioPage(BasePage):
                 "Ganho líquido da carteira",
                 eur(gain, self.app.theme.privacy) if performance_available else "N/D",
                 (
-                    f"{percent(ret, self.app.theme.privacy)} ponderados · cobertura {percent(performance_coverage, self.app.theme.privacy)}"
+                    percent(ret, self.app.theme.privacy)
+                    + (
+                        f" · só {percent(performance_coverage, self.app.theme.privacy)} dos dados"
+                        if performance_coverage < 99.95
+                        else ""
+                    )
                     if performance_available
                     else "Confirma o capital investido e o câmbio de aquisição para calcular"
                 ),

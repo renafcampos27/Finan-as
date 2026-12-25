@@ -998,11 +998,8 @@ def main() -> int:
                     "Existe um cartão do Dashboard sem contexto temporal visível."
                 )
             metric_contexts = [
-                str(
-                    metric_card.context_badge.text()
-                    if getattr(metric_card, "context_badge", None) is not None
-                    else ""
-                )
+                # The filter bar shows the period; each card repeats it on hover.
+                str(getattr(metric_card, "hint", "") or "")
                 for metric_card in dashboard.metric_widgets
                 if getattr(metric_card, "value_label", None) is not None
             ]

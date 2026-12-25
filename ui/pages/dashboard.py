@@ -1038,49 +1038,6 @@ class DashboardPage(BasePage):
             if card is not None and hasattr(card, "set_context_badge"):
                 card.set_context_badge(text, tone)
 
-    def _apply_metric_context_badges(
-        self,
-        *,
-        income_context_months: int,
-    ) -> None:
-        contexts = {
-            "Saldo atual": ("Estado atual", "positive"),
-            "Receitas": ("Filtro atual", "neutral"),
-            "Despesas": ("Filtro atual", "neutral"),
-            "Poupança": ("Filtro atual", "neutral"),
-            "Reserva de emergência": ("Estado atual", "positive"),
-            "Valor do teu tempo": (
-                (
-                    f"Últimos {income_context_months} meses"
-                    if income_context_months > 0
-                    else "Média salarial"
-                ),
-                "neutral",
-            ),
-            "Projeção do mês": ("Mês atual", "neutral"),
-            "Património": ("Estado atual", "positive"),
-        }
-        for card in self.metric_widgets:
-            if not self._qt_object_is_valid(card):
-                continue
-            card_title_fn = getattr(card, "card_title", None)
-            title = ""
-            try:
-                if callable(card_title_fn):
-                    title = card_title_fn()
-                else:
-                    title_label = getattr(card, "title_label", None)
-                    if title_label is not None and self._qt_object_is_valid(title_label):
-                        title = str(title_label.text() or "")
-            except RuntimeError:
-                continue
-            text, tone = contexts.get(title, ("Filtro atual", "neutral"))
-            if hasattr(card, "set_context_badge"):
-                try:
-                    card.set_context_badge(text, tone)
-                except RuntimeError:
-                    pass
-
     def _category_highlight_targets(self) -> tuple[QWidget, ...]:
         attributes = (
             "donut",
@@ -3054,7 +3011,7 @@ class DashboardPage(BasePage):
         def comparison(current, previous, increase_is_good: bool):
             if previous is None or abs(safe_float(previous)) < 0.01:
                 if self.comparison_mode == "none":
-                    return "", "Comparação desligada", "neutral"
+                    return "", "", "neutral"
                 return "", f"Sem dados no {comparison_label}", "neutral"
             delta = (
                 (safe_float(current) - safe_float(previous))
@@ -3242,21 +3199,22 @@ class DashboardPage(BasePage):
                 f"{eur(work_value.get('monthly_income'), self.app.theme.privacy)}"
             )
             hourly_status = (
-                f"🕒 Jornada de {decimal_comma(weekly_hours)} h/semana · clica para ajustar"
+                f"🕒 {decimal_comma(weekly_hours)} h por semana"
             )
         else:
             hourly_value = "Sem salário registado"
             hourly_delta = "Regista uma receita de salário para calcular este valor"
-            hourly_status = "⚠️ Referência de tempo indisponível"
+            hourly_status = ""
 
         cards = [
             (
                 (
                     "Saldo atual",
                     eur(balance, self.app.theme.privacy),
-                    "Disponível em contas",
+                    "",
                     GREEN,
                     "💰",
+                    "Disponível hoje em contas",
                 ),
                 {
                     "status": balance_status,
@@ -3272,9 +3230,10 @@ class DashboardPage(BasePage):
                 (
                     "Receitas",
                     eur(totals["income"], self.app.theme.privacy),
-                    period_label + inc_delta,
+                    "",
                     BLUE,
                     "📈",
+                    f"Período: {period_label}",
                 ),
                 {
                     "status": inc_status,
@@ -3290,9 +3249,10 @@ class DashboardPage(BasePage):
                 (
                     "Despesas",
                     eur(totals["expenses"], self.app.theme.privacy),
-                    period_label + exp_delta,
+                    "",
                     PINK,
                     "📉",
+                    f"Período: {period_label}",
                 ),
                 {
                     "status": exp_status,
@@ -3311,6 +3271,7 @@ class DashboardPage(BasePage):
                     f"Taxa {percent(savings_rate, self.app.theme.privacy)}" + ("" if self.app.theme.privacy else sav_delta),
                     GREEN,
                     "🏦",
+                    f"Período: {period_label}",
                 ),
                 {
                     "status": savings_status,
@@ -3329,6 +3290,7 @@ class DashboardPage(BasePage):
                     reserve_delta,
                     GREEN,
                     "🛟",
+                    "Valor de hoje",
                 ),
                 {
                     "status": reserve_statuses.get(
@@ -3351,9 +3313,10 @@ class DashboardPage(BasePage):
                 (
                     "Valor do teu tempo",
                     hourly_value,
-                    hourly_delta,
+                    "" if work_available else hourly_delta,
                     BLUE,
                     "⏱️",
+                    hourly_delta if work_available else "Calculado com os teus salários",
                 ),
                 {
                     "status": hourly_status,
@@ -3373,9 +3336,10 @@ class DashboardPage(BasePage):
                 (
                     "Projeção do mês",
                     eur(forecast_end_month, self.app.theme.privacy),
-                    f"{eur(burn_rate, self.app.theme.privacy)} por dia",
+                    "",
                     ORANGE,
                     "🔥",
+                    f"{eur(burn_rate, self.app.theme.privacy)} por dia neste mês",
                 ),
                 {
                     "status": burn_status,
@@ -3391,9 +3355,10 @@ class DashboardPage(BasePage):
                 (
                     "Património",
                     eur(net, self.app.theme.privacy),
-                    "Líquido com investimentos",
+                    "",
                     PURPLE,
                     "💎",
+                    "Hoje: contas e investimentos, menos dívidas",
                 ),
                 {
                     "status": fire_status,
@@ -3411,13 +3376,10 @@ class DashboardPage(BasePage):
                 *args,
                 **kwargs,
                 variant="primary" if index < 4 else "context",
-                accessible_text=f"{args[0]}: {args[1]}. {kwargs['status']}",
+                accessible_text=f"{args[0]}: {args[1]}. {kwargs['status']}".rstrip(". "),
             )
             for index, (args, kwargs) in enumerate(cards)
         ]
-        self._apply_metric_context_badges(
-            income_context_months=int(income_context.get("context_months", 0) or 0)
-        )
         card_actions = [
             lambda: self._open_movements_filter("Todos"),
             lambda: self._open_movements_filter("Receitas"),

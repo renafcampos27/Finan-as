@@ -181,23 +181,32 @@ class MonthlyReviewPage(BasePage):
         self._clear_cards()
         dif_exp = expenses - prev.get("expenses", 0)
         dif_sav = savings - prev.get("savings", 0)
+
+        def change(amount: float) -> str:
+            if self.app.theme.privacy:
+                return ""
+            if abs(amount) < 0.005:
+                return "igual ao mês anterior"
+            sign = "+" if amount > 0 else ""
+            return f"{sign}{eur(amount)} que no mês anterior"
+
         metrics = [
-            ("Receitas", eur(income, self.app.theme.privacy), ym, GREEN, "↓"),
+            ("Receitas", eur(income, self.app.theme.privacy), "", GREEN, "↓"),
             (
                 "Despesas",
                 eur(expenses, self.app.theme.privacy),
-                f"vs mês ant.: {eur(dif_exp, self.app.theme.privacy)}",
+                change(dif_exp),
                 RED,
                 "↑",
             ),
             (
                 "Poupança",
                 eur(savings, self.app.theme.privacy),
-                f"vs mês ant.: {eur(dif_sav, self.app.theme.privacy)}",
+                change(dif_sav),
                 BLUE,
                 "=",
             ),
-            ("Taxa de poupança", percent(rate, self.app.theme.privacy), "meta saudável: 20%+", PURPLE, "%"),
+            ("Taxa de poupança", percent(rate, self.app.theme.privacy), "", PURPLE, "%", "Uma taxa saudável é 20% ou mais"),
         ]
         for i, m in enumerate(metrics):
             self.cards.addWidget(MetricCard(*m), 0, i)
@@ -510,7 +519,6 @@ class ScoreDetailsPage(BasePage):
         delta = safe_float(data.get("delta_1m"))
         confidence = safe_float(data.get("confidence"))
         emergency = safe_float(data.get("emergency_months"))
-        data_date = format_iso_date(data.get("data_as_of"), "sem movimentos")
         cards = [
             MetricCard(
                 "Score financeiro",
@@ -518,7 +526,6 @@ class ScoreDetailsPage(BasePage):
                 f"{data.get('marker', '')} {data.get('status', '')}",
                 self._tone_colour(str(data.get("tone"))),
                 "🩺",
-                status="Score 2.0",
                 tone=str(data.get("tone") or "neutral"),
                 progress=safe_float(data.get("score")),
                 trend=[safe_float(row.get("score")) for row in data.get("trend", [])],
@@ -529,20 +536,14 @@ class ScoreDetailsPage(BasePage):
                 f"anterior: {data.get('previous_score', 0)}/100",
                 GREEN if delta > 0 else RED if delta < 0 else BLUE,
                 "📈" if delta > 0 else "📉" if delta < 0 else "➡️",
-                status="Evolução do score",
-                tone="positive"
-                if delta > 0
-                else "negative"
-                if delta < 0
-                else "neutral",
             ),
             MetricCard(
                 "Confiança dos dados",
                 f"{confidence:.0f}% · {data.get('confidence_label', '')}",
-                "histórico, volume e categorização",
+                "",
                 GREEN if confidence >= 80 else ORANGE if confidence >= 55 else RED,
                 "🔬",
-                status="Fiabilidade da leitura",
+                "Depende do histórico, do número de movimentos e das categorias",
                 tone="positive"
                 if confidence >= 80
                 else "warning"
@@ -553,10 +554,9 @@ class ScoreDetailsPage(BasePage):
             MetricCard(
                 "Reserva financeira",
                 f"{emergency:.1f} meses".replace(".", ","),
-                "objetivo recomendado: 3–6",
+                "recomendado: 3 a 6",
                 GREEN if emergency >= 6 else ORANGE if emergency >= 3 else RED,
                 "🛟",
-                status="Autonomia estimada",
                 tone="positive"
                 if emergency >= 6
                 else "warning"
@@ -565,23 +565,7 @@ class ScoreDetailsPage(BasePage):
                 progress=min(100.0, emergency / 6.0 * 100.0),
             ),
         ]
-        contexts = (
-            (f"Mês analisado · {self.ym()}", "neutral"),
-            ("Mês atual vs. anterior", "neutral"),
-            (
-                f"Dados até {data_date}",
-                (
-                    "positive"
-                    if confidence >= 80
-                    else "warning"
-                    if confidence >= 55
-                    else "negative"
-                ),
-            ),
-            (f"Estado até {data_date}", "neutral"),
-        )
         for index, card in enumerate(cards):
-            card.set_context_badge(*contexts[index])
             self.summary.addWidget(card, 0, index)
             self.summary.setColumnStretch(index, 1)
         self.reflow_responsive_grid(self.summary)
@@ -1284,16 +1268,18 @@ class HealthPage(BasePage):
                 (
                     "Taxa de poupança",
                     percent(savings_rate, self.app.theme.privacy),
-                    "média histórica do Score 2.0",
+                    "",
                     GREEN if savings_rate >= 15 else ORANGE,
                     "%",
+                    "Média do teu histórico",
                 ),
                 (
                     "Autonomia",
                     "••• meses" if self.app.theme.privacy else f"{autonomy:.1f} meses".replace(".", ","),
-                    "liquidez/despesas médias",
+                    "",
                     BLUE,
                     "🛟",
+                    "Tempo que o dinheiro disponível cobre as despesas médias",
                 ),
                 (
                     "Subscrições",
@@ -2645,28 +2631,28 @@ class ReportsPage(BasePage):
                 (
                     "Receitas",
                     eur(income, self.app.theme.privacy),
-                    f"últimos {months} meses",
+                    "",
                     GREEN,
                     "↓",
                 ),
                 (
                     "Despesas",
                     eur(expenses, self.app.theme.privacy),
-                    f"últimos {months} meses",
+                    "",
                     RED,
                     "↑",
                 ),
                 (
                     "Poupança",
                     eur(savings, self.app.theme.privacy),
-                    percent(rate, self.app.theme.privacy),
+                    f"{percent(rate, self.app.theme.privacy)} das receitas" if income else "",
                     BLUE,
                     "=",
                 ),
                 (
-                    "Média mensal",
+                    "Poupança por mês",
                     eur(savings / max(1, months), self.app.theme.privacy),
-                    "poupança",
+                    "",
                     PURPLE,
                     "≈",
                 ),

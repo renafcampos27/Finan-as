@@ -477,7 +477,7 @@ def _exercise_full_app_state(tmp_path, monkeypatch, visual_state):
             assert "Reserva de emergência" in metric_titles
             assert "Valor do teu tempo" in metric_titles
             assert all(
-                card.context_badge is not None and card.context_badge.text()
+                card.context_badge is None and card.hint in card.toolTip() and card.hint
                 for card in dashboard.metric_widgets
             )
             assert all(

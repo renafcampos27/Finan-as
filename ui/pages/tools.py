@@ -1361,20 +1361,20 @@ class SimulatorPage(BasePage):
                 f"Antes: {eur(before, privacy)}",
                 GREEN if monthly >= 0 else RED,
                 "💰",
-                status="Positivo" if monthly >= 0 else "Défice",
+                status="" if monthly >= 0 else "Défice",
                 tone="positive" if monthly >= 0 else "negative",
             ),
             MetricCard(
                 "Ganho mensal de folga",
                 f"{gain_prefix}{eur(gain, privacy)}",
-                f"Investimento extra: {eur(self.extra_invest.value(), privacy)}/mês",
+                (
+                    f"{eur(self.extra_invest.value(), privacy)}/mês para investir"
+                    if self.extra_invest.value()
+                    else ""
+                ),
                 BLUE if gain >= 0 else ORANGE,
                 "📈",
-                status=(
-                    "Melhoria"
-                    if gain > 0
-                    else ("Neutro" if gain == 0 else "Pressão")
-                ),
+                status="" if gain >= 0 else "Pressão",
                 tone=(
                     "positive"
                     if gain > 0
@@ -1384,10 +1384,14 @@ class SimulatorPage(BasePage):
             MetricCard(
                 "Saldo anual após compra",
                 eur(annual, privacy),
-                f"Compra única: {eur(self.purchase.value(), privacy)}",
+                (
+                    f"depois de pagar {eur(self.purchase.value(), privacy)}"
+                    if self.purchase.value()
+                    else ""
+                ),
                 GREEN if annual >= 0 else RED,
                 "🛡️",
-                status="Sustentável" if annual >= 0 else "Atenção",
+                status="" if annual >= 0 else "Atenção",
                 tone="positive" if annual >= 0 else "negative",
             ),
         ]
@@ -1571,8 +1575,6 @@ class CompoundInterestPage(BasePage):
                 f"Poder de compra real: {eur(real_total, privacy)} (inflação {decimal_comma(inflation_pct)}%)",
                 GREEN,
                 "🏛️",
-                status="Pós-IRS 28%" if apply_irs else "Bruto",
-                tone="positive",
             ),
             MetricCard(
                 "Total investido (aportes)",
@@ -1580,8 +1582,6 @@ class CompoundInterestPage(BasePage):
                 f"Inicial: {eur(p, privacy)} + {eur(pmt, privacy)}/mês",
                 BLUE,
                 "📥",
-                status="Capital próprio",
-                tone="neutral",
             ),
             MetricCard(
                 "Juros líquidos ganhos" if apply_irs else "Juros compostos ganhos",
@@ -1594,8 +1594,6 @@ class CompoundInterestPage(BasePage):
                 ),
                 GREEN if net_interest > 0 else BLUE,
                 "✨",
-                status="Efeito composto" if net_interest > 0 else "Sem juro",
-                tone="positive" if net_interest > 0 else "neutral",
             ),
         ]
         for idx, card in enumerate(kpis):

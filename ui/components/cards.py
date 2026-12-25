@@ -1627,6 +1627,13 @@ class _MetricSparkline(QWidget):
 
 
 class MetricCard(GlassCard):
+    """Title and value first.
+
+    ``delta`` is only for a line that changes how the value is read (a
+    comparison, a target, a warning). What merely explains the value goes in
+    ``hint``, shown on hover and read by screen readers.
+    """
+
     clicked = Signal()
 
     def __init__(
@@ -1636,6 +1643,7 @@ class MetricCard(GlassCard):
         delta: str,
         accent: str,
         icon: str,
+        hint: str = "",
         *,
         status: str = "",
         tone: str = "neutral",
@@ -1661,6 +1669,7 @@ class MetricCard(GlassCard):
         self._explicit_accessible_text = str(accessible_text or "")
         self._clickable = False
         self._action_hint = str(action_hint or "")
+        self.hint = str(hint or "").strip()
 
         # Compact executive geometry so primary KPIs + Hero chart stay above the fold
         self.v.setContentsMargins(12, 9, 12, 9)
@@ -1698,10 +1707,10 @@ class MetricCard(GlassCard):
         self.delta_label = QLabel(str(delta or ""))
         self.delta_label.setObjectName("MetricDelta")
         self.delta_label.setWordWrap(True)
-        self.delta_label.setStyleSheet(
-            f"color: {safe_accent.name()}; font-weight: 700; background: transparent;"
-        )
         self.v.addWidget(self.delta_label)
+        # Cards in a row share the tallest height: keep title and value at the
+        # same level in all of them and leave the spare room below.
+        self.v.addStretch(1)
 
         self.sparkline = _MetricSparkline(safe_accent.name(), self)
         self.sparkline.setFixedHeight(22)
@@ -1855,6 +1864,7 @@ class MetricCard(GlassCard):
             part
             for part in (
                 delta_text,
+                self.hint,
                 trend_text,
                 self._action_hint if getattr(self, "_clickable", False) else "",
             )
@@ -1922,12 +1932,6 @@ class MetricCard(GlassCard):
                 f"{_rgba_css(safe_accent, 28)}; color: {safe_accent.name()}; "
                 f"border: 1px solid {_rgba_css(safe_accent, 52)}; "
                 "border-radius: 9px;"
-            )
-        if getattr(self, "delta_label", None) is not None and _is_qt_valid(
-            self.delta_label
-        ):
-            self.delta_label.setStyleSheet(
-                f"color: {safe_accent.name()}; font-weight: 700; background: transparent;"
             )
         _apply_tone(getattr(self, "status_label", None), self.tone)
         _apply_tone(getattr(self, "progress_bar", None), self.tone)
@@ -2020,7 +2024,16 @@ class MetricCard(GlassCard):
                         child.setAttribute(Qt.WA_TransparentForMouseEvents, self._clickable)
                     except RuntimeError:
                         pass
-            self.setToolTip(self._action_hint if self._clickable else "")
+            self.setToolTip(
+                "\n".join(
+                    part
+                    for part in (
+                        self.hint,
+                        self._action_hint if self._clickable else "",
+                    )
+                    if part
+                )
+            )
             self.setProperty("clickable", self._clickable)
         except RuntimeError:
             pass

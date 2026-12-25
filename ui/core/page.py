@@ -345,8 +345,8 @@ class BasePage(QWidget):
         invalid = int(snapshot.get("invalid_transactions_excluded", 0) or 0)
         tone = "positive" if active_months >= 6 and not invalid else "warning"
         for card in cards:
-            if not _is_qt_object_valid(card):
-                continue
+            if not _is_qt_object_valid(card) or card.property("metricCard"):
+                continue  # A single number does not need the whole data report.
             try:
                 # The Dashboard already owns a context badge in the same visual slot.
                 # Its text is enriched separately to avoid presenting two badges.
