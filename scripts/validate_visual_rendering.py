@@ -987,15 +987,14 @@ def main() -> int:
 
             dashboard_contexts = {
                 key: str(
-                    getattr(card, "context_badge", None).text()
-                    if getattr(card, "context_badge", None) is not None
-                    else ""
+                    # A badge only when the period differs from the filter.
+                    card.note("period") or ""
                 )
                 for key, _setting_key, card, _span in dashboard.dashboard_cards
             }
             if any(not value for value in dashboard_contexts.values()):
                 raise RuntimeError(
-                    "Existe um cartão do Dashboard sem contexto temporal visível."
+                    "Existe um cartão do Dashboard sem contexto temporal."
                 )
             metric_contexts = [
                 # The filter bar shows the period; each card repeats it on hover.
@@ -1007,8 +1006,8 @@ def main() -> int:
                 raise RuntimeError(
                     "Existe um indicador principal sem contexto temporal."
                 )
-            chart_data_context = dashboard.chart_data_badge.text()
-            budget_data_context = dashboard.budget_data_badge.text()
+            chart_data_context = dashboard.chart_card.note("data")
+            budget_data_context = dashboard.budget_card.note("data")
             if "Dados até" not in chart_data_context:
                 raise RuntimeError("A previsão de saldo não mostra a data dos dados.")
             if "Dados até" not in budget_data_context:
@@ -1499,23 +1498,23 @@ def main() -> int:
             title = str(title_label.text() if title_label is not None else "")
             if annual_label not in title:
                 raise RuntimeError(f"O título de {key} não reflete o filtro anual.")
-            hint_label = (
-                dashboard.cashflow_pulse_hint
+            chart = (
+                dashboard.cashflow_pulse
                 if key == "cashflow_pulse_annual"
-                else dashboard.savings_efficiency_hint
+                else dashboard.savings_efficiency
             )
             title_top = (
                 title_label.mapTo(card, QPoint()).y() if title_label is not None else -1
             )
-            hint_top = hint_label.mapTo(card, QPoint()).y()
+            chart_top = chart.mapTo(card, QPoint()).y()
             title_height = title_label.height() if title_label is not None else 0
-            title_to_hint = hint_top - title_top - title_height
+            title_to_chart = chart_top - title_top - title_height
             if title_top > card.v.contentsMargins().top() + 2:
                 raise RuntimeError(f"O título de {key} continua afastado do topo.")
-            if title_to_hint < 0 or title_to_hint > 10:
+            if title_to_chart < 0 or title_to_chart > 10:
                 raise RuntimeError(
-                    f"O intervalo entre título e descrição de {key} é "
-                    f"{title_to_hint}px."
+                    f"O intervalo entre título e gráfico de {key} é "
+                    f"{title_to_chart}px."
                 )
             card_pixmap = card.grab()
             card_diversity = _colour_diversity(card_pixmap.toImage())
@@ -1541,9 +1540,9 @@ def main() -> int:
                         "title_width": (
                             title_label.width() if title_label is not None else 0
                         ),
-                        "hint_top": hint_top,
-                        "hint_height": hint_label.height(),
-                        "title_to_hint": title_to_hint,
+                        "chart_top": chart_top,
+                        "chart_height": chart.height(),
+                        "title_to_chart": title_to_chart,
                     },
                     "sampled_colours": card_diversity,
                 }

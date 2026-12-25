@@ -152,7 +152,7 @@ def test_apply_default_forecast_coverage_with_deleted_card(qapp):
 
 
 def test_apply_default_forecast_coverage_success(qapp):
-    """Test apply_default_forecast_coverage successfully attaches badge to intact card."""
+    """Test apply_default_forecast_coverage keeps the data report on hover."""
     page = DummyPage()
     card = GlassCard("📈 Previsão de Saldo", parent=page)
 
@@ -163,8 +163,8 @@ def test_apply_default_forecast_coverage_success(qapp):
     }
 
     page.apply_default_forecast_coverage()
-    assert card.data_coverage_label is not None
-    assert "12/24 meses" in card.data_coverage_label.text()
+    assert card.data_coverage_label is None
+    assert "12/24 meses" in card.toolTip()
 
 
 def test_page_cards_tolerates_deleted_title_label(qapp):

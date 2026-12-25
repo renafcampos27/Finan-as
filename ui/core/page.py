@@ -141,18 +141,11 @@ class BasePage(QWidget):
         t.setWordWrap(True)
         t.setMinimumWidth(0)
         t.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
-        t.setToolTip(str(title or ""))
-        s = QLabel(subtitle)
-        s.setObjectName("Subtle")
-        s.setWordWrap(True)
-        s.setMinimumWidth(0)
-        s.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
-        s.setToolTip(str(subtitle or ""))
-        s.setVisible(bool(subtitle))
+        # The title says where we are; what the page does is one hover away.
+        t.setToolTip(str(subtitle or title or ""))
+        t.setAccessibleDescription(str(subtitle or ""))
         self.page_title_label = t
-        self.page_subtitle_label = s
         names.addWidget(t)
-        names.addWidget(s)
         self.data_updated_label = QLabel("Dados ainda não atualizados nesta página")
         self.data_updated_label.setObjectName("PageDataFreshness")
         self.data_updated_label.setProperty("state", "stale")
@@ -340,10 +333,6 @@ class BasePage(QWidget):
             (today - timedelta(days=730)).isoformat(),
             today.isoformat(),
         )
-        text = self.data_coverage_text(snapshot)
-        active_months = int(snapshot.get("active_months", 0) or 0)
-        invalid = int(snapshot.get("invalid_transactions_excluded", 0) or 0)
-        tone = "positive" if active_months >= 6 and not invalid else "warning"
         for card in cards:
             if not _is_qt_object_valid(card) or card.property("metricCard"):
                 continue  # A single number does not need the whole data report.
@@ -360,9 +349,39 @@ class BasePage(QWidget):
                     coverage_label is None or not _is_qt_object_valid(coverage_label)
                 ):
                     continue
-                card.set_data_coverage(text, tone)
+                self.show_data_basis(card, snapshot)
             except RuntimeError:
                 continue
+
+    @staticmethod
+    def data_basis_warning(snapshot: dict[str, Any] | None) -> str:
+        """Say in plain words when the data is too thin or partly unusable."""
+        values = dict(snapshot or {})
+        if not values:
+            return ""
+        parts = []
+        months = int(values.get("active_months", 0) or 0)
+        if months < 3:
+            parts.append(
+                "ainda sem meses com movimentos"
+                if months == 0
+                else f"poucos dados, só {months} {'mês' if months == 1 else 'meses'}"
+            )
+        invalid = int(values.get("invalid_transactions_excluded", 0) or 0)
+        if invalid:
+            parts.append(
+                "1 movimento com erros ficou de fora"
+                if invalid == 1
+                else f"{invalid} movimentos com erros ficaram de fora"
+            )
+        return f"⚠️ {' · '.join(parts).capitalize()}" if parts else ""
+
+    def show_data_basis(self, card: Any, snapshot: dict[str, Any] | None) -> None:
+        """Keep the data report on hover; show only what affects the reading."""
+        card.set_note("data", self.data_coverage_text(snapshot))
+        warning = self.data_basis_warning(snapshot)
+        if warning or getattr(card, "data_coverage_label", None) is not None:
+            card.set_data_coverage(warning, "warning")
 
     def data_coverage_text(self, snapshot: dict[str, Any] | None) -> str:
         """Format forecast coverage, including in lightweight test integrations."""

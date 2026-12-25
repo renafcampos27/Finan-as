@@ -211,19 +211,13 @@ def test_expense_work_time_card_phrase_isolation_and_customization(qapp):
     parent.show()
     qapp.processEvents()
 
-    # Initial state: default intro
-    assert card.intro.isVisible() is True
-    assert (
-        card.intro.text()
-        == "Quanto tempo do teu trabalho líquido foi necessário para pagar cada categoria."
-    )
+    # Initial state: the default explanation is on hover only
+    assert card.intro.isVisible() is False
+    assert "Quanto tempo do teu trabalho líquido" in card.toolTip()
 
     # Add comparison hint
     card.set_comparison_hint("+12% vs mês anterior")
-    assert (
-        card.intro.text()
-        == "Quanto tempo do teu trabalho líquido foi necessário para pagar cada categoria. · +12% vs mês anterior"
-    )
+    assert card.intro.text() == "+12% vs mês anterior"
 
     # 1. Hide only the main explanation, keep comparison note
     card.save_phrase_preferences(
@@ -263,7 +257,7 @@ def test_expense_work_time_card_phrase_isolation_and_customization(qapp):
     assert card.intro.isVisible() is True
     assert card.intro.text() == "Horas investidas no mês. · +12% vs mês anterior"
 
-    # 4. Hide method / footer
+    # 4. The calculation basis is on hover
     card.set_data(
         {
             "available": True,
@@ -278,7 +272,8 @@ def test_expense_work_time_card_phrase_isolation_and_customization(qapp):
         context_months=3,
         weekly_hours=40.0,
     )
-    assert card.method.isVisible() is True
+    assert card.method.isVisible() is False
+    assert card.method.text() in card.toolTip()
 
     card.save_phrase_preferences(
         {

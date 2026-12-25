@@ -15,6 +15,7 @@ from PySide6.QtWidgets import (
 
 from ui.components.buttons import WrappedTextButton
 from ui.components import (
+    CardNote,
     GlassCard,
     MetricCard,
     ResilienceScenarioChart,
@@ -183,11 +184,8 @@ class RiskResiliencePage(BasePage):
         self.actions_content = QVBoxLayout()
         self.actions_content.setContentsMargins(0, 0, 0, 0)
         self.actions_content.setSpacing(8)
-        self.method_hint = QLabel()
-        self.method_hint.setWordWrap(True)
-        self.method_hint.setObjectName("Subtle")
+        self.method_hint = CardNote(self.actions_card)
         self.actions_card.v.addLayout(self.actions_content)
-        self.actions_card.v.addWidget(self.method_hint)
         self.lower_grid.addWidget(self.breakdown_card, 0, 0)
         self.lower_grid.addWidget(self.actions_card, 0, 1)
         self.body.addLayout(self.lower_grid)
@@ -280,7 +278,7 @@ class RiskResiliencePage(BasePage):
             "insufficient": "warning",
         }.get(confidence, "neutral")
         self.scenario_card.set_confidence_badge(
-            f"Confiança · {data.get('confidence_label', 'Dados insuficientes')}",
+            str(data.get("confidence_label") or "Dados insuficientes"),
             confidence_tone,
         )
         cards = [
@@ -468,8 +466,7 @@ class RiskResiliencePage(BasePage):
         self.scenario_detail.setText(
             f"📍 {label}: base {eur(row.get('base', 0), self.app.theme.privacy)} · "
             f"otimista {eur(row.get('optimistic', 0), self.app.theme.privacy)} · "
-            f"stress {eur(row.get('stressed', 0), self.app.theme.privacy)}. "
-            "Passa o rato para comparar o intervalo provável."
+            f"stress {eur(row.get('stressed', 0), self.app.theme.privacy)}"
         )
 
     def _show_component_detail(self, key: str) -> None:

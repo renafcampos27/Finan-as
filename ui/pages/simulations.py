@@ -178,13 +178,7 @@ class HabitSimulationsPage(BasePage):
         self.intro_wrap = QWidget()
         intro_row = QHBoxLayout(self.intro_wrap)
         intro_row.setContentsMargins(0, 0, 0, 0)
-        intro = QLabel(
-            "Escolhe um hábito, ajusta o valor e a frequência e observa o impacto "
-            "entre um mês e trinta anos."
-        )
-        intro.setObjectName("Subtle")
-        intro.setWordWrap(True)
-        intro_row.addWidget(intro, 1)
+        intro_row.addStretch(1)
         self.impact_badge = QLabel("Cenário em tempo real")
         self.impact_badge.setObjectName("MetricStatus")
         self.impact_badge.setProperty("tone", "neutral")
@@ -656,19 +650,17 @@ class HabitSimulationsPage(BasePage):
         insight_layout.addLayout(insight_text, 1)
         self.main_card.v.addWidget(self.insight_banner)
 
-        methodology = QLabel(
-            "Metodologia: o preço escolhido mantém-se constante, em euros de hoje. "
+        self.main_card.set_note(
+            "method",
+            "O preço escolhido mantém-se constante, em euros de hoje. "
             "O gráfico usa 360 meses numa escala temporal real e compara o cenário atual, "
             "−25%, metade e uma alternativa editável. Só a diferença de custo é tratada "
             "como poupança. A projeção investida usa uma hipótese técnica fixa de 5%/ano; "
             "a faixa provável é ±15% ou ±8 p.p. no jogo. A média real usa correspondências "
             "explicáveis dos últimos seis meses e indica a qualidade da amostra. O impacto "
             "nos objetivos soma a poupança à contribuição mensal, sem assumir rentabilidade. "
-            "Valores indicativos, não garantias."
+            "Valores indicativos, não garantias.",
         )
-        methodology.setObjectName("Subtle")
-        methodology.setWordWrap(True)
-        self.main_card.v.addWidget(methodology)
         self.register_filter_panel(self.main_card)
         self.body.addWidget(self.view_bar)
         self.body.addWidget(self.main_card)
@@ -684,13 +676,11 @@ class HabitSimulationsPage(BasePage):
             accent="#FF9500",
         )
         self.fire_card.setProperty("pageCardKey", "fire_planning")
-        fire_intro = QLabel(
+        self.fire_card.set_note(
+            "method",
             "Modela os 5 marcos FIRE (Coast, Barista, Lean, Standard e Fat), analisa a matriz "
-            "de sensibilidade SWR e compara visualmente 30 anos de levantamentos sob crises históricas."
+            "de sensibilidade SWR e compara visualmente 30 anos de levantamentos sob crises históricas.",
         )
-        fire_intro.setObjectName("Subtle")
-        fire_intro.setWordWrap(True)
-        self.fire_card.v.addWidget(fire_intro)
 
         self.fire_capital_spin = EuroSpinBox(self)
         self.fire_capital_spin.setRange(0.0, 50_000_000.0)
@@ -804,13 +794,11 @@ class HabitSimulationsPage(BasePage):
             accent="#FF3B30",
         )
         self.crisis_card.setProperty("pageCardKey", "crisis_backtester")
-        crisis_intro = QLabel(
+        self.crisis_card.set_note(
+            "method",
             "Compara 4 estratégias reais de entrada em mercado em queda (Lump Sum, Static DCA 24m, "
-            "Enhanced DCA e Crisis Alpha Ladder com 25% de reserva escalonada de −10% a −50%)."
+            "Enhanced DCA e Crisis Alpha Ladder com 25% de reserva escalonada de −10% a −50%).",
         )
-        crisis_intro.setObjectName("Subtle")
-        crisis_intro.setWordWrap(True)
-        self.crisis_card.v.addWidget(crisis_intro)
 
         self.crisis_scenario_combo = QComboBox(self)
         crisis_short_names = {

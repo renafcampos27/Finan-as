@@ -352,8 +352,8 @@ def test_apply_default_forecast_coverage_success(qapp):
     page.body.addWidget(predictive_card)
 
     page.apply_default_forecast_coverage()
-    assert predictive_card.data_coverage_label is not None
-    assert "12/24 meses" in predictive_card.data_coverage_label.text()
+    assert predictive_card.data_coverage_label is None
+    assert "12/24 meses" in predictive_card.toolTip()
 
 
 def test_page_cards_tolerates_deleted_title_label(qapp):

@@ -51,6 +51,7 @@ from ui.components import (
     CashflowTimelineChart,
     CashRunwayProbabilityChart,
     FixedCommitmentsChart,
+    CardNote,
     GlassCard,
     RecurringCommitmentsTimelineChart,
 )
@@ -210,16 +211,13 @@ class FinanceCenterPage(BasePage):
         self.cashflow_card = GlassCard(
             "📈 Evolução prevista do saldo · 60 dias", strong=True
         )
-        self.cashflow_hint = QLabel()
-        self.cashflow_hint.setObjectName("Subtle")
-        self.cashflow_hint.setWordWrap(True)
         self.cashflow_chart = CashflowTimelineChart(lambda: self.app.theme)
         self.cashflow_chart.configure_details(
             self._cashflow_detail_payload,
             action_label="Abrir origem",
         )
         self.cashflow_chart.event_clicked.connect(self._on_cashflow_event)
-        self.cashflow_card.v.addWidget(self.cashflow_hint)
+        self.cashflow_hint = CardNote(self.cashflow_card)
         self.cashflow_card.v.addWidget(self.cashflow_chart)
         self.body.addWidget(self.cashflow_card, 0)
 
@@ -926,20 +924,8 @@ class FinanceCenterPage(BasePage):
         today = date.today()
         cashflow = self.analytics_service.cashflow_calendar_forecast(90, today)
         cashflow_coverage = dict(cashflow.get("data_coverage") or {})
-        cashflow_coverage_text = self.data_coverage_text(cashflow_coverage)
-        cashflow_coverage_tone = (
-            "positive"
-            if int(cashflow_coverage.get("active_months", 0) or 0) >= 6
-            else "warning"
-        )
-        self.forecast.set_data_coverage(
-            cashflow_coverage_text,
-            cashflow_coverage_tone,
-        )
-        self.cashflow_card.set_data_coverage(
-            cashflow_coverage_text,
-            cashflow_coverage_tone,
-        )
+        self.show_data_basis(self.forecast, cashflow_coverage)
+        self.show_data_basis(self.cashflow_card, cashflow_coverage)
         summary = (cashflow.get("summaries") or {}).get("60", {})
         calibration = dict(cashflow.get("calibration") or {})
         starting = safe_float(cashflow.get("starting_balance"))
@@ -980,12 +966,7 @@ class FinanceCenterPage(BasePage):
         self.commitments_chart.set_data(commitments)
         commitments_coverage = dict(commitments.get("data_coverage") or {})
         if commitments_coverage:
-            self.commitments_card.set_data_coverage(
-                self.data_coverage_text(commitments_coverage),
-                "positive"
-                if int(commitments_coverage.get("active_months", 0) or 0) >= 6
-                else "warning",
-            )
+            self.show_data_basis(self.commitments_card, commitments_coverage)
         peak_month = str(commitments.get("peak_month") or "")
         try:
             peak_label = date.fromisoformat(f"{peak_month}-01").strftime("%m/%Y")
@@ -1013,9 +994,9 @@ class FinanceCenterPage(BasePage):
             f"<b>{eur(commitments.get('monthly_average', 0), self.app.theme.privacy)}</b>"
             f"{partial_label} · pico "
             f"<b>{eur(commitments.get('peak_total', 0), self.app.theme.privacy)}</b> "
-            f"em {peak_label} · {trend_label}. "
-            f"{commitments.get('method_label', '')}"
+            f"em {peak_label} · {trend_label}"
         )
+        self.commitments_card.set_note("method", commitments.get("method_label", ""))
 
         runway_provider = getattr(
             self.analytics_service,
@@ -1030,12 +1011,7 @@ class FinanceCenterPage(BasePage):
         self.runway_chart.set_projection(runway)
         runway_coverage = dict(runway.get("data_coverage") or {})
         if runway_coverage:
-            self.runway_card.set_data_coverage(
-                self.data_coverage_text(runway_coverage),
-                "positive"
-                if int(runway_coverage.get("active_months", 0) or 0) >= 6
-                else "warning",
-            )
+            self.show_data_basis(self.runway_card, runway_coverage)
         probability = safe_float(
             runway.get(
                 "final_month_probability_positive",
@@ -1050,8 +1026,12 @@ class FinanceCenterPage(BasePage):
         )
         self.runway_summary.setText(
             f"<b>{probability:.0f}%</b> de probabilidade estimada de saldo positivo "
-            f"no fim do mês 12{breach_label}. Não significa que o saldo se manteve "
-            f"positivo em todos os meses anteriores. {runway.get('method_label', '')}"
+            f"no fim do mês 12{breach_label}"
+        )
+        self.runway_card.set_note(
+            "method",
+            "Não significa que o saldo se manteve positivo em todos os meses "
+            f"anteriores. {runway.get('method_label', '')}",
         )
 
         recurring_provider = getattr(
@@ -1069,8 +1049,10 @@ class FinanceCenterPage(BasePage):
         self.recurring_timeline_summary.setText(
             f"Confirmado <b>{eur(recurring_timeline.get('confirmed_total', 0), self.app.theme.privacy)}</b> · "
             f"provável <b>{eur(recurring_timeline.get('probable_total', 0), self.app.theme.privacy)}</b> · "
-            f"por associar <b>{eur(recurring_timeline.get('unlinked_total', 0), self.app.theme.privacy)}</b>. "
-            f"{recurring_timeline.get('method_label', '')}"
+            f"por associar <b>{eur(recurring_timeline.get('unlinked_total', 0), self.app.theme.privacy)}</b>"
+        )
+        self.recurring_timeline_card.set_note(
+            "method", recurring_timeline.get("method_label", "")
         )
 
         variance_provider = getattr(
@@ -1088,8 +1070,10 @@ class FinanceCenterPage(BasePage):
         self.budget_variance_summary.setText(
             f"<b>{int(budget_variance.get('category_count', 0) or 0)}</b> categorias · "
             f"<b>{int(budget_variance.get('over_count', 0) or 0)}</b> células ultrapassadas · "
-            f"<b>{int(budget_variance.get('warning_count', 0) or 0)}</b> perto do limite. "
-            "Seleciona uma célula para ver valores e abrir os orçamentos."
+            f"<b>{int(budget_variance.get('warning_count', 0) or 0)}</b> perto do limite"
+        )
+        self.budget_variance_card.set_note(
+            "method", "Seleciona uma célula para ver valores e abrir os orçamentos."
         )
 
         forecast_value = QLabel(

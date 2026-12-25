@@ -481,12 +481,12 @@ def _exercise_full_app_state(tmp_path, monkeypatch, visual_state):
                 for card in dashboard.metric_widgets
             )
             assert all(
-                card.context_badge is not None and card.context_badge.text()
+                card.note("period")
                 for _key, _setting_key, card, _span in dashboard.dashboard_cards
             )
-            assert "Dados até" in dashboard.chart_data_badge.text()
-            assert "confiança" in dashboard.chart_data_badge.text()
-            assert "Dados até" in dashboard.budget_data_badge.text()
+            assert "Dados até" in dashboard.chart_card.note("data")
+            assert "confiança" in dashboard.chart_card.note("data")
+            assert "Dados até" in dashboard.budget_card.note("data")
             assert any(
                 phrase in dashboard.budget_data_badge.text()
                 for phrase in ("coberto por orçamentos", "ainda sem despesas")
@@ -1111,9 +1111,14 @@ def _exercise_full_app_state(tmp_path, monkeypatch, visual_state):
                 dashboard.budget_scroll.geometry().bottom()
                 <= dashboard.budget_card.contentsRect().bottom()
             )
+            above_chart = (
+                dashboard.budget_summary_wrap
+                if dashboard.budget_hint.isHidden()
+                else dashboard.budget_hint
+            )
             budget_gap = (
                 dashboard.budget_scroll.geometry().top()
-                - dashboard.budget_hint.geometry().bottom()
+                - above_chart.geometry().bottom()
                 - 1
             )
             # QLabel baselines can introduce up to two logical pixels of
@@ -1121,7 +1126,7 @@ def _exercise_full_app_state(tmp_path, monkeypatch, visual_state):
             # still retains the intended compact four-pixel spacing.
             assert 0 <= budget_gap <= dashboard.budget_card.v.spacing() + 2
             assert dashboard.budget_card.v.spacing() == 4
-            assert (
+            assert dashboard.budget_hint.isHidden() or (
                 dashboard.budget_hint.height()
                 == dashboard.budget_hint.heightForWidth(dashboard.budget_hint.width())
             )

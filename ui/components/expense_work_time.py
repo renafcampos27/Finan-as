@@ -17,7 +17,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from ui.components.cards import GlassCard
+from ui.components.cards import CardNote, GlassCard
 from ui.core.theme import Theme
 from ui.core.smart_table import SmartTableWidgetItem as QTableWidgetItem
 from utils.helpers import eur, safe_float
@@ -107,7 +107,8 @@ class ExpenseWorkTimeCard(GlassCard):
         self._intro_default_text = (
             "Quanto tempo do teu trabalho líquido foi necessário para pagar cada categoria."
         )
-        self._intro_base_text = self._intro_default_text
+        self._intro_base_text = ""
+        self.set_note("method", self._intro_default_text)
         self._comparison_text = ""
 
         self.intro = QLabel(self._intro_base_text)
@@ -177,10 +178,7 @@ class ExpenseWorkTimeCard(GlassCard):
         self.empty.hide()
         self.v.addWidget(self.empty)
 
-        self.method = QLabel()
-        self.method.setObjectName("Subtle")
-        self.method.setWordWrap(True)
-        self.v.addWidget(self.method)
+        self.method = CardNote(self, "basis")
         self.v.addStretch(1)
 
     def _show_table_context_menu(self, pos) -> None:
@@ -228,17 +226,17 @@ class ExpenseWorkTimeCard(GlassCard):
         show_desc = bool(prefs.get("show_description", True))
         custom_desc = str(prefs.get("custom_description", "") or "").strip()
         show_comp = bool(prefs.get("show_comparison", True))
-        show_foot = bool(prefs.get("show_footer", True))
 
-        base_text = custom_desc if custom_desc else self._intro_default_text
+        base_text = custom_desc
         self._intro_base_text = base_text
 
         has_comparison = bool(self._comparison_text) and show_comp
-        if not show_desc:
+        if not show_desc or not base_text:
             if has_comparison:
                 self.intro.setText(self._comparison_text)
                 self.intro.setVisible(True)
             else:
+                self.intro.setText("")
                 self.intro.setVisible(False)
         else:
             if has_comparison:
@@ -260,8 +258,6 @@ class ExpenseWorkTimeCard(GlassCard):
             show_status = bool(prefs.get("show_status", True))
             self.status.setVisible(show_status and bool(self.status.text().strip()))
 
-        if getattr(self, "method", None) is not None:
-            self.method.setVisible(show_foot and bool(self.method.text()))
 
     @staticmethod
     def _metric(title: str, tone: str) -> tuple[QFrame, QLabel, QLabel]:
@@ -442,9 +438,6 @@ class ExpenseWorkTimeCard(GlassCard):
             "Clica numa categoria para abrir os respetivos movimentos."
         )
         prefs = self.phrase_preferences()
-        self.method.setVisible(
-            bool(prefs.get("show_footer", True)) and bool(self.method.text())
-        )
         self._apply_custom_phrase_elements(prefs)
         self.setAccessibleDescription(
             f"{len(rows)} categorias; total {eur(total_amount, privacy)}; "

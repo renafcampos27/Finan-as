@@ -55,6 +55,7 @@ from ui.components import (
     DonutChart,
     ForecastAccuracyChart,
     ForecastErrorCausesChart,
+    CardNote,
     GlassCard,
     MerchantParetoChart,
     MetricCard,
@@ -417,11 +418,8 @@ class ScoreDetailsPage(BasePage):
         self.actions_content = QVBoxLayout()
         self.actions_content.setContentsMargins(0, 0, 0, 0)
         self.actions_content.setSpacing(9)
-        self.method_hint = QLabel()
-        self.method_hint.setObjectName("Subtle")
-        self.method_hint.setWordWrap(True)
+        self.method_hint = CardNote(self.actions_card)
         self.actions_card.v.addLayout(self.actions_content)
-        self.actions_card.v.addWidget(self.method_hint)
 
         self.body.addLayout(top)
         self.body.addLayout(self.summary)
@@ -620,10 +618,6 @@ class ScoreDetailsPage(BasePage):
             else "negative"
         )
         self.breakdown_card.set_context_badge(f"Dados até {data_date}", data_tone)
-        self.trend_card.set_context_badge("Últimos 12 meses")
-        self.dimension_card.set_context_badge("Dimensão selecionada")
-        self.actions_card.set_context_badge(f"Mês analisado · {self.ym()}")
-        self.exact_card.set_context_badge(f"Mês analisado · {self.ym()}")
         dimensions = list(data.get("dimensions") or [])
         if not self._selected_dimension_key or not any(
             row.get("key") == self._selected_dimension_key for row in dimensions
@@ -962,18 +956,16 @@ class HealthPage(BasePage):
             action_label="Abrir movimentos",
             action_handler=lambda _item: self.app.goto("movimentos"),
         )
-        self.data_quality_hint = QLabel(
-            "O score penaliza categorias genéricas, duplicados candidatos e "
-            "descrições insuficientes; meses sem movimentos não são inventados."
-        )
-        self.data_quality_hint.setObjectName("Subtle")
-        self.data_quality_hint.setWordWrap(True)
         self.data_quality_card = GlassCard(
             "📈 Tendência da qualidade dos dados",
             strong=True,
         )
         self.data_quality_card.setProperty("pageCardKey", "data_quality_trend")
-        self.data_quality_card.v.addWidget(self.data_quality_hint)
+        self.data_quality_card.set_note(
+            "method",
+            "O score penaliza categorias genéricas, duplicados candidatos e "
+            "descrições insuficientes; meses sem movimentos não são inventados.",
+        )
         self.data_quality_card.v.addWidget(self.data_quality_chart)
         self.alerts = GlassCard("Alertas e recomendações", strong=True)
         self.table = QTableWidget(0, 3)
@@ -1470,9 +1462,6 @@ class ReportsPage(BasePage):
             action_label="Abrir período atual",
             action_handler=self._open_comparison_current,
         )
-        self.comparison_scope_hint = QLabel()
-        self.comparison_scope_hint.setObjectName("Subtle")
-        self.comparison_scope_hint.setWordWrap(True)
         self.period_comparison_scroll = EdgePropagatingScrollArea()
         self.period_comparison_scroll.setObjectName("ComparisonCategoryScroll")
         self.period_comparison_scroll.setWidgetResizable(True)
@@ -1491,7 +1480,7 @@ class ReportsPage(BasePage):
         self.comparison_card = GlassCard("↔ Comparador de períodos", strong=True)
         self.comparison_card.v.addLayout(comparison_controls)
         self.comparison_card.v.addLayout(self.comparison_summary)
-        self.comparison_card.v.addWidget(self.comparison_scope_hint)
+        self.comparison_scope_hint = CardNote(self.comparison_card, "scope")
         self.comparison_card.v.addWidget(self.period_comparison_scroll)
         self.comparison_explanations_card = GlassCard(
             "💡 Explicação das variações", strong=True
@@ -1513,15 +1502,13 @@ class ReportsPage(BasePage):
         self.anomaly_table.setSelectionBehavior(QTableWidget.SelectRows)
         self.anomaly_table.verticalHeader().setVisible(False)
         self.anomaly_table.setMinimumHeight(260)
-        anomaly_hint = QLabel(
-            "Deteta valores fora do padrão da categoria, possíveis duplicados e aumentos recorrentes. "
-            "Faz duplo clique para abrir os movimentos relacionados."
-        )
-        anomaly_hint.setObjectName("Subtle")
-        anomaly_hint.setWordWrap(True)
         self.anomaly_card = GlassCard("🔎 Deteção de anomalias", strong=True)
         self.anomaly_card.setProperty("pageCardKey", "anomalies_period")
-        self.anomaly_card.v.addWidget(anomaly_hint)
+        self.anomaly_card.set_note(
+            "method",
+            "Deteta valores fora do padrão da categoria, possíveis duplicados e aumentos recorrentes. "
+            "Faz duplo clique para abrir os movimentos relacionados.",
+        )
         self.anomaly_card.v.addWidget(self.anomaly_table)
 
         self.forecast_accuracy_chart = ForecastAccuracyChart(lambda: self.app.theme)
@@ -1530,13 +1517,6 @@ class ReportsPage(BasePage):
             action_label="Abrir despesas do mês",
             action_handler=self._open_forecast_month,
         )
-        forecast_hint = QLabel(
-            "Teste histórico honesto: compara previsão e despesa real sem usar "
-            "dados futuros. A precisão é a percentagem de resultados que ficou "
-            "dentro da faixa prevista; o erro pontual aparece como diagnóstico."
-        )
-        forecast_hint.setObjectName("Subtle")
-        forecast_hint.setWordWrap(True)
         self.forecast_accuracy_card = GlassCard(
             "🎯 Previsão vs. realidade",
             strong=True,
@@ -1545,7 +1525,12 @@ class ReportsPage(BasePage):
             "pageCardKey",
             "forecast_accuracy",
         )
-        self.forecast_accuracy_card.v.addWidget(forecast_hint)
+        self.forecast_accuracy_card.set_note(
+            "method",
+            "Teste histórico honesto: compara previsão e despesa real sem usar "
+            "dados futuros. A precisão é a percentagem de resultados que ficou "
+            "dentro da faixa prevista; o erro pontual aparece como diagnóstico.",
+        )
         self.forecast_accuracy_card.v.addWidget(self.forecast_accuracy_chart)
 
         self.forecast_causes_month = QComboBox()
@@ -1610,12 +1595,6 @@ class ReportsPage(BasePage):
             action_label="Abrir período analisado",
             action_handler=self._open_seasonality_period,
         )
-        seasonality_hint = QLabel(
-            "Média diária por dia da semana e mês, incluindo os dias sem despesa. "
-            "Passa o cursor por cada célula para ver total e movimentos."
-        )
-        seasonality_hint.setObjectName("Subtle")
-        seasonality_hint.setWordWrap(True)
         self.seasonality_card = GlassCard(
             "🗓 Sazonalidade das despesas",
             strong=True,
@@ -1625,7 +1604,11 @@ class ReportsPage(BasePage):
             "spending_seasonality",
         )
         self.seasonality_card.v.addLayout(seasonality_controls)
-        self.seasonality_card.v.addWidget(seasonality_hint)
+        self.seasonality_card.set_note(
+            "method",
+            "Média diária por dia da semana e mês, incluindo os dias sem despesa. "
+            "Passa o cursor por cada célula para ver total e movimentos.",
+        )
         self.seasonality_card.v.addWidget(self.seasonality_chart)
 
         self.merchant_limit = QComboBox()
@@ -2081,20 +2064,8 @@ class ReportsPage(BasePage):
             self._forecast_accuracy_data = dict(forecast)
             self.forecast_accuracy_chart.set_data(forecast)
             forecast_coverage = dict(forecast.get("data_coverage") or {})
-            coverage_text = self.data_coverage_text(forecast_coverage)
-            coverage_tone = (
-                "positive"
-                if int(forecast_coverage.get("active_months", 0) or 0) >= 6
-                else "warning"
-            )
-            self.forecast_accuracy_card.set_data_coverage(
-                coverage_text,
-                coverage_tone,
-            )
-            self.forecast_causes_card.set_data_coverage(
-                coverage_text,
-                coverage_tone,
-            )
+            self.show_data_basis(self.forecast_accuracy_card, forecast_coverage)
+            self.show_data_basis(self.forecast_causes_card, forecast_coverage)
             previous_month = str(self.forecast_causes_month.currentData() or "")
             forecast_rows = list(forecast.get("rows", []) or [])
             self.forecast_causes_month.blockSignals(True)
@@ -2129,12 +2100,7 @@ class ReportsPage(BasePage):
             self._category_accuracy_data = dict(category_accuracy)
             self.category_accuracy_chart.set_data(category_accuracy)
             category_coverage = dict(category_accuracy.get("data_coverage") or {})
-            self.category_accuracy_card.set_data_coverage(
-                self.data_coverage_text(category_coverage),
-                "positive"
-                if int(category_coverage.get("active_months", 0) or 0) >= 6
-                else "warning",
-            )
+            self.show_data_basis(self.category_accuracy_card, category_coverage)
             best = dict(category_accuracy.get("best") or {})
             hardest = dict(category_accuracy.get("hardest") or {})
             if best and hardest:
@@ -2594,12 +2560,7 @@ class ReportsPage(BasePage):
             {},
         )
         if balance_coverage:
-            self.balance_card.set_data_coverage(
-                self.data_coverage_text(balance_coverage),
-                "positive"
-                if int(balance_coverage.get("active_months", 0) or 0) >= 6
-                else "warning",
-            )
+            self.show_data_basis(self.balance_card, balance_coverage)
         self.category_chart.set_data(self.analytics_service.category_totals(start, end))
         if self.category_card.title_label is not None:
             self.category_card.title_label.setText(

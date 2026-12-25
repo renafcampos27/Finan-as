@@ -52,6 +52,7 @@ from ui.components import (
     DecisionBriefingCard,
     DonutChart,
     ExpenseWorkTimeCard,
+    CardNote,
     GlassCard,
     MetricCard,
     ProgressPill,
@@ -356,6 +357,7 @@ class DashboardPage(BasePage):
         self.chart_card.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
         self.chart_data_badge = self._add_data_coverage_badge(self.chart_card)
         self.chart_card.v.addWidget(self.chart)
+        self._fill_card_with_chart(self.chart_card, self.chart)
 
         self.cashflow_pulse = CumulativeCashflowChart(lambda: self.app.theme)
         self.cashflow_pulse_card = GlassCard(
@@ -371,19 +373,9 @@ class DashboardPage(BasePage):
             fit_context_header=True,
         )
         self.cashflow_pulse_card.setMinimumHeight(405)
-        self.cashflow_pulse_hint = QLabel(
-            "A distância entre as linhas mostra a margem criada no período."
-        )
-        self.cashflow_pulse_hint.setObjectName("Subtle")
-        self.cashflow_pulse_hint.setWordWrap(True)
-        self.cashflow_pulse_hint.setAlignment(Qt.AlignLeft | Qt.AlignTop)
-        self.cashflow_pulse_card.fit_label_height(
-            self.cashflow_pulse_hint,
-            word_wrap=True,
-            stable_measurement=True,
-        )
-        self.cashflow_pulse_card.v.addWidget(self.cashflow_pulse_hint)
+        self.cashflow_pulse_hint = CardNote(self.cashflow_pulse_card)
         self.cashflow_pulse_card.v.addWidget(self.cashflow_pulse)
+        self._fill_card_with_chart(self.cashflow_pulse_card, self.cashflow_pulse)
 
         self.savings_efficiency = SavingsEfficiencyChart(lambda: self.app.theme)
         self.savings_efficiency_card = GlassCard(
@@ -399,19 +391,11 @@ class DashboardPage(BasePage):
             fit_context_header=True,
         )
         self.savings_efficiency_card.setMinimumHeight(405)
-        self.savings_efficiency_hint = QLabel(
-            "Barras: dinheiro que sobrou · Linha: percentagem poupada · Meta: 20%."
-        )
-        self.savings_efficiency_hint.setObjectName("Subtle")
-        self.savings_efficiency_hint.setWordWrap(True)
-        self.savings_efficiency_hint.setAlignment(Qt.AlignLeft | Qt.AlignTop)
-        self.savings_efficiency_card.fit_label_height(
-            self.savings_efficiency_hint,
-            word_wrap=True,
-            stable_measurement=True,
-        )
-        self.savings_efficiency_card.v.addWidget(self.savings_efficiency_hint)
+        self.savings_efficiency_hint = CardNote(self.savings_efficiency_card)
         self.savings_efficiency_card.v.addWidget(self.savings_efficiency)
+        self._fill_card_with_chart(
+            self.savings_efficiency_card, self.savings_efficiency
+        )
 
         self.waterfall = CashFlowWaterfallChart(lambda: self.app.theme)
         self.waterfall.filter_clicked.connect(self._on_waterfall_filter_clicked)
@@ -427,13 +411,10 @@ class DashboardPage(BasePage):
         self.waterfall_comparison_hint = self._add_category_comparison_hint(
             self.waterfall_card
         )
-        self.waterfall_hint = QLabel(
-            "Receitas → despesas por categoria → resultado líquido. "
-            "Passa o rato para explorar e clica numa barra para abrir os movimentos."
+        self.waterfall_hint = CardNote(
+            self.waterfall_card,
+            text="Passa o rato para explorar e clica numa barra para abrir os movimentos.",
         )
-        self.waterfall_hint.setObjectName("Subtle")
-        self.waterfall_hint.setWordWrap(True)
-        self.waterfall_card.v.addWidget(self.waterfall_hint)
         self.waterfall_card.v.addWidget(self.waterfall)
 
         self.budget_chart = BudgetForecastChart(lambda: self.app.theme)
@@ -512,13 +493,12 @@ class DashboardPage(BasePage):
             self.budget_summary_flow.addWidget(label)
         self.budget_card.v.addWidget(self.budget_summary_wrap)
 
-        self.budget_hint = QLabel(
-            "A previsão combina o gasto atual com o padrão do mês anterior."
-        )
+        self.budget_hint = QLabel()
         self.budget_hint.setObjectName("Subtle")
         self.budget_hint.setWordWrap(True)
         self.budget_hint.setMinimumWidth(0)
         self.budget_hint.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Maximum)
+        self.budget_hint.hide()
         self.budget_card.v.addWidget(self.budget_hint)
         self.budget_scroll = EdgePropagatingScrollArea()
         self.budget_scroll.setObjectName("BudgetChartScroll")
@@ -816,6 +796,13 @@ class DashboardPage(BasePage):
         self.rebuild_layout(force=True)
         self.refresh()
 
+    @staticmethod
+    def _fill_card_with_chart(card: GlassCard, chart: QWidget) -> None:
+        """Give the chart the card's spare height instead of a blank strip."""
+        card.v.setAlignment(Qt.Alignment())
+        chart.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
+        card.v.setStretchFactor(chart, 1)
+
     def _add_category_comparison_hint(
         self,
         card: GlassCard,
@@ -995,6 +982,8 @@ class DashboardPage(BasePage):
         label: QLabel,
         text: str,
         tone: str = "neutral",
+        *,
+        problem: bool = False,
     ) -> None:
         value = str(text or "").strip()
         label.setText(value)
@@ -1005,38 +994,43 @@ class DashboardPage(BasePage):
         if style is not None:
             style.unpolish(label)
             style.polish(label)
-        label.setVisible(bool(value))
-        label.updateGeometry()
         card = label.parentWidget()
+        while card is not None and not isinstance(card, GlassCard):
+            card = card.parentWidget()
+        if card is not None:
+            card.set_note("data", value)
+        label.setVisible(bool(value) and problem)
+        label.updateGeometry()
         refresh_heights = getattr(card, "refresh_compact_heights", None)
         if callable(refresh_heights):
             refresh_heights()
 
     def _update_card_context_badges(self) -> None:
         contexts = {
-            "chart_card": ("Filtro atual · previsão 30 dias", "neutral"),
-            "cashflow_pulse_card": ("Filtro atual", "neutral"),
-            "savings_efficiency_card": ("Filtro atual", "neutral"),
-            "waterfall_card": ("Filtro atual", "neutral"),
+            "chart_card": ("Previsão 30 dias", "neutral"),
+            "cashflow_pulse_card": ("", "neutral"),
+            "savings_efficiency_card": ("", "neutral"),
+            "waterfall_card": ("", "neutral"),
             "budget_card": ("Mês atual", "neutral"),
             "cashflow_card": (
                 f"Previsão {self.cashflow_horizon} dias",
                 "neutral",
             ),
-            "donut_card": ("Filtro atual", "neutral"),
-            "expense_work_time_card": ("Filtro atual", "neutral"),
-            "goals_card": ("Estado atual", "positive"),
-            "insights": ("Dados atuais", "neutral"),
-            "radar_card": ("Filtro atual", "neutral"),
-            "treemap_card": ("Filtro atual", "neutral"),
-            "bubble_card": ("Filtro atual", "neutral"),
-            "sankey_card": ("Filtro atual", "neutral"),
+            "donut_card": ("", "neutral"),
+            "expense_work_time_card": ("", "neutral"),
+            "goals_card": ("", "neutral"),
+            "insights": ("", "neutral"),
+            "radar_card": ("", "neutral"),
+            "treemap_card": ("", "neutral"),
+            "bubble_card": ("", "neutral"),
+            "sankey_card": ("", "neutral"),
             "heatmap_card": ("Últimos 12 meses", "neutral"),
         }
         for attribute, (text, tone) in contexts.items():
             card = getattr(self, attribute, None)
             if card is not None and hasattr(card, "set_context_badge"):
                 card.set_context_badge(text, tone)
+                card.set_note("period", text or "Usa o período escolhido no filtro")
 
     def _category_highlight_targets(self) -> tuple[QWidget, ...]:
         attributes = (
@@ -2428,12 +2422,17 @@ class DashboardPage(BasePage):
                     "avaliado sem usar o próprio resultado."
                 )
         risk_date = str(summary.get("risk_date") or "")
+        alert = ""
         if risk_date:
-            hint += f" 🚨 Primeiro saldo negativo previsto em {risk_date}."
+            alert = (
+                "🚨 Primeiro saldo negativo previsto em "
+                f"{format_iso_date(risk_date, risk_date)}"
+            )
         elif overdue:
-            hint += " ⚠️ Existem pagamentos vencidos incluídos no próximo dia."
-        self.cashflow_hint.setText(hint.strip())
-        self.cashflow_hint.setAccessibleDescription(hint.strip())
+            alert = "⚠️ Existem pagamentos vencidos incluídos no próximo dia"
+        self.cashflow_card.set_note("method", hint)
+        self.cashflow_hint.setText(alert)
+        self.cashflow_hint.setVisible(bool(alert))
 
     @staticmethod
     def _rgba_style(color_value: str, alpha: int) -> str:
@@ -2600,12 +2599,13 @@ class DashboardPage(BasePage):
         month_days = int(forecast.get("days_in_month", 0) or 0)
         if month_days:
             hint += f" Dados até ao dia {elapsed} de {month_days}."
+        alert = ""
         unbudgeted = safe_float(forecast.get("unbudgeted_spend"))
         if unbudgeted > 0:
             coverage = safe_float(forecast.get("coverage_pct"))
-            hint += (
-                f" ⚠️ {eur(unbudgeted, self.app.theme.privacy)} sem orçamento "
-                f"({percent(coverage)} do gasto está coberto)."
+            alert = (
+                f"⚠️ {eur(unbudgeted, self.app.theme.privacy)} sem orçamento "
+                f"({percent(coverage)} do gasto está coberto)"
             )
         projected_low = safe_float(forecast.get("total_projected_optimistic"))
         projected_high = safe_float(forecast.get("total_projected_pessimistic"))
@@ -2615,8 +2615,9 @@ class DashboardPage(BasePage):
                 f"{eur(projected_low, self.app.theme.privacy)} a "
                 f"{eur(projected_high, self.app.theme.privacy)}."
             )
-        self.budget_hint.setText(hint.strip())
-        self.budget_hint.setAccessibleDescription(hint.strip())
+        self.budget_card.set_note("method", hint)
+        self.budget_hint.setText(alert)
+        self.budget_hint.setVisible(bool(alert))
         self._sync_budget_card_height()
 
     def _sync_budget_card_height(self) -> None:
@@ -2705,7 +2706,10 @@ class DashboardPage(BasePage):
             self.budget_summary_flow.minimumSize().height(),
             self.budget_summary_flow.heightForWidth(content_width),
         )
-        hint_height = required_label_height(self.budget_hint, content_width)
+        hint_shown = not self.budget_hint.isHidden()
+        hint_height = (
+            required_label_height(self.budget_hint, content_width) if hint_shown else 0
+        )
 
         if title_lbl_valid:
             try:
@@ -2716,14 +2720,15 @@ class DashboardPage(BasePage):
                 title_lbl_valid = False
         self.budget_header_wrap.setFixedHeight(header_height)
         self.budget_summary_wrap.setFixedHeight(summary_height)
-        self.budget_hint.setFixedHeight(hint_height)
+        if hint_shown:
+            self.budget_hint.setFixedHeight(hint_height)
 
         scroll_height = (
             self.budget_scroll.minimumHeight()
             if self.budget_scroll.minimumHeight() > 0
             else self.budget_scroll.height()
         )
-        visible_sections = 5 if title_lbl_valid else 4
+        visible_sections = 3 + int(title_lbl_valid) + int(hint_shown)
         required = (
             margins.top()
             + margins.bottom()
@@ -2984,7 +2989,8 @@ class DashboardPage(BasePage):
         # to the dedicated wrapped disclosure below each forecast; duplicating
         # it here forced the first two Dashboard columns beyond the viewport.
         forecast_confidence = str(
-            self._forecast_data_context.get("confidence_label") or "Inicial"
+            self._forecast_data_context.get("confidence_label")
+            or "Confiança inicial"
         ).strip()
         forecast_tone = self._coverage_tone(self._forecast_data_context)
         for predictive_card in (
@@ -2993,7 +2999,7 @@ class DashboardPage(BasePage):
             self.cashflow_card,
         ):
             predictive_card.set_confidence_badge(
-                f"Confiança · {forecast_confidence}",
+                forecast_confidence,
                 forecast_tone,
             )
         balance = data["balance"]
@@ -3419,14 +3425,11 @@ class DashboardPage(BasePage):
                 self.chart_data_badge,
                 self._coverage_badge_text(self._forecast_data_context),
                 self._coverage_tone(self._forecast_data_context),
+                problem=bool(self.data_basis_warning(self._forecast_data_context)),
             )
         if self.should_compute_card(self.cashflow_pulse_card):
-            forecast_coverage_text = self.data_coverage_text(
-                self._forecast_data_context
-            )
-            self.cashflow_pulse_card.set_data_coverage(
-                forecast_coverage_text,
-                self._coverage_tone(self._forecast_data_context),
+            self.show_data_basis(
+                self.cashflow_pulse_card, self._forecast_data_context
             )
             cashflow_rows = data.get("cashflow_pulse", []) or []
             cashflow_previous_rows = data.get("cashflow_pulse_previous", []) or []
@@ -3466,9 +3469,8 @@ class DashboardPage(BasePage):
             )
             self.cashflow_pulse_card.refresh_compact_heights()
         if self.should_compute_card(self.savings_efficiency_card):
-            self.savings_efficiency_card.set_data_coverage(
-                self.data_coverage_text(self._forecast_data_context),
-                self._coverage_tone(self._forecast_data_context),
+            self.show_data_basis(
+                self.savings_efficiency_card, self._forecast_data_context
             )
             savings_rows = data.get("savings_efficiency", []) or []
             savings_previous_rows = data.get("savings_efficiency_previous", []) or []
@@ -3535,9 +3537,10 @@ class DashboardPage(BasePage):
             comparison_active and previous_categories and comparison_text
         )
         for comparison_hint, prefix in comparison_hints:
-            comparison_hint.setText(
-                (prefix if visual_comparison else "") + comparison_text
-            )
+            comparison_hint.setText(comparison_text)
+            card = comparison_hint.parentWidget()
+            if prefix and isinstance(card, GlassCard):
+                card.set_note("comparison", prefix if visual_comparison else "")
             comparison_hint.setVisible(bool(comparison_text))
         if self.should_compute_card(self.donut_card):
             self.donut.set_data(current_categories)

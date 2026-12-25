@@ -176,9 +176,10 @@ class SubscriptionsPage(BasePage):
         self.radar_btn.setAccessibleName("Rever possíveis aumentos de subscrições")
         self.radar_btn.clicked.connect(self.open_price_radar)
         radar_row.addWidget(self.radar_btn)
-        radar_hint = QLabel("Rever cobranças maiores sem alterar preços ou criar pagamentos automaticamente.")
-        radar_hint.setWordWrap(True)
-        radar_row.addWidget(radar_hint, 1)
+        self.radar_btn.setToolTip(
+            "Rever cobranças maiores sem alterar preços ou criar pagamentos automaticamente."
+        )
+        radar_row.addStretch(1)
         self.body.addLayout(radar_row)
         self.body.addLayout(self.summary)
         self.body.addWidget(self.list_card)

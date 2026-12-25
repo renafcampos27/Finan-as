@@ -219,12 +219,6 @@ class PortfolioPage(BasePage):
             action_label="Selecionar investimento",
             action_handler=self._select_contribution_holding,
         )
-        contribution_hint = QLabel(
-            "Cada barra mostra quantos pontos percentuais esse ativo acrescenta "
-            "ou retira à rentabilidade líquida total. As comissões são deduzidas."
-        )
-        contribution_hint.setObjectName("Subtle")
-        contribution_hint.setWordWrap(True)
         self.portfolio_contribution_card = GlassCard(
             "🧭 Rentabilidade e contribuição por ativo",
             strong=True,
@@ -233,7 +227,11 @@ class PortfolioPage(BasePage):
             "pageCardKey",
             "portfolio_contribution",
         )
-        self.portfolio_contribution_card.v.addWidget(contribution_hint)
+        self.portfolio_contribution_card.set_note(
+            "method",
+            "Cada barra mostra quantos pontos percentuais esse ativo acrescenta "
+            "ou retira à rentabilidade líquida total. As comissões são deduzidas.",
+        )
         self.portfolio_contribution_card.v.addWidget(self.portfolio_contribution_chart)
 
         self.net_worth_chart = NetWorthChart(lambda: self.app.theme)
@@ -415,11 +413,6 @@ class PortfolioPage(BasePage):
         self.evolution_card = evolution_card = GlassCard(
             "Evolução · investido face ao valor total", strong=True
         )
-        evolution_hint = QLabel(
-            "Capital aplicado e valor atual da carteira ao longo do tempo."
-        )
-        evolution_hint.setObjectName("Subtle")
-        evolution_card.v.addWidget(evolution_hint)
         evolution_card.v.addWidget(self.investment_evolution)
 
         self._projection_average_income = 0.0
@@ -564,14 +557,12 @@ class PortfolioPage(BasePage):
             "Confiança inicial · a calcular histórico",
             "warning",
         )
-        projection_hint = QLabel(
+        self.projection_card.set_note(
+            "method",
             "≈ Estimado · Compara cenários pessimista, base e otimista (±2 p.p.). "
             "Separa o capital nominal dos euros de hoje; cada reforço é "
-            "corrigido apenas pelo tempo em que esteve investido."
+            "corrigido apenas pelo tempo em que esteve investido.",
         )
-        projection_hint.setObjectName("Subtle")
-        projection_hint.setWordWrap(True)
-        self.projection_card.v.addWidget(projection_hint)
         self.projection_card.v.addLayout(projection_controls)
         self.projection_card.v.addWidget(self.projection_chart)
         self.register_filter_panel(self.projection_card)
@@ -1781,12 +1772,7 @@ class PortfolioPage(BasePage):
             fee_pct=self.projection_fee.value(),
         )
         projection_coverage = dict(projection.get("data_coverage") or {})
-        self.projection_card.set_data_coverage(
-            self.data_coverage_text(projection_coverage),
-            "positive"
-            if int(projection_coverage.get("active_months", 0) or 0) >= 6
-            else "warning",
-        )
+        self.show_data_basis(self.projection_card, projection_coverage)
         amount_suffix = " / mês" if mode == "monthly" else " · único"
         self.projection_amount_label.setText(
             f"{eur(amount, self.app.theme.privacy)}{amount_suffix}"
@@ -1899,12 +1885,7 @@ class PortfolioPage(BasePage):
 
     def _on_monte_carlo_result(self, result: dict[str, Any]) -> None:
         monte_carlo_coverage = dict(result.get("data_coverage") or {})
-        self.monte_carlo_card.set_data_coverage(
-            self.data_coverage_text(monte_carlo_coverage),
-            "positive"
-            if int(monte_carlo_coverage.get("active_months", 0) or 0) >= 6
-            else "warning",
-        )
+        self.show_data_basis(self.monte_carlo_card, monte_carlo_coverage)
         self.monte_carlo_chart.set_data(result)
         confidence_label = str(result.get("confidence_label") or "Dados limitados")
         confidence_key = str(result.get("confidence") or "").casefold()

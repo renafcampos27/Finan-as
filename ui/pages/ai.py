@@ -887,9 +887,6 @@ class AssistantPage(BasePage):
 
         summary_card = GlassCard("Resumo do mês", strong=True)
         self.summary_card = summary_card
-        summary_card.set_description(
-            "Leitura local e compacta. Abre apenas as secções que queres consultar."
-        )
         self.summary_status = QLabel()
         self.summary_status.setObjectName("MetricStatus")
         self.summary_status.setWordWrap(True)
@@ -1062,6 +1059,4 @@ class AssistantPage(BasePage):
             "Esta análise é calculada localmente com os movimentos do mês atual.",
         ]
         self.text.setPlainText("\n".join(txt))
-        self.summary_card.set_footer(
-            "Dados locais · mês atual · nenhum dado enviado para serviços externos"
-        )
+        self.summary_card.set_footer("Calculado neste PC, nada é enviado")

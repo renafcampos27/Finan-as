@@ -7,6 +7,7 @@ from __future__ import annotations
 from ui.core.read_scope import read_setting, invalidate_setting_read
 
 import json
+import re
 import sys
 from typing import Any, Callable, Optional
 
@@ -218,6 +219,7 @@ class GlassCard(QFrame):
         self._original_confidence_badge: str = ""
         self._original_context_badge: str = ""
         self._original_legend: str = ""
+        self._notes: dict[str, str] = {}
         self._density_baseline: tuple[int, int, int, int, int] | None = None
         self.height_floor: int = 0
         self.height_floor_managed: bool = False
@@ -291,6 +293,27 @@ class GlassCard(QFrame):
                 return
             except RuntimeError:
                 pass
+
+    def set_note(self, source: str, text: str) -> None:
+        """Explain the card on hover and to screen readers, without screen space.
+
+        Each ``source`` keeps one text, so refreshing it replaces the old one.
+        """
+        clean = re.sub(r"<[^>]+>", "", str(text or "")).strip()
+        if clean:
+            self._notes[source] = clean
+        else:
+            self._notes.pop(source, None)
+        joined = "\n\n".join(self._notes.values())
+        try:
+            self.setToolTip(joined)
+            self.setAccessibleDescription(joined)
+        except RuntimeError:
+            pass
+
+    def note(self, source: str) -> str:
+        """Return the explanation kept under ``source``."""
+        return self._notes.get(source, "")
 
     def _semantic_label(
         self,
@@ -1624,6 +1647,25 @@ class _MetricSparkline(QWidget):
         painter.setBrush(line_color)
         painter.drawEllipse(points[-1], 2.7, 2.7)
         painter.end()
+
+
+class CardNote(QLabel):
+    """An explanation that lives in the card's hover note, never on the page."""
+
+    def __init__(self, card: GlassCard, source: str = "method", text: str = ""):
+        super().__init__(card)
+        self._card = card
+        self._source = source
+        super().setVisible(False)
+        self.setText(text)
+
+    def setText(self, text: str) -> None:  # type: ignore[override]
+        super().setText(str(text or ""))
+        if _is_qt_valid(self._card):
+            self._card.set_note(self._source, self.text())
+
+    def setVisible(self, _visible: bool) -> None:  # type: ignore[override]
+        super().setVisible(False)
 
 
 class MetricCard(GlassCard):

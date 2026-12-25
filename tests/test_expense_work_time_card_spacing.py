@@ -20,12 +20,12 @@ def test_expense_work_time_card_compact_spacing_and_joined_sentences(qapp) -> No
     win.show()
     qapp.processEvents()
 
-    # 1. Base intro text
-    assert "Quanto tempo do teu trabalho líquido" in card.intro.text()
-    assert "·" not in card.intro.text()
+    # 1. The explanation is on hover, not on the card
+    assert "Quanto tempo do teu trabalho líquido" in card.toolTip()
+    assert not card.intro.isVisible()
     assert card.v.spacing() <= 4
 
-    # 2. Join comparison sentence
+    # 2. The comparison is data, so it is shown
     comparison_text = "↔ Comparação com período anterior: sem despesas de referência."
     card.comparison_hint.setText(comparison_text)
     card.comparison_hint.setVisible(True)
@@ -33,16 +33,15 @@ def test_expense_work_time_card_compact_spacing_and_joined_sentences(qapp) -> No
 
     assert card.comparison_hint.isVisible() is True
     assert card.comparison_hint.text() == comparison_text
-    assert comparison_text in card.intro.text()
-    assert " · " in card.intro.text()
-    assert card.intro.text().startswith("Quanto tempo do teu trabalho líquido")
+    assert card.intro.text() == comparison_text
+    assert card.intro.isVisible()
 
     # 3. Clearing / hiding comparison
     card.comparison_hint.setVisible(False)
     qapp.processEvents()
     assert card.comparison_hint.isVisible() is False
     assert comparison_text not in card.intro.text()
-    assert " · " not in card.intro.text()
+    assert not card.intro.isVisible()
 
     # 4. Vertical layout compactness under expansion
     card.comparison_hint.setVisible(True)

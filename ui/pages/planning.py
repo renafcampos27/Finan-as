@@ -46,7 +46,13 @@ except (
     print(exc)
     sys.exit(1)
 
-from ui.components import BillCalendarWidget, BudgetForecastChart, GlassCard, MetricCard
+from ui.components import (
+    BillCalendarWidget,
+    BudgetForecastChart,
+    CardNote,
+    GlassCard,
+    MetricCard,
+)
 from ui.chart_detail_support import movement_detail_payload
 from ui.core import BasePage
 from ui.core.smart_table import SmartTableWidgetItem as QTableWidgetItem
@@ -269,11 +275,7 @@ class BudgetsPage(BasePage):
         self.forecast_card = GlassCard("Previsão visual por categoria", strong=True)
         self.forecast_card.set_compact_header()
         self.forecast_card.setMinimumHeight(420)
-        self.forecast_hint = QLabel()
-        self.forecast_hint.setObjectName("Subtle")
-        self.forecast_hint.setWordWrap(True)
-        self.forecast_card.fit_label_height(self.forecast_hint, word_wrap=True)
-        self.forecast_card.v.addWidget(self.forecast_hint)
+        self.forecast_hint = CardNote(self.forecast_card)
         self.forecast_card.v.addWidget(self.forecast_chart)
 
         self.smart_budget_table = QTableWidget(0, 10)
@@ -429,15 +431,8 @@ class BudgetsPage(BasePage):
     def refresh(self) -> None:
         forecast = self._forecast()
         coverage = dict(forecast.get("data_coverage") or {})
-        coverage_text = self.data_coverage_text(coverage)
-        coverage_tone = (
-            "positive"
-            if int(coverage.get("active_months", 0) or 0) >= 6
-            and not int(coverage.get("invalid_transactions_excluded", 0) or 0)
-            else "warning"
-        )
-        self.forecast_card.set_data_coverage(coverage_text, coverage_tone)
-        self.smart_budget_card.set_data_coverage(coverage_text, coverage_tone)
+        self.show_data_basis(self.forecast_card, coverage)
+        self.show_data_basis(self.smart_budget_card, coverage)
         rows = forecast.get("rows", []) or []
         total_budget = safe_float(forecast.get("total_budget"))
         total_spent = safe_float(forecast.get("total_spent"))
@@ -630,10 +625,13 @@ class BudgetsPage(BasePage):
         rows = list(analysis.get("rows") or [])
         forecast_by_cat = getattr(self, "_forecast_rows_by_category", {}) or {}
         self.smart_budget_hint.setText(
+            f"Saldo transitado: {eur(analysis.get('total_rollover', 0), self.app.theme.privacy)} · "
+            f"{int(analysis.get('risk_count', 0) or 0)} categoria(s) em risco"
+        )
+        self.smart_budget_card.set_note(
+            "method",
             f"{analysis.get('method_label', '')} "
-            f"Saldo transitado disponível: {eur(analysis.get('total_rollover', 0), self.app.theme.privacy)} · "
-            f"{int(analysis.get('risk_count', 0) or 0)} categoria(s) em risco. "
-            "Duplo clique numa linha para editar o orçamento."
+            "Duplo clique numa linha para editar o orçamento.",
         )
         self.smart_budget_table.clearContents()
         self.smart_budget_table.setRowCount(len(rows))
@@ -919,11 +917,7 @@ class GoalsPage(BasePage):
         self.table.horizontalHeader().setSectionResizeMode(9, QHeaderView.Stretch)
         self.table.setMinimumHeight(360)
         card.v.addWidget(self.table)
-        hint = QLabel(
-            "Dica: duplo clique num objetivo para editar. A vista é compacta para caberem muitos objetivos sem ocupar o ecrã todo."
-        )
-        hint.setObjectName("Subtle")
-        card.v.addWidget(hint)
+        card.set_note("method", "Duplo clique num objetivo para editar.")
         self.body.addWidget(card)
 
         self.add_btn.clicked.connect(self.add_goal)

@@ -169,13 +169,10 @@ def test_audited_card_headers_and_descriptions_stay_compact(
                 assert margins.top() == 5
                 assert card.v.spacing() == 2
                 assert 0 <= _settled_first_content_gap(card, 2) <= 2
-                assert abs(hint.height() - _expected_label_height(hint)) <= 2
-                assert hint.alignment() & Qt.AlignTop
+                assert not hint.isVisible()
+                assert hint.text() in card.toolTip()
                 title_top = title.mapTo(card, QPoint()).y()
-                title_bottom = title_top + title.height()
-                hint_top = hint.mapTo(card, QPoint()).y()
                 assert title_top <= margins.top() + 2
-                assert 0 <= hint_top - title_bottom <= 10
                 context_header = title.parentWidget()
                 assert context_header.height() <= (
                     max(
@@ -187,9 +184,7 @@ def test_audited_card_headers_and_descriptions_stay_compact(
 
             responsive_dashboard_labels = [
                 dashboard_page.page_title_label,
-                dashboard_page.page_subtitle_label,
                 dashboard_page.data_updated_label,
-                dashboard_page.chart_data_badge,
                 dashboard_page.insights.summary_title,
                 dashboard_page.insights.summary_meta,
                 dashboard_page.insights.scope_summary,
@@ -225,7 +220,6 @@ def test_audited_card_headers_and_descriptions_stay_compact(
                 simulations_page.preset_description,
                 simulations_page.income_effort_label,
                 simulations_page.chart_detail,
-                budgets_page.forecast_hint,
                 budgets_page.smart_budget_hint,
                 history_page.comparison_label,
             )

@@ -60,13 +60,10 @@ class DataManagementPage(BasePage):
         self.summary_grid.setContentsMargins(0, 0, 0, 0)
         self.summary_grid.setSpacing(8)
         self.summary_card = GlassCard("🧬 Identidades internas estáveis", strong=True)
-        summary_hint = QLabel(
-            "Os nomes continuam visíveis, mas as relações usam IDs internos. "
-            "Renomear ou fundir deixa de separar o histórico financeiro."
+        self.summary_card.set_note(
+            "method",
+            "Podes renomear ou fundir contas e categorias sem separar o histórico.",
         )
-        summary_hint.setObjectName("Subtle")
-        summary_hint.setWordWrap(True)
-        self.summary_card.v.addWidget(summary_hint)
         self.summary_card.v.addLayout(self.summary_grid)
         self.register_responsive_grid(
             self.summary_grid,
@@ -133,14 +130,12 @@ class DataManagementPage(BasePage):
         self.suggestions.setAlternatingRowColors(True)
         self.suggestions.verticalHeader().setVisible(False)
         self.suggestions.setMinimumHeight(190)
-        suggestions_hint = QLabel(
-            "As sugestões usam apenas semelhança de nomes. Nada é fundido "
-            "automaticamente: revê sempre a pré-visualização."
-        )
-        suggestions_hint.setObjectName("Subtle")
-        suggestions_hint.setWordWrap(True)
         self.suggestions_card = GlassCard("✨ Sugestões de duplicados", strong=True)
-        self.suggestions_card.v.addWidget(suggestions_hint)
+        self.suggestions_card.set_note(
+            "method",
+            "As sugestões usam apenas semelhança de nomes. Nada é fundido "
+            "automaticamente: revê sempre a pré-visualização.",
+        )
         self.suggestions_card.v.addWidget(self.suggestions)
 
         self.history = QTableWidget(0, 5)
@@ -171,13 +166,11 @@ class DataManagementPage(BasePage):
         self.maintenance_card = GlassCard(
             "⚡ Desempenho & Manutenção da Base de Dados", strong=True
         )
-        maintenance_hint = QLabel(
-            "Compacta o espaço em disco (VACUUM), reconstrói os índices B-Tree (REINDEX) "
-            "e atualiza as estatísticas de velocidade de consultas (ANALYZE). "
-            "Recomendado após grandes importações ou eliminações de movimentos."
+        self.maintenance_card.set_note(
+            "method",
+            "Liberta espaço em disco e torna as pesquisas mais rápidas. "
+            "Recomendado depois de importar ou eliminar muitos movimentos.",
         )
-        maintenance_hint.setObjectName("Subtle")
-        maintenance_hint.setWordWrap(True)
         self.optimize_btn = QPushButton("⚡ Otimizar && Compactar Base de Dados")
         self.optimize_btn.setObjectName("Primary")
         self.optimize_btn.clicked.connect(self._optimize_database)
@@ -186,7 +179,6 @@ class DataManagementPage(BasePage):
         opt_actions.addStretch(1)
         opt_actions.addWidget(self.optimize_btn)
 
-        self.maintenance_card.v.addWidget(maintenance_hint)
         self.maintenance_card.v.addLayout(self.maintenance_grid)
         self.maintenance_card.v.addLayout(opt_actions)
         self.register_responsive_grid(
