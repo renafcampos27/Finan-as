@@ -49,6 +49,7 @@ except (
 from utils.app_logging import log_exception
 from utils.output_security import html_text, privacy_export_cell
 from utils.helpers import (
+    decimal_comma,
     APP_TITLE,
     BLUE,
     GREEN,
@@ -63,7 +64,7 @@ from utils.helpers import (
 from ui.core.page import BasePage
 from ui.core.form_accessibility import bind_field
 from ui.core.smart_table import SmartTableWidgetItem as QTableWidgetItem
-from ui.core.widgets import EuroSpinBox
+from ui.core.widgets import EuroSpinBox, busy_cursor
 from ui.components.cards import GlassCard, MetricCard
 from ui.components.charts import CompoundInterestChart, DonutChart
 from services.finance_math import (
@@ -250,6 +251,16 @@ class SplitsPage(BasePage):
         else:
             self.clear_split()
         self.tx.blockSignals(False)
+
+    def select_transaction(self, tx_id: int) -> bool:
+        """Open the given expense; its entry also carries the amount."""
+        prefix = f"{int(tx_id)}|"
+        for index in range(self.tx.count()):
+            if str(self.tx.itemData(index) or "").startswith(prefix):
+                self.tx.setCurrentIndex(index)
+                self.on_transaction_changed()
+                return True
+        return False
 
     def on_transaction_changed(self) -> None:
         if self._updating:
@@ -1141,6 +1152,31 @@ class SmartImportPage(BasePage):
             + "\n".join(lines)
         )
 
+    def _import_batch(self, skip_existing: bool) -> Any:
+        """Save the previewed lines; any error leaves nothing saved."""
+        if self._review_batch is not None:
+            if self.source_path is not None and hashlib.sha256(self.source_path.read_bytes()).hexdigest() != self.source_sha256:
+                raise ValueError("O ficheiro mudou desde a pré-visualização. Abre novamente o extrato e revê o lote.")
+            return self.import_service.import_reviewed_batch(
+                self._review_batch, rows=self.rows, mapping=self.import_mapping(),
+                skip_existing=skip_existing, **self._review_options(),
+            )
+        elif callable(getattr(type(self.import_service), "review_batch", None)):
+            raise ValueError("Atualiza a pré-visualização e revê o lote antes de importar.")
+        else:
+            return self.import_service.import_rows(
+                self.rows,
+                self.import_mapping(),
+                apply_rules=self.apply_rules.isChecked(),
+                ignore_duplicates=self.ignore_dup.isChecked(),
+                amount_locale=str(
+                    self.amount_locale.currentData() or AMOUNT_LOCALE_AUTO
+                ),
+                invert_signs=self.is_credit_card.isChecked(),
+                date_format=str(self.date_format.currentData() or ""),
+                source_sha256=self.source_sha256,
+            )
+
     def import_rows(self):
         if not self.rows:
             return
@@ -1155,29 +1191,13 @@ class SmartImportPage(BasePage):
                 return
             skip_existing = choice == "new"
         batch = self._review_batch
+        # A large statement takes some seconds; say so before starting.
+        self.import_btn.setEnabled(False)
+        self.import_status.setText(f"A importar {len(self.rows)} linha(s)… Não feches a aplicação.")
+        self.import_status.repaint()
         try:
-            if self._review_batch is not None:
-                if self.source_path is not None and hashlib.sha256(self.source_path.read_bytes()).hexdigest() != self.source_sha256:
-                    raise ValueError("O ficheiro mudou desde a pré-visualização. Abre novamente o extrato e revê o lote.")
-                result = self.import_service.import_reviewed_batch(
-                    self._review_batch, rows=self.rows, mapping=self.import_mapping(),
-                    skip_existing=skip_existing, **self._review_options(),
-                )
-            elif callable(getattr(type(self.import_service), "review_batch", None)):
-                raise ValueError("Atualiza a pré-visualização e revê o lote antes de importar.")
-            else:
-                result = self.import_service.import_rows(
-                    self.rows,
-                    self.import_mapping(),
-                    apply_rules=self.apply_rules.isChecked(),
-                    ignore_duplicates=self.ignore_dup.isChecked(),
-                    amount_locale=str(
-                        self.amount_locale.currentData() or AMOUNT_LOCALE_AUTO
-                    ),
-                    invert_signs=self.is_credit_card.isChecked(),
-                    date_format=str(self.date_format.currentData() or ""),
-                    source_sha256=self.source_sha256,
-                )
+            with busy_cursor():
+                result = self._import_batch(skip_existing)
         except Exception as exc:
             detail = "Detalhes ocultos em modo privado." if self.app.theme.privacy else str(exc)
             QMessageBox.critical(
@@ -1186,6 +1206,7 @@ class SmartImportPage(BasePage):
                 "<p>A importação foi cancelada e nenhuma linha foi guardada.</p><p>"
                 + html_text(detail) + "</p>",
             )
+            self.populate_preview()
             return
         self.save_import_mapping()
         self._review_batch = None
@@ -1547,7 +1568,7 @@ class CompoundInterestPage(BasePage):
             MetricCard(
                 "Capital final líquido" if apply_irs else "Capital final acumulado",
                 eur(net_total, privacy),
-                f"Poder de compra real: {eur(real_total, privacy)} (inflação {inflation_pct:.1f}%)",
+                f"Poder de compra real: {eur(real_total, privacy)} (inflação {decimal_comma(inflation_pct)}%)",
                 GREEN,
                 "🏛️",
                 status="Pós-IRS 28%" if apply_irs else "Bruto",
@@ -1566,10 +1587,10 @@ class CompoundInterestPage(BasePage):
                 "Juros líquidos ganhos" if apply_irs else "Juros compostos ganhos",
                 eur(net_interest, privacy),
                 (
-                    f"{'•••%' if privacy else f'{interest_share:.1f}%'} do valor final · "
+                    f"{'•••%' if privacy else f'{decimal_comma(interest_share)}%'} do valor final · "
                     f"IRS estimado {eur(irs_tax, privacy)}"
                     if apply_irs
-                    else f"{'•••%' if privacy else f'{interest_share:.1f}%'} do valor final acumulado"
+                    else f"{'•••%' if privacy else f'{decimal_comma(interest_share)}%'} do valor final acumulado"
                 ),
                 GREEN if net_interest > 0 else BLUE,
                 "✨",
@@ -1587,13 +1608,13 @@ class CompoundInterestPage(BasePage):
             f"Capital Inicial: {eur(p, privacy)}",
             f"Total de Reforços ({t} anos): {eur(pmt * 12 * t, privacy)}",
             f"Total Investido: {eur(invested, privacy)}",
-            f"Juros Brutos (taxa efetiva {annual_rate_pct:.2f}%/ano): {eur(gross_interest, privacy)}",
+            f"Juros Brutos (taxa efetiva {decimal_comma(annual_rate_pct, 2)}%/ano): {eur(gross_interest, privacy)}",
             f"Imposto IRS estimado (28% sobre mais-valias): {eur(irs_tax, privacy)}"
             if apply_irs
             else "Imposto IRS: não aplicado (simulação bruta)",
             "",
             f"VALOR FINAL NOMINAL BRUTO: {eur(total, privacy)}",
             f"VALOR FINAL LÍQUIDO: {eur(net_total, privacy)}",
-            f"PODER DE COMPRA REAL (euros de hoje, inflação {inflation_pct:.2f}%/ano): {eur(real_total, privacy)}",
+            f"PODER DE COMPRA REAL (euros de hoje, inflação {decimal_comma(inflation_pct, 2)}%/ano): {eur(real_total, privacy)}",
         ]
         self.result.setPlainText("\n".join(lines))

@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import calendar
+import re
+import unicodedata
 from datetime import date, timedelta
 from typing import TYPE_CHECKING, Any, Optional
 
@@ -83,6 +85,26 @@ def _subscription_anchor_day(row: Any, fallback: int = 1) -> int:
         return max(1, min(31, int(anchor)))
     except (TypeError, ValueError):
         return max(1, min(31, int(fallback)))
+
+
+# How far from its due date a movement can be and still be that payment. Less
+# than half a month, so it never fits two instalments equally well.
+PAYMENT_MATCH_DAYS = 12
+MAX_PENDING_INSTALMENTS = 240
+
+
+def _payment_text_key(value: Any) -> str:
+    text = unicodedata.normalize("NFKD", str(value or "").casefold())
+    text = "".join(char for char in text if not unicodedata.combining(char))
+    return " ".join(re.sub(r"[^a-z0-9]+", " ", text).split())
+
+
+def _names_same_payment(text: Any, name_key: str) -> bool:
+    """Match the whole name, or a longer name as whole words of the text."""
+    key = _payment_text_key(text)
+    if key == name_key:
+        return True
+    return len(name_key) >= 5 and f" {name_key} " in f" {key} "
 
 
 def _clamped_anchor_date(base: date, anchor_day: int) -> date:
@@ -325,6 +347,150 @@ class PaymentsService:
             )
         return add_months(start, int(index), debit_day)
 
+    @classmethod
+    def next_due_after_payment(cls, row: Any, paid_on: date) -> date:
+        """Next renewal once a payment made on ``paid_on`` is recorded.
+
+        Paying early settles the renewal that was coming, so the next one is
+        counted from that renewal and not from the day of the payment.
+        """
+        scheduled = cls.subscription_scheduled_due(row, paid_on)
+        if scheduled > paid_on:
+            return cls.advance_subscription_due(row, scheduled)
+        _latest, next_due, _skipped = cls.subscription_due_window(
+            row, paid_on, initial_due=scheduled
+        )
+        return next_due
+
+    def _recorded_payment_indexes(self, row: Any) -> set[int]:
+        """Instalments that already have an occurrence, whatever its exact day.
+
+        The day of an occurrence is the debit day of when it was posted. After
+        the debit day changes, only its month still identifies the instalment.
+        """
+        due_dates = [
+            parsed
+            for parsed in (
+                parse_flexible_date(row_get(item, "due_date"))
+                for item in self.repo.q(
+                    "SELECT due_date FROM scheduled_payment_occurrences "
+                    "WHERE scheduled_id=? ORDER BY due_date",
+                    (int(row_get(row, "id", 0) or 0),),
+                )
+            )
+            if parsed is not None
+        ]
+        first = self.due_date_for_payment(row, 0)
+        started = parse_flexible_date(row_get(row, "start_date"))
+
+        def month_index(value: date) -> int:
+            return (value.year - first.year) * 12 + value.month - first.month
+
+        settled: set[int] = set()
+        moved: list[date] = []
+        for due in due_dates:
+            near = (month_index(due), month_index(due) - 1)
+            exact = next(
+                (
+                    index
+                    for index in near
+                    if index >= 0
+                    and due in (
+                        self.due_date_for_payment(row, index),
+                        self.effective_due_date_for_payment(row, index),
+                    )
+                ),
+                None,
+            )
+            if exact is None:
+                moved.append(due)
+            else:
+                settled.add(exact)
+        for due in moved:
+            index = month_index(due)
+            # A weekend can push the end of a month into the next one.
+            month_end = due.replace(day=1) - timedelta(days=1)
+            spilled = (
+                next_business_day(month_end) == due
+                and (started is None or month_end >= started)
+                and index - 1 not in settled
+            )
+            settled.add(index - 1 if spilled else index)
+        return {index for index in settled if index >= 0}
+
+    def _matching_payment_movements(
+        self, row: Any, indexes: list[int]
+    ) -> dict[int, int]:
+        """Find movements, usually imported, that already paid these instalments.
+
+        Only a movement with the name and the amount of the payment, close to
+        the due date and not linked to anything else, is accepted.
+        """
+        amount = abs(safe_float(row_get(row, "amount")))
+        name = _payment_text_key(row_get(row, "name"))
+        if not indexes or amount <= 0 or not name:
+            return {}
+        due_dates = {
+            index: self.effective_due_date_for_payment(row, index) for index in indexes
+        }
+        tolerance = max(0.05, amount * 0.025)
+        window = timedelta(days=PAYMENT_MATCH_DAYS)
+        rows = self.repo.q(
+            f"""
+            SELECT t.id, t.description, IFNULL(m.merchant,'') AS merchant,
+                   COALESCE(NULLIF(m.payment_date,''),t.date) AS date
+            FROM transactions t
+            LEFT JOIN transaction_meta m ON m.transaction_id=t.id
+            WHERE t.amount BETWEEN ? AND ?
+              AND {sql_external_financial_flow("t.category")}
+              AND COALESCE(NULLIF(m.payment_date,''),t.date) BETWEEN ? AND ?
+              AND t.id NOT IN (
+                  SELECT transaction_id FROM scheduled_payment_occurrences
+                  WHERE transaction_id IS NOT NULL
+                  UNION
+                  SELECT transaction_id FROM subscription_occurrences
+                  WHERE transaction_id IS NOT NULL)
+            """,
+            (
+                -(amount + tolerance),
+                -(amount - tolerance),
+                (min(due_dates.values()) - window).isoformat(),
+                (max(due_dates.values()) + window).isoformat(),
+            ),
+        )
+        candidates: list[tuple[int, int, int]] = []
+        for movement in rows:
+            texts = (row_get(movement, "description"), row_get(movement, "merchant"))
+            if not any(_names_same_payment(text, name) for text in texts):
+                continue
+            paid_on = parse_flexible_date(row_get(movement, "date"))
+            if paid_on is None:
+                continue
+            for index, due in due_dates.items():
+                distance = abs((paid_on - due).days)
+                if distance <= PAYMENT_MATCH_DAYS:
+                    candidates.append((distance, index, int(movement["id"])))
+        matches: dict[int, int] = {}
+        for _distance, index, movement_id in sorted(candidates):
+            if index not in matches and movement_id not in matches.values():
+                matches[index] = movement_id
+        return matches
+
+    def unpaid_payment_indexes(self, row: Any, until: date, *, first: int = 0) -> list[int]:
+        """Instalments due up to ``until`` with no occurrence and no movement."""
+        total = self._months_total(row)
+        settled = self._recorded_payment_indexes(row)
+        pending: list[int] = []
+        index = max(0, int(first))
+        while len(pending) < MAX_PENDING_INSTALMENTS and not (0 < total <= index):
+            if self.effective_due_date_for_payment(row, index) > until:
+                break
+            if index not in settled:
+                pending.append(index)
+            index += 1
+        matched = self._matching_payment_movements(row, pending)
+        return [index for index in pending if index not in matched]
+
     def next_due_for_payment(self, row: Any) -> str:
         total = self._months_total(row)
         paid = int(row_get(row, "months_paid", 0) or 0)
@@ -397,6 +563,7 @@ class PaymentsService:
         maximum_new_charges = max(1, min(100, int(maximum_new_charges)))
         maximum_per_payment = max(1, min(24, int(maximum_per_payment)))
         created = 0
+        recognised = 0
         created_ids: list[int] = []
         remaining_due = 0
         limited_payments = 0
@@ -430,8 +597,13 @@ class PaymentsService:
                 created_for_payment = 0
                 stopped_by_limit = False
                 invalid_row = False
+                settled = self._recorded_payment_indexes(row)
+                movements = self._matching_payment_movements(
+                    row, [index for index in range(maximum_months) if index not in settled]
+                )
                 for index in range(maximum_months):
-                    due = self.due_date_for_payment(row, index)
+                    if index in settled:
+                        continue
                     effective_due = self.effective_due_date_for_payment(row, index)
                     if effective_due > until:
                         break
@@ -440,12 +612,15 @@ class PaymentsService:
                     # day (Portuguese holidays are not modelled yet).  The
                     # schedule anchor itself is never shifted.
                     due_text = effective_due.isoformat()
-                    exists = connection.execute(
-                        "SELECT 1 FROM scheduled_payment_occurrences "
-                        "WHERE scheduled_id=? AND due_date IN (?,?)",
-                        (scheduled_id, due_text, due.isoformat()),
-                    ).fetchone()
-                    if exists:
+                    if index in movements:
+                        # Already paid by a movement of the ledger: link it
+                        # instead of posting the same expense again.
+                        connection.execute(
+                            "INSERT OR IGNORE INTO scheduled_payment_occurrences"
+                            "(scheduled_id,due_date,transaction_id) VALUES(?,?,?)",
+                            (scheduled_id, due_text, movements[index]),
+                        )
+                        recognised += 1
                         continue
                     if (
                         created >= maximum_new_charges
@@ -515,6 +690,7 @@ class PaymentsService:
             raise
         self.last_generation_report = {
             "created": created,
+            "recognised": recognised,
             "remaining_due": remaining_due,
             "limited_payments": limited_payments,
             "invalid_payments": invalid_payments,

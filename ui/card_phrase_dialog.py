@@ -18,10 +18,11 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from ui.core.widgets import ReleasedAfterExec
 from ui.core.theme import Theme, theme_for_widget
 
 
-class CardPhraseCustomizationDialog(QDialog):
+class CardPhraseCustomizationDialog(ReleasedAfterExec, QDialog):
     """Liquid Glass modal to customize and dynamically toggle elements/phrases on a card."""
 
     def __init__(

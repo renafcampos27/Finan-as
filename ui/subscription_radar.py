@@ -26,6 +26,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from ui.core.widgets import ReleasedAfterExec
 from services.subscription_radar import (
     PERIODS,
     RadarCandidate,
@@ -37,7 +38,7 @@ from utils.helpers import eur
 from utils.app_logging import log_exception
 
 
-class SubscriptionRadarDialog(QDialog):
+class SubscriptionRadarDialog(ReleasedAfterExec, QDialog):
     def __init__(self, repo: Any, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.repo = repo

@@ -73,11 +73,9 @@ if "--package-self-test" in sys.argv:
 
 try:
     from PySide6.QtCore import (
-        QEasingCurve,
         QEvent,
         QLockFile,
         QPoint,
-        QPropertyAnimation,
         QSize,
         Qt,
         QTimer,
@@ -94,7 +92,6 @@ try:
         QFileDialog,
         QFrame,
         QGraphicsDropShadowEffect,
-        QGraphicsOpacityEffect,
         QHBoxLayout,
         QInputDialog,
         QLabel,
@@ -168,6 +165,7 @@ from ui.startup import (
 from ui.workers import AsyncTask, BackgroundTaskRegistry
 from utils.helpers import APP_TITLE
 from utils.config import instance_lock_path, paths_for_database
+from utils.output_security import private_change_label
 from utils.startup_progress import (
     StartupProgressCallback,
     report_startup_progress,
@@ -588,7 +586,6 @@ class LiquidFinanceApp(QMainWindow):
             status,
             on_top=self._page_tools_top,
             on_filters=self._page_tools_filters,
-            on_reset=self._page_tools_reset,
         )
         status.addPermanentWidget(self.page_tools)
         self.page_tools.hide()
@@ -979,13 +976,6 @@ class LiquidFinanceApp(QMainWindow):
                 ),
             )
 
-    def _page_tools_reset(self) -> None:
-        page = self.stack.currentWidget()
-        reset = getattr(page, "reset_page_view", None)
-        if callable(reset):
-            reset()
-            QTimer.singleShot(0, self._update_page_tools)
-
     def _update_page_tools(self) -> None:
         if not hasattr(self, "page_tools"):
             return
@@ -1074,7 +1064,7 @@ class LiquidFinanceApp(QMainWindow):
             return
         for toast in ToastNotification._visible_group(root):
             if toast.anchor_widget is not None:
-                toast.fade_out()
+                toast.dismiss()
 
     def play_click(self):
         self.click_sound.play()
@@ -1376,7 +1366,6 @@ class LiquidFinanceApp(QMainWindow):
             event.ignore()
             return
         self._closing = True
-        LiquidFinanceApp._finish_page_transition(self)
         for timer_name in ("auto_backup_timer", "subscription_reminder_timer"):
             timer = getattr(self, timer_name, None)
             if timer is not None and timer.isActive():
@@ -2096,7 +2085,7 @@ class LiquidFinanceApp(QMainWindow):
         latest = self.change_journal_service.latest_available()
         self.undo_btn.setEnabled(latest is not None)
         self.undo_btn.setToolTip(
-            f"Desfazer: {latest.get('label')}"
+            f"Desfazer: {private_change_label(latest.get('label'), self.theme.privacy)}"
             if latest is not None
             else "Não existem alterações por desfazer"
         )
@@ -2117,7 +2106,7 @@ class LiquidFinanceApp(QMainWindow):
             )
             self.refresh_undo_actions()
             return False
-        label = str(latest.get("label") or "alteração")
+        label = private_change_label(latest.get("label"), self.theme.privacy)
         answer = QMessageBox.question(
             self,
             APP_TITLE,
@@ -2168,7 +2157,11 @@ class LiquidFinanceApp(QMainWindow):
         self.tooltip_manager.set_accent(self.theme.primary_color)
         if hasattr(self, "aurora_bg"):
             self.aurora_bg.set_dark_mode(self.theme.dark)
-        self.setStyleSheet(self.theme.stylesheet())
+        sheet = self.theme.stylesheet()
+        # Privacy does not change the sheet, and reinstalling it repolishes
+        # every widget of the window.
+        if self.styleSheet() != sheet:
+            self.setStyleSheet(sheet)
         if not first or popup_theme_changed:
             apply_tooltip_theme(self.theme)
         if hasattr(self, "theme_toggle_btn"):
@@ -2312,36 +2305,6 @@ class LiquidFinanceApp(QMainWindow):
         self.repo.set_setting("liquid_privacy", "0" if self.theme.privacy else "1")
         self.apply_theme()
 
-    def _finish_page_transition(
-        self, expected_animation: QPropertyAnimation | None = None
-    ) -> None:
-        """Release only the effect owned by the current navigation transition."""
-        animation = getattr(self, "_transition_anim", None)
-        if expected_animation is not None and animation is not expected_animation:
-            return
-        widget = getattr(self, "_transition_widget", None)
-        effect = getattr(self, "_transition_effect", None)
-        self._transition_anim = None
-        self._transition_widget = None
-        self._transition_effect = None
-        if animation is not None:
-            try:
-                animation.stop()
-                # Break the finished callback's references before deferred
-                # destruction; the callback captures this window and animation.
-                animation.finished.disconnect()
-                animation.setTargetObject(None)
-                animation.deleteLater()
-            except RuntimeError:
-                # A page can be destroyed before its transition completes.
-                pass
-        if widget is not None and effect is not None:
-            try:
-                if widget.graphicsEffect() is effect:
-                    widget.setGraphicsEffect(None)
-            except RuntimeError:
-                pass
-
     def goto(self, key: str) -> None:
         if key not in self.pages:
             return
@@ -2380,23 +2343,6 @@ class LiquidFinanceApp(QMainWindow):
         ws = workspace_for_page(key)
         if ws is not None and hasattr(new_widget, "configure_workspace_navigation"):
             new_widget.configure_workspace_navigation(ws, key)
-
-        # stop() does not emit finished: explicitly release the previous
-        # page's effect before starting another transition.
-        self._finish_page_transition()
-        eff = QGraphicsOpacityEffect(new_widget)
-        new_widget.setGraphicsEffect(eff)
-        fade = QPropertyAnimation(eff, b"opacity", new_widget)
-        fade.setDuration(160)
-        fade.setStartValue(0.15)
-        fade.setEndValue(1.0)
-        fade.setEasingCurve(QEasingCurve.OutQuad)
-
-        self._transition_anim = fade
-        self._transition_widget = new_widget
-        self._transition_effect = eff
-        fade.finished.connect(lambda: self._finish_page_transition(fade))
-        fade.start()
 
         active_navigation_key = navigation_key_for_page(key)
         for k, b in self.nav_buttons.items():
@@ -2650,8 +2596,15 @@ class LiquidFinanceApp(QMainWindow):
         *,
         invoice_path: Optional[Path] = None,
         qr_payload: str = "",
-    ) -> None:
+        description: str = "",
+        amount: float = 0.0,
+    ) -> bool:
+        """Open a new movement; return whether it was saved."""
         dialog = TransactionDialog(self.repo, self)
+        if description:
+            dialog.desc.setText(description)
+        if amount:
+            dialog.amount.setValue(abs(amount))
         if qr_payload:
             from services.pt_invoice_parser import parse_at_qr_payload
 
@@ -2669,7 +2622,7 @@ class LiquidFinanceApp(QMainWindow):
             data = dialog.extended_data()
             if not data["description"]:
                 QMessageBox.warning(self, APP_TITLE, "A descrição é obrigatória.")
-                return
+                return False
             try:
                 created_ids = self.change_journal_service.run_with_created_transactions(
                     lambda: [
@@ -2700,7 +2653,7 @@ class LiquidFinanceApp(QMainWindow):
                     APP_TITLE,
                     "Não foi possível guardar o movimento. Nenhum dado foi aplicado.",
                 )
-                return
+                return False
             failed_attachments: list[str] = []
             for path in dialog.attachment_paths():
                 try:
@@ -2722,6 +2675,8 @@ class LiquidFinanceApp(QMainWindow):
                     "adicionados: " + ", ".join(failed_attachments[:5]),
                 )
             self.notify_data_changed("Movimento guardado.", selected_tx_id=tx_id)
+            return True
+        return False
 
     def global_search(self) -> None:
         text = self.search.text().strip()

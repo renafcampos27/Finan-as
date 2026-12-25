@@ -9,7 +9,7 @@ from services.finance_math import (
     periodic_discount_factor,
     present_value_of_contributions,
 )
-from utils.helpers import safe_float, strict_float
+from utils.helpers import decimal_comma, safe_float, strict_float
 
 
 def build_financial_independence_outlook(
@@ -278,7 +278,7 @@ def build_investment_projection(
         "rows": rows,
         "method_label": (
             "Taxa anual efetiva convertida por capitalização composta; cenários a ±"
-            f"{spread:.1f} p.p. O capital nominal e os euros de hoje são "
+            f"{decimal_comma(spread)} p.p. O capital nominal e os euros de hoje são "
             "apresentados separadamente; cada reforço é corrigido pela inflação "
             "apenas desde o mês em que entra; impostos estimados na liquidação. "
             "Simulação ilustrativa."

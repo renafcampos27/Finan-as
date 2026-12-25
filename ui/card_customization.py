@@ -19,12 +19,13 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from ui.core.widgets import ReleasedAfterExec
 from ui.core.theme import Theme, theme_for_widget
 from ui.core.smart_table import SmartTableWidgetItem as QTableWidgetItem
 from utils.qt_runtime import is_qt_valid
 
 
-class PageCardCustomizationDialog(QDialog):
+class PageCardCustomizationDialog(ReleasedAfterExec, QDialog):
     """Visibility and safe permanent-disable controls for one application page."""
 
     def __init__(

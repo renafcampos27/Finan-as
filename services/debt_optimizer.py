@@ -235,10 +235,19 @@ def compare_avalanche_vs_snowball(
     interest_saved_vs_snowball = round(
         snowball.total_interest_paid - avalanche.total_interest_paid, 2
     )
-    interest_saved_vs_baseline = round(
-        baseline.total_interest_paid - avalanche.total_interest_paid, 2
+    # Minimum payments that do not cover the interest never clear the debt. The
+    # simulation then stops at its limit and there is no real total to compare.
+    baseline_pays_off = baseline.converged and avalanche.converged
+    interest_saved_vs_baseline = (
+        round(baseline.total_interest_paid - avalanche.total_interest_paid, 2)
+        if baseline_pays_off
+        else None
     )
-    months_saved_vs_baseline = max(0, baseline.months_to_free - avalanche.months_to_free)
+    months_saved_vs_baseline = (
+        max(0, baseline.months_to_free - avalanche.months_to_free)
+        if baseline_pays_off
+        else None
+    )
     return {
         "avalanche": avalanche,
         "snowball": snowball,
@@ -246,6 +255,8 @@ def compare_avalanche_vs_snowball(
         "interest_saved_vs_snowball": interest_saved_vs_snowball,
         "interest_saved_vs_baseline": interest_saved_vs_baseline,
         "months_saved_vs_baseline": months_saved_vs_baseline,
+        "baseline_pays_off": baseline.converged,
+        "plan_pays_off": avalanche.converged,
         "recommended_strategy": (
             "Avalanche"
             if interest_saved_vs_snowball >= 1.0

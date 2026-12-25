@@ -840,6 +840,8 @@ class TableColumnWidthManager(QObject):
             return
         stable_id = self._stable_table_id(table)
         table.setProperty("columnPersistenceRegistered", True)
+        # Qt measures up to a thousand rows of every column otherwise.
+        table.horizontalHeader().setResizeContentsPrecision(self.FIT_SAMPLE_ROWS)
         table.setProperty("columnPersistenceId", stable_id)
         table.setProperty("columnPersistenceKey", self._state_key(table))
         table.setProperty("columnPersistenceLegacyKey", self._legacy_state_key(table))
@@ -1343,6 +1345,8 @@ class TableColumnWidthManager(QObject):
     HEADER_SPARE_WIDTH = 28
     FIT_MAXIMUM_WIDTH = 360
     FIT_IDENTITY_WIDTH = 200
+    FIT_SAMPLE_ROWS = 40
+    FIT_SHORT_TEXT = 130
 
     def _schedule_fit(self, table: QTableView) -> None:
         if not self._active or not self._is_valid_qt_object(table):
@@ -1387,6 +1391,7 @@ class TableColumnWidthManager(QObject):
         column_ids = self._column_ids(table)
         needed: dict[int, int] = {}
         preferred: dict[int, int] = {}
+        short: dict[int, int] = {}
         flexible: list[int] = []
         for column in range(model.columnCount()):
             if table.isColumnHidden(column):
@@ -1396,18 +1401,25 @@ class TableColumnWidthManager(QObject):
                 width -= self.HEADER_SPARE_WIDTH
             width = max(header.minimumSectionSize(), width)
             content = table.sizeHintForColumn(column)
+            cell = table.indexWidget(model.index(0, column))
+            if cell is not None:
+                # A progress bar is drawn over the next column if it is wider.
+                width = max(width, cell.minimumSizeHint().width(), cell.minimumWidth())
             alignment = model.data(
                 model.index(0, column), Qt.ItemDataRole.TextAlignmentRole
             )
             if alignment is not None and int(alignment) & int(
                 Qt.AlignmentFlag.AlignRight
             ):
+                content = max(content, self._widest_amount(table, model, column))
                 width = max(width, content)
             else:
                 if not flexible:
                     # The first text column says what each row is about.
                     width = max(width, min(content, self.FIT_IDENTITY_WIDTH))
                 flexible.append(column)
+                if width < content <= self.FIT_SHORT_TEXT:
+                    short[column] = content
             needed[column] = width
             if content <= 0 or model.rowCount() == 0:
                 details = entries.get(column_ids[column], {})
@@ -1416,6 +1428,12 @@ class TableColumnWidthManager(QObject):
             preferred[column] = max(width, min(content, self.FIT_MAXIMUM_WIDTH))
         if not needed:
             return
+        # Short texts such as a state are read whole before notes get room.
+        spare = available - sum(needed.values())
+        for column, content in sorted(short.items(), key=lambda entry: entry[1]):
+            if content - needed[column] <= spare:
+                spare -= content - needed[column]
+                needed[column] = content
         minimum, wanted = sum(needed.values()), sum(preferred.values())
         if wanted <= available:
             widths = dict(preferred)
@@ -1439,6 +1457,17 @@ class TableColumnWidthManager(QObject):
                 header.resizeSection(column, width)
         finally:
             table.setProperty("columnPersistenceRestoring", restoring)
+
+    def _widest_amount(self, table: QTableView, model: Any, column: int) -> int:
+        """Width for the longest amount of all rows: a cut amount misleads."""
+        rows = model.rowCount()
+        if rows <= self.FIT_SAMPLE_ROWS:
+            return 0
+        longest = max(
+            (str(model.index(row, column).data() or "") for row in range(rows)),
+            key=len,
+        )
+        return table.fontMetrics().horizontalAdvance(longest) + self.HEADER_SPARE_WIDTH
 
     def _schedule_save(self, table: QTableView) -> None:
         if not self._is_valid_qt_object(table):

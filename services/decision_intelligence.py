@@ -12,7 +12,7 @@ from collections.abc import Iterable, Mapping
 from datetime import date, timedelta
 from typing import Any
 
-from utils.helpers import safe_float
+from utils.helpers import decimal_comma, safe_float
 
 
 _CONFIDENCE_LABELS = {
@@ -927,7 +927,7 @@ def build_decision_briefing(
                 urgency="Otimizar",
                 title="Evitar perda fiscal em dividendos estrangeiros",
                 message=(
-                    f"Foram detetados {uncreditable_loss:.2f} € de retenção na fonte no estrangeiro acima "
+                    f"Foram detetados {decimal_comma(uncreditable_loss, 2)} € de retenção na fonte no estrangeiro acima "
                     "do teto da Convenção (CDT / Art. 81.º CIRS). Verifica a submissão do formulário "
                     "W-8BEN (EUA a 15%) ou equivalente na tua corretora para eliminar esta perda definitiva."
                 ),

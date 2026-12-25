@@ -25,6 +25,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from ui.core.widgets import ReleasedAfterExec
 from ui.core.layouts import FlowLayout
 from ui.core.theme import Theme
 from utils.helpers import eur
@@ -61,7 +62,7 @@ _TONE_COLOURS = {
 }
 
 
-class ChartDetailDialog(QDialog):
+class ChartDetailDialog(ReleasedAfterExec, QDialog):
     """Show the evidence and exact values behind one selected chart point."""
 
     def __init__(

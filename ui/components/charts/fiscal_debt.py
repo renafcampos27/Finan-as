@@ -391,21 +391,36 @@ class DebtPayoffChart(StableChart):
         self.avalanche_series = [max(0.0, safe_float(v)) for v in (av.get("monthly_balances") or [])]
         self.snowball_series = [max(0.0, safe_float(v)) for v in (sn.get("monthly_balances") or [])]
         self.baseline_series = [max(0.0, safe_float(v)) for v in (bl.get("monthly_balances") or [])]
+        if payload.get("baseline_pays_off") is False:
+            # That debt only grows. Drawn to the end it would flatten the plan.
+            horizon = max(len(self.avalanche_series), len(self.snowball_series))
+            self.baseline_series = self.baseline_series[:horizon]
         self.meta = {
             "avalanche_months": int(av.get("months_to_free") or 0),
             "snowball_months": int(sn.get("months_to_free") or 0),
             "baseline_months": int(bl.get("months_to_free") or 0),
             "interest_saved_vs_baseline": safe_float(payload.get("interest_saved_vs_baseline")),
+            "savings_known": payload.get("interest_saved_vs_baseline") is not None,
+            "plan_pays_off": bool(payload.get("plan_pays_off", True)),
             "interest_saved_vs_snowball": safe_float(payload.get("interest_saved_vs_snowball")),
             "months_saved_vs_baseline": int(payload.get("months_saved_vs_baseline") or 0),
         }
         self.hover_index = None
         theme = self.theme_provider()
         if self.avalanche_series and self.avalanche_series[0] > 0.0:
-            self.setAccessibleDescription(
-                f"Avalanche liquida em {self.meta['avalanche_months']} meses, "
-                f"poupando {eur(self.meta['interest_saved_vs_baseline'], theme.privacy)} em juros face ao mínimo."
-            )
+            if not self.meta["plan_pays_off"]:
+                description = "Com estes pagamentos, a dívida nunca fica liquidada."
+            elif self.meta["savings_known"]:
+                description = (
+                    f"Avalanche liquida em {self.meta['avalanche_months']} meses, "
+                    f"poupando {eur(self.meta['interest_saved_vs_baseline'], theme.privacy)} em juros face ao mínimo."
+                )
+            else:
+                description = (
+                    f"Avalanche liquida em {self.meta['avalanche_months']} meses. "
+                    "Só com o pagamento mínimo, a dívida nunca acaba."
+                )
+            self.setAccessibleDescription(description)
         else:
             self.setAccessibleDescription("Sem passivos ativos para simular amortização.")
         self.invalidate_cache()
@@ -576,7 +591,11 @@ class DebtPayoffChart(StableChart):
         saved_int = safe_float(self.meta.get("interest_saved_vs_baseline"))
         saved_m = int(self.meta.get("months_saved_vs_baseline") or 0)
         pill_text = (
-            f"Poupa {format_compact_eur(saved_int, theme.privacy)} · −{saved_m}m"
+            "Dívida sem fim"
+            if not self.meta.get("plan_pays_off", True)
+            else "Mínimo nunca acaba"
+            if not self.meta.get("savings_known", True)
+            else f"Poupa {format_compact_eur(saved_int, theme.privacy)} · −{saved_m}m"
             if saved_m > 0
             else f"Poupa {format_compact_eur(saved_int, theme.privacy)}"
         )

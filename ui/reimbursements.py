@@ -26,7 +26,7 @@ from PySide6.QtWidgets import (
 
 from services.reimbursements import ReimbursementsService
 from ui.core.form_accessibility import prepare_form_fields
-from ui.core.widgets import EuroSpinBox, OptionalDateEdit
+from ui.core.widgets import ReleasedAfterExec, EuroSpinBox, OptionalDateEdit
 from utils.helpers import eur
 
 
@@ -50,7 +50,7 @@ def _buttons(dialog: QDialog, caption: str) -> QDialogButtonBox:
     return buttons
 
 
-class _ReviewDialog(QDialog):
+class _ReviewDialog(ReleasedAfterExec, QDialog):
     def showEvent(self, event) -> None:
         super().showEvent(event)
         available = self.screen().availableGeometry()
@@ -422,8 +422,15 @@ class ReimbursementsDialog(_ReviewDialog):
         try:
             if dialog.exec() == QDialog.DialogCode.Accepted:
                 self._notify()
+                self._select_claim(dialog.created_id)
         finally:
             dialog.deleteLater()
+
+    def _select_claim(self, identity: int | None) -> None:
+        for row in range(self.claims.rowCount()):
+            if self.claims.item(row, 0).data(Qt.UserRole) == identity:
+                self.claims.selectRow(row)
+                return
 
     def link_receipt(self) -> None:
         identity = self.selected_claim()
@@ -449,6 +456,16 @@ class ReimbursementsDialog(_ReviewDialog):
     def delete_claim(self) -> None:
         identity = self.selected_claim()
         if self.is_private() or identity is None:
+            return
+        answer = QMessageBox.question(
+            self,
+            "Reembolsos",
+            "Eliminar este pedido de reembolso?\n\nOs movimentos mantêm-se, mas o "
+            "pedido e as suas ligações não podem ser repostos.",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+        if answer != QMessageBox.StandardButton.Yes:
             return
         try:
             self.service.delete(identity)

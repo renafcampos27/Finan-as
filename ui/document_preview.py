@@ -18,8 +18,10 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from ui.core.widgets import ReleasedAfterExec
 
-class AttachmentPreviewDialog(QDialog):
+
+class AttachmentPreviewDialog(ReleasedAfterExec, QDialog):
     """Render a verified attachment without invoking an external program."""
 
     MAX_IMAGE_PIXELS = 50_000_000

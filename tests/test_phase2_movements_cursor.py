@@ -88,7 +88,6 @@ def test_visible_pages_reuse_summary_invalidate_on_writes_and_keep_selection(
         win.auto_backup_timer.stop()
         win.subscription_reminder_timer.stop()
         win.goto("movimentos")
-        win._finish_page_transition()
         populate(win.repo, 870)
         page = win.pages["movimentos"]
         page._live_refresh_timer.stop()

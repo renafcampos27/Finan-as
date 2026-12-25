@@ -19,6 +19,7 @@ from services.financial_intelligence import (
 )
 from services.investment_projection import build_investment_projection
 from services.spending_diagnostics import SpendingDiagnosticsService
+from services.spending_pace import CategoryPace, category_paces
 from services.habit_personalization import (
     build_habit_audit_rows,
     build_habit_calibration,
@@ -775,110 +776,36 @@ class AnalyticsService:
         )
         current_balance = historical[-1]["balance"]
 
-        # Calculate daily burn rate (average expense over last 30 days)
-        recent_window = historical[-30:]
-        # Average over calendar days, including no-spend days. Dividing only by
-        # days that contain a transaction substantially overstates the forecast.
-        recent_expenses = sum(safe_float(p.get("expense")) for p in recent_window)
-        linked_subscription_expenses = 0.0
-        quality_warnings: list[str] = []
-        if recent_window:
-            try:
-                linked_rows = self.repo.q(
-                    f"""
-                    SELECT COALESCE(SUM(ABS(t.amount)), 0) AS total
-                    FROM subscription_occurrences o
-                    JOIN transactions t ON t.id=o.transaction_id
-                    WHERE o.due_date>=? AND o.due_date<=?
-                      AND {_VALID_TRANSACTION_AMOUNT_SQL}
-                    """,
-                    (
-                        str(recent_window[0].get("date") or "")[:10],
-                        str(recent_window[-1].get("date") or "")[:10],
-                    ),
-                )
-                if linked_rows:
-                    linked_subscription_expenses = safe_float(linked_rows[0]["total"])
-            except Exception as exc:
-                log_exception(
-                    "Não foi possível excluir subscrições já agendadas da previsão",
-                    exc,
-                )
-                quality_warnings.append(
-                    "As subscrições associadas não puderam ser separadas do ritmo diário."
-                )
-                linked_subscription_expenses = 0.0
-        # Linked subscription charges are scheduled explicitly below. Remove
-        # them from the generic burn rate so they are not deducted twice.
-        daily_burn = (
-            max(0.0, recent_expenses - linked_subscription_expenses)
-            / len(recent_window)
-            if recent_window
-            else 0.0
-        )
-
-        # We will create fake points for the future
+        # The future is the cash calendar's, so that every screen that shows it
+        # counts the same salaries, scheduled payments and subscriptions.
         forecast: list[dict[str, Any]] = []
-        current = today + timedelta(days=1)
-        simulated_balance = current_balance
-        optimistic_balance = current_balance
-        pessimistic_balance = current_balance
-
-        # Build actual recurrence dates (monthly, quarterly, semiannual or annual).
-        subscriptions_by_day: dict[str, list[Any]] = {}
-        forecast_end = today + timedelta(days=max(0, forecast_days))
-        subscription_loader = getattr(self.repo, "subscriptions", None)
-        subscriptions = (
-            subscription_loader(active_only=True)
-            if callable(subscription_loader)
-            else []
-        )
-        for sub in subscriptions:
-            candidate = self.payments_service.next_subscription_due_date(
-                sub,
-                today + timedelta(days=1),
-            )
-            while candidate <= forecast_end:
-                subscriptions_by_day.setdefault(iso(candidate), []).append(sub)
-                candidate = self.payments_service.advance_subscription_due(
-                    sub,
-                    candidate,
+        if forecast_days > 0:
+            calendar = CashflowForecastService(
+                self.repo, self.payments_service
+            ).cashflow_calendar_forecast(forecast_days, today)
+            # Both start from the same balance; the offset only absorbs rounding.
+            offset = current_balance - safe_float(calendar["starting_balance"])
+            for point in calendar["points"][1:]:
+                income = safe_float(point["income"])
+                expense = safe_float(point["expense"])
+                baseline = safe_float(point["baseline_expense"])
+                forecast.append(
+                    {
+                        "date": point["date"],
+                        "balance": point["balance"] + offset,
+                        "balance_base": point["balance_base"] + offset,
+                        "balance_optimistic": point["balance_optimistic"] + offset,
+                        "balance_pessimistic": point["balance_pessimistic"] + offset,
+                        "delta": income - expense,
+                        "income": income,
+                        "expense": expense,
+                        "daily_baseline": baseline,
+                        "scheduled_expense": expense - baseline,
+                        "is_forecast": True,
+                        "quality_warnings": (),
+                        "data_coverage": forecast_coverage,
+                    }
                 )
-
-        for _ in range(forecast_days):
-            key = current.strftime("%Y-%m-%d")
-            # Apply daily burn
-            simulated_balance -= daily_burn
-            optimistic_balance -= daily_burn * 0.8
-            pessimistic_balance -= daily_burn * 1.2
-
-            # Apply subscriptions
-            scheduled_expense = 0.0
-            for sub in subscriptions_by_day.get(key, []):
-                subscription_amount = abs(float(sub["amount"] or 0))
-                scheduled_expense += subscription_amount
-                simulated_balance -= subscription_amount
-                optimistic_balance -= subscription_amount
-                pessimistic_balance -= subscription_amount
-
-            forecast.append(
-                {
-                    "date": key,
-                    "balance": simulated_balance,
-                    "balance_base": simulated_balance,
-                    "balance_optimistic": optimistic_balance,
-                    "balance_pessimistic": pessimistic_balance,
-                    "delta": -(daily_burn + scheduled_expense),
-                    "income": 0.0,
-                    "expense": daily_burn + scheduled_expense,
-                    "daily_baseline": daily_burn,
-                    "scheduled_expense": scheduled_expense,
-                    "is_forecast": True,
-                    "quality_warnings": tuple(quality_warnings),
-                    "data_coverage": forecast_coverage,
-                }
-            )
-            current += timedelta(days=1)
 
         points = historical + forecast
         if resolution in ("monthly", "weekly"):
@@ -1234,6 +1161,16 @@ class AnalyticsService:
         )
 
         rows = self.monthly_category_budget_rows(key, through_date=reference)
+        paces = (
+            {}
+            if completed
+            else category_paces(
+                self.repo,
+                start_day,
+                reference,
+                {str(row.get("category")): row.get("budget") for row in rows},
+            )
+        )
         forecast_rows: list[dict[str, Any]] = []
         used_history = False
         for source in rows:
@@ -1241,18 +1178,29 @@ class AnalyticsService:
             spent = safe_float(row.get("spent"))
             budget = max(0.0, safe_float(row.get("budget")))
             previous_spend = safe_float(row.get("previous_spend"))
+            pace = (
+                CategoryPace(spent, 0.0, previous_spend)
+                if paces is None
+                else paces.get(str(row.get("category")), CategoryPace())
+            )
             if completed:
                 projected = spent
                 projection_basis = "final"
-            elif previous_spend > 0:
+            elif pace.previous_variable > 0 or (previous_spend > 0 and pace.variable <= 0):
                 projected = (
-                    spent + previous_spend * remaining_fraction * correction_factor
+                    spent
+                    + pace.previous_variable * remaining_fraction * correction_factor
+                    + pace.pending_fixed
                 )
                 projection_basis = "mês anterior"
                 used_history = True
             elif elapsed_days > 0:
-                current_daily = spent / elapsed_days
-                projected = spent + current_daily * remaining_days * correction_factor
+                current_daily = pace.variable / elapsed_days
+                projected = (
+                    spent
+                    + current_daily * remaining_days * correction_factor
+                    + pace.pending_fixed
+                )
                 projection_basis = "ritmo atual"
             else:
                 projected = previous_spend * correction_factor
@@ -1695,13 +1643,12 @@ class AnalyticsService:
             explicit_terms.add(
                 normalized_subscription_text(row_get(payment, "name", ""))
             )
-            paid = max(0, int(row_get(payment, "months_paid", 0) or 0))
-            total = self.payments_service._months_total(payment)
-            limit = total if total > 0 else paid + horizon + 1
-            for index in range(paid, limit):
+            for index in self.payments_service.unpaid_payment_indexes(
+                payment,
+                end,
+                first=max(0, int(row_get(payment, "months_paid", 0) or 0)),
+            ):
                 due = self.payments_service.due_date_for_payment(payment, index)
-                if due > end:
-                    break
                 if due < reference:
                     continue
                 events.append(
@@ -2155,18 +2102,12 @@ class AnalyticsService:
                 eur(current, privacy),
                 "Concluído" if current >= target else "Em progresso",
             )
-        current_raw = self.repo.scalar(
-            f"SELECT SUM(ABS(t.amount)) FROM transactions t "
-            f"LEFT JOIN transaction_meta m ON m.transaction_id=t.id "
-            f"WHERE {_FINANCIAL_DATE_SQL}>=? "
-            f"AND {_FINANCIAL_DATE_SQL}<=? "
-            f"AND t.amount<0 AND {_VALID_TRANSACTION_AMOUNT_SQL} "
-            f"AND {_VALID_FINANCIAL_DATE_SQL} "
-            f"AND {_EXTERNAL_FLOW_SQL} "
-            "AND (?='' OR t.category=?)",
-            (start, end, category, category),
+        # The same totals as the budgets, so a split purchase counts by part.
+        current = sum(
+            safe_float(item["total"])
+            for item in self.repo.category_spend_with_splits(start, end, end_exclusive=False)
+            if not category or str(item["category"] or "") == category
         )
-        current = safe_float(current_raw)
         percentage = min(999.0, max(0.0, current / denom * 100.0))
         return (
             percentage,

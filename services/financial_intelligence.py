@@ -16,13 +16,14 @@ from database.validation import (
 )
 from domain.models import MONETARY_ASSET_CLASSES
 from services.finance_math import periodic_discount_factor
+from services.spending_pace import CategoryPace, category_paces
 from services.investment_performance import (
     HistoricalBenchmark,
     build_portfolio_quant_metrics,
     portfolio_performance_attribution,
 )
 from utils.config import parse_date
-from utils.helpers import add_months, eur, iso, row_get, safe_float, strict_float
+from utils.helpers import decimal_comma, add_months, eur, iso, row_get, safe_float, strict_float
 
 if TYPE_CHECKING:
     from database.repo import Repo
@@ -1241,6 +1242,7 @@ class FinancialIntelligenceService:
             history.append(spending(hist_start, hist_end))
 
         categories = sorted(set(budgets) | set(current) | set(previous))
+        paces = category_paces(self.repo, start, effective_reference, budgets)
         rows: list[dict[str, Any]] = []
         for category in categories:
             budget = max(0.0, safe_float(budgets.get(category)))
@@ -1249,7 +1251,18 @@ class FinancialIntelligenceService:
             historical_values = [safe_float(item.get(category)) for item in history]
             historical_average = sum(historical_values) / len(historical_values)
             completed = reference > end
-            projection = spent if completed else spent / elapsed * total_days
+            category_pace = (
+                CategoryPace(spent)
+                if paces is None
+                else paces.get(category, CategoryPace())
+            )
+            # A bill already paid does not repeat; only the rest has a pace.
+            pace = min(spent, category_pace.variable) / elapsed
+            projection = (
+                spent
+                if completed
+                else spent + pace * (total_days - elapsed) + category_pace.pending_fixed
+            )
             previous_budget = max(0.0, safe_float(previous_budgets.get(category)))
             rollover = (
                 max(0.0, previous_budget - previous_spend)
@@ -1263,10 +1276,18 @@ class FinancialIntelligenceService:
                 else projection
             )
             suggested = math.ceil(max(0.0, blended * 1.05) / 5.0) * 5.0
-            pace = spent / elapsed
             breach_date = ""
-            if pace > 0 and effective_budget > 0 and projection > effective_budget:
-                breach_day = min(total_days, max(1, math.ceil(effective_budget / pace)))
+            if spent > 0 and effective_budget > 0 and projection > effective_budget:
+                # The budget left for daily spending, once the bills are counted.
+                fixed = spent - pace * elapsed + category_pace.pending_fixed
+                breach_day = (
+                    min(
+                        total_days,
+                        max(1, math.ceil((effective_budget - fixed) / pace)),
+                    )
+                    if pace > 0
+                    else elapsed
+                )
                 breach_date = iso(start + timedelta(days=breach_day - 1))
             # BUG-AUD-C102: Handle negative or zero budget envelopes gracefully so utilization
             # rates do not turn negative and pace projections/alerts do not produce distorted warnings.
@@ -1485,7 +1506,7 @@ class FinancialIntelligenceService:
                         "severity": "warning",
                         "kind": "increase",
                         "title": "Preço recorrente aumentou",
-                        "message": f"{row_get(latest, 'description')} subiu {increase:.1f}% face ao registo anterior.",
+                        "message": f"{row_get(latest, 'description')} subiu {decimal_comma(increase)}% face ao registo anterior.",
                         "date": str(row_get(latest, "date"))[:10],
                         "amount": latest_amount,
                         "category": str(row_get(latest, "category") or "Outros"),
@@ -1562,7 +1583,7 @@ class FinancialIntelligenceService:
                         "severity": "warning" if interest < 15 else "critical",
                         "kind": "debt",
                         "title": "Dívida com juro elevado",
-                        "message": f"{row_get(row, 'name')} tem taxa de {interest:.2f}%.",
+                        "message": f"{row_get(row, 'name')} tem taxa de {decimal_comma(interest, 2)}%.",
                         "date": iso(reference),
                         "amount": balance,
                         "category": "Dívidas",

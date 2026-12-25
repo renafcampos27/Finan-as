@@ -1928,6 +1928,37 @@ class PlanningRepoMixin:
                 ),
             )
 
+    def update_monthly_goal(
+        self,
+        goal_id: int,
+        name: str,
+        goal_type: str,
+        category: str,
+        target: float,
+        notes: str = "",
+    ) -> None:
+        with self._planning_write("update_monthly_goal", capture_state=True) as connection:
+            category_id, category_name = "", category.strip()
+            if category_name:
+                category_id, category_name = self.category_identity(
+                    category_name, create=True, kind="expense"
+                )
+            cursor = connection.execute(
+                "UPDATE monthly_goals SET name=?,goal_type=?,category=?,category_id=?,"
+                "target_value=?,notes=? WHERE id=?",
+                (
+                    name.strip(),
+                    goal_type,
+                    category_name,
+                    category_id,
+                    float(target or 0),
+                    notes.strip(),
+                    int(goal_id),
+                ),
+            )
+            if cursor.rowcount == 0:
+                raise ValueError(f"Monthly goal not found: {goal_id}")
+
     def delete_monthly_goal(self, goal_id: int) -> None:
         with self._planning_write("delete_monthly_goal", capture_state=True) as connection:
             connection.execute(

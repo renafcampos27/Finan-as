@@ -13,7 +13,7 @@ from datetime import date
 from typing import Any
 
 from services.historical_benchmark import HistoricalBenchmark, load_historical_benchmark_csv
-from utils.helpers import row_get, safe_float
+from utils.helpers import decimal_comma, row_get, safe_float
 
 
 def portfolio_performance_attribution(
@@ -634,7 +634,7 @@ def build_portfolio_quant_metrics(
     else:
         status_note = (
             f"Base real: {len(snapshots)} snapshots ({span_days} dias, ~{periods_per_year} períodos/ano) · "
-            f"taxa sem risco {risk_free_rate_annual_pct:.1f}% · benchmark {status_reference_label}."
+            f"taxa sem risco {decimal_comma(risk_free_rate_annual_pct)}% · benchmark {status_reference_label}."
         )
 
     return {

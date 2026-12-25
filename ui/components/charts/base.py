@@ -40,6 +40,7 @@ from ui.components.charts.utils import (
 from ui.core.theme import Theme
 from utils.app_logging import log_exception
 from utils.helpers import eur, format_period_variation, safe_float
+from utils.output_security import mask_euro_amounts
 from utils.qt_runtime import is_qt_valid
 
 RED = "#FF3B30"
@@ -282,6 +283,14 @@ class Background(QWidget):
 
 class StableChart(QWidget):
     """Cached, animated base widget shared by the custom finance charts."""
+
+    def setAccessibleDescription(self, description: str) -> None:  # type: ignore[override]
+        """Screen readers must not read out amounts that privacy mode hides."""
+        provider = getattr(self, "theme_provider", None)
+        theme = provider() if callable(provider) else None
+        if getattr(theme, "privacy", False) is True:
+            description = mask_euro_amounts(description)
+        super().setAccessibleDescription(description)
 
     _DEFAULT_DETAIL_FIELD_TYPES = {
         "amount": "money",

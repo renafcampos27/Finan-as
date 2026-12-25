@@ -26,6 +26,7 @@ from utils.helpers import APP_TITLE, GREEN, eur, row_get, safe_float
 
 
 class CategoryRuleManagerDialog(LiquidSheetDialog):
+    CONFIRM_ESCAPE = False  # Each rule is saved on its own.
     """Manage auto-categorization rules with live read-only Dry-Run preview before DB mutation."""
 
     SHOW_SHEET_TITLE = False

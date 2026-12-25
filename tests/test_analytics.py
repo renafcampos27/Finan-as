@@ -1534,81 +1534,46 @@ class _ForecastRepo:
         return []
 
 
-class _SubscriptionForecastRepo:
-    def __init__(self, renewal_date: date):
-        self.renewal_date = renewal_date
+def _patch_calendar(monkeypatch, points, starting_balance=0.0):
+    from services import analytics as module
 
-    def q(self, sql, *_args, **_kwargs):
-        if "subscription_occurrences" in str(sql):
-            return [{"total": 300.0}]
-        return []
-
-    def subscriptions(self, active_only=True):
-        return [
-            {
-                "name": "Seguro",
-                "amount": 300.0,
-                "period": "Mensal",
-                "renewal_day": self.renewal_date.day,
-                "next_renewal_date": self.renewal_date.isoformat(),
-                "last_used_date": "",
-                "active": 1,
-            }
-        ]
+    monkeypatch.setattr(
+        module.CashflowForecastService,
+        "cashflow_calendar_forecast",
+        lambda self, days, as_of: {
+            "starting_balance": starting_balance,
+            "points": points[: days + 1],
+        },
+    )
 
 
-def test_forecast_burn_uses_calendar_days(monkeypatch):
+def test_balance_forecast_follows_the_cash_calendar(monkeypatch):
     service = AnalyticsService(_ForecastRepo(), payments_service=object())
-    start = date.today() - timedelta(days=29)
-    points = []
-    for offset in range(30):
-        points.append(
-            {
-                "date": (start + timedelta(days=offset)).isoformat(),
-                "balance": 1000.0,
-                "delta": 0.0,
-                "income": 0.0,
-                "expense": 300.0 if offset == 29 else 0.0,
-            }
-        )
-    monkeypatch.setattr(service, "balance_series", lambda days: list(points))
-
-    result = service.balance_forecast_series(
-        historical_days=30, forecast_days=1, resolution="daily"
-    )
-
-    assert result[-1]["is_forecast"] is True
-    assert result[-1]["balance"] == pytest.approx(990.0)
-    assert result[-1]["balance_pessimistic"] == pytest.approx(988.0)
-    assert result[-1]["balance_base"] == pytest.approx(990.0)
-    assert result[-1]["balance_optimistic"] == pytest.approx(992.0)
-
-
-def test_forecast_does_not_count_linked_subscription_twice(monkeypatch):
-    tomorrow = date.today() + timedelta(days=1)
-    repo = _SubscriptionForecastRepo(tomorrow)
-    service = AnalyticsService(repo, payments_service=PaymentsService(repo))
-    start = date.today() - timedelta(days=29)
-    points = [
-        {
-            "date": (start + timedelta(days=offset)).isoformat(),
-            "balance": 1000.0,
-            "delta": 0.0,
-            "income": 0.0,
-            "expense": 300.0 if offset == 29 else 0.0,
-        }
-        for offset in range(30)
+    today = date.today()
+    history = [
+        {"date": today.isoformat(), "balance": 1000.0, "delta": 0.0,
+         "income": 0.0, "expense": 300.0}
     ]
-    monkeypatch.setattr(service, "balance_series", lambda days: list(points))
+    monkeypatch.setattr(service, "balance_series", lambda days: list(history))
+    tomorrow = {
+        "date": (today + timedelta(days=1)).isoformat(),
+        "balance": 1690.0, "balance_base": 1690.0,
+        "balance_optimistic": 1692.0, "balance_pessimistic": 1688.0,
+        "income": 1000.0, "expense": 310.0, "baseline_expense": 10.0,
+    }
+    _patch_calendar(monkeypatch, [{}, tomorrow], starting_balance=1000.0)
 
-    result = service.balance_forecast_series(
+    forecast = service.balance_forecast_series(
         historical_days=30, forecast_days=1, resolution="daily"
-    )
+    )[-1]
 
-    forecast = result[-1]
-    assert forecast["daily_baseline"] == pytest.approx(0.0)
+    assert forecast["is_forecast"] is True
+    assert forecast["balance"] == pytest.approx(1690.0)
+    assert forecast["balance_optimistic"] == pytest.approx(1692.0)
+    assert forecast["balance_pessimistic"] == pytest.approx(1688.0)
+    assert forecast["income"] == pytest.approx(1000.0)
+    assert forecast["daily_baseline"] == pytest.approx(10.0)
     assert forecast["scheduled_expense"] == pytest.approx(300.0)
-    assert forecast["balance"] == pytest.approx(700.0)
 
 
 def test_upcoming_subscriptions_respects_month_boundaries_and_real_due_dates():
@@ -1720,6 +1685,16 @@ def test_balance_forecast_accepts_full_history_window(monkeypatch):
         service,
         "data_coverage_snapshot",
         lambda start, end: coverage_periods.append((start, end)) or {},
+    )
+
+    _patch_calendar(
+        monkeypatch,
+        [{}, {
+            "date": (today + timedelta(days=1)).isoformat(),
+            "balance": 1.0, "balance_base": 1.0, "balance_optimistic": 1.0,
+            "balance_pessimistic": 1.0, "income": 0.0, "expense": 0.0,
+            "baseline_expense": 0.0,
+        }],
     )
 
     result = service.balance_forecast_series(

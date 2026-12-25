@@ -137,7 +137,6 @@ def test_page_shortcuts_live_in_the_status_bar(qapp):
         bar,
         on_top=lambda: calls.append("top"),
         on_filters=lambda: calls.append("filters"),
-        on_reset=lambda: calls.append("reset"),
     )
     bar.addPermanentWidget(tools)
     bar.resize(900, 34)

@@ -1,4 +1,3 @@
-import math
 import random
 
 from PySide6.QtCore import (
@@ -11,7 +10,7 @@ from PySide6.QtCore import (
     Qt,
     QTimer,
 )
-from PySide6.QtGui import QColor, QLinearGradient, QPainter, QRadialGradient
+from PySide6.QtGui import QColor, QLinearGradient, QPainter, QPixmap, QRadialGradient
 from PySide6.QtWidgets import (
     QGraphicsOpacityEffect,
     QHBoxLayout,
@@ -24,26 +23,37 @@ from PySide6.QtWidgets import (
 
 
 class AuroraBackgroundWidget(QWidget):
+    """Soft coloured backdrop, painted once per size and theme.
+
+    It used to drift slowly, which repainted the whole window twenty times a
+    second and kept a processor core busy for a change nobody could see.
+    """
+
     def __init__(self, parent=None, is_dark=True):
         super().__init__(parent)
         self.setAttribute(Qt.WA_TransparentForMouseEvents)
         self.is_dark = is_dark
-        self._time = 0.0
-
-        self.timer = QTimer(self)
-        self.timer.timeout.connect(self._animate)
-        self.timer.start(50)
+        self._cache: QPixmap | None = None
 
     def set_dark_mode(self, is_dark: bool):
-        self.is_dark = is_dark
-        self.update()
-
-    def _animate(self):
-        self._time += 0.05
+        if self.is_dark != is_dark:
+            self.is_dark = is_dark
+            self._cache = None
         self.update()
 
     def paintEvent(self, event):
+        ratio = self.devicePixelRatioF()
+        size = self.size() * ratio
+        if self._cache is None or self._cache.size() != size:
+            self._cache = QPixmap(size)
+            self._cache.setDevicePixelRatio(ratio)
+            self._paint_backdrop(self._cache)
         painter = QPainter(self)
+        painter.drawPixmap(0, 0, self._cache)
+        painter.end()
+
+    def _paint_backdrop(self, target: QPixmap) -> None:
+        painter = QPainter(target)
         painter.setRenderHint(QPainter.Antialiasing)
         w, h = self.width(), self.height()
 
@@ -56,16 +66,16 @@ class AuroraBackgroundWidget(QWidget):
                 0.45  # Reduce opacity slightly in light mode for a pastel effect
             )
 
-        cx1 = w * 0.5 + math.sin(self._time * 0.5) * (w * 0.3)
-        cy1 = h * 0.5 + math.cos(self._time * 0.4) * (h * 0.3)
+        cx1 = w * 0.5
+        cy1 = h * 0.8
         r1 = max(w, h) * 0.7
         g1 = QRadialGradient(QPointF(cx1, cy1), r1)
         g1.setColorAt(0, QColor(0, 150, 255, int(80 * alpha_mult)))
         g1.setColorAt(1, QColor(0, 150, 255, 0))
         painter.fillRect(self.rect(), g1)
 
-        cx2 = w * 0.5 + math.cos(self._time * 0.3) * (w * 0.4)
-        cy2 = h * 0.5 + math.sin(self._time * 0.6) * (h * 0.4)
+        cx2 = w * 0.9
+        cy2 = h * 0.5
         r2 = max(w, h) * 0.8
         g2 = QRadialGradient(QPointF(cx2, cy2), r2)
         g2.setColorAt(0, QColor(150, 0, 255, int(70 * alpha_mult)))
@@ -321,6 +331,13 @@ class ToastNotification(QWidget):
         self.fade_out_anim.setEndValue(0.0)
         self.fade_out_anim.finished.connect(self._finish_toast)
         self.fade_out_anim.start()
+
+    def dismiss(self) -> None:
+        """Close at once: a page that is still loading would delay the fade."""
+        self._fade_timer.stop()
+        self._progress_timer.stop()
+        self.hide()
+        self._finish_toast()
 
     def _finish_toast(self):
         parent = self.parent()

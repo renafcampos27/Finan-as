@@ -66,6 +66,7 @@ from ui.core import (
 )
 from ui.core.smart_table import SmartTableWidgetItem as QTableWidgetItem
 from utils.helpers import (
+    decimal_comma,
     BLUE,
     GREEN,
     ORANGE,
@@ -1318,7 +1319,7 @@ class HabitSimulationsPage(BasePage):
             order_lines = [
                 f"<b>{int(round(o.drawdown_threshold * 100))}%:</b> "
                 f"implantar <b>{eur(o.deployed_amount, privacy)}</b> "
-                f"({int(round(o.tranche_pct * 100))}% reserva · EDCA {o.enhanced_dca_multiplier:.1f}× → "
+                f"({int(round(o.tranche_pct * 100))}% reserva · EDCA {decimal_comma(o.enhanced_dca_multiplier)}× → "
                 f"{eur(monthly * o.enhanced_dca_multiplier, privacy)}/mês) — {o.action_note}"
                 for o in orders
             ]

@@ -207,6 +207,11 @@ def eur(value: float, privacy: bool = False) -> str:
     return f"{format_eur_number(value)} €"
 
 
+def decimal_comma(value: Any, digits: int = 1, *, sign: bool = False) -> str:
+    """Format a number for reading, with the Portuguese decimal comma."""
+    return f"{float(value or 0):{'+' if sign else ''}.{digits}f}".replace(".", ",")
+
+
 def percent(value: float, privacy: bool = False) -> str:
     if privacy:
         return "•••%"

@@ -75,7 +75,12 @@ from services.product_review import ProductReviewService
 from services.backup import BackupService
 from ui.workers import AsyncTask
 
-from utils.output_security import html_text, safe_hex_colour, privacy_export_cell
+from utils.output_security import (
+    html_text,
+    mask_euro_amounts,
+    privacy_export_cell,
+    safe_hex_colour,
+)
 from utils.app_logging import log_exception
 from ui.core import (
     BasePage,
@@ -85,6 +90,7 @@ from ui.core import (
 )
 from ui.core.smart_table import SmartTableWidgetItem as QTableWidgetItem
 from utils.helpers import (
+    decimal_comma,
     APP_TITLE,
     BLUE,
     GREEN,
@@ -486,11 +492,15 @@ class ScoreDetailsPage(BasePage):
             f"{dimension.get('name', '')}</b> · "
             f"<b>{safe_float(dimension.get('score')):.0f}/100</b> · "
             f"{dimension.get('status', '')} · "
-            f"{'+' if delta > 0 else ''}{delta:.1f} face ao mês anterior.<br>"
-            f"{dimension.get('reading', '')}<br>"
+            f"{'+' if delta > 0 else ''}{decimal_comma(delta)} face ao mês anterior.<br>"
+            f"{self._reading_text(dimension)}<br>"
             f"<b>Ação:</b> {dimension.get('action', '')}"
         )
         self.dimension_detail.setTextFormat(Qt.RichText)
+
+    def _reading_text(self, row: dict[str, Any]) -> str:
+        reading = str(row.get("reading") or "")
+        return mask_euro_amounts(reading) if self.app.theme.privacy else reading
 
     def _open_dimension_action(self) -> None:
         self.app.goto(self._selected_action_page)
@@ -586,7 +596,7 @@ class ScoreDetailsPage(BasePage):
                 f"{action.get('priority', index + 1)}. {action.get('icon', '')}  "
                 f"{action.get('title', '')}\n"
                 f"{action.get('message', '')}\n"
-                f"Potencial: +{impact:.1f} pts · score ≈ {action.get('projected_score', 0)}  →"
+                f"Potencial: +{decimal_comma(impact)} pts · score ≈ {action.get('projected_score', 0)}  →"
             )
             button.setObjectName("Secondary")
             button.setMinimumHeight(88)
@@ -658,7 +668,7 @@ class ScoreDetailsPage(BasePage):
                 f"{safe_float(row.get('score')):.0f}/100",
                 f"{score:.1f}".replace(".", ","),
                 f"{maxv:.0f}",
-                str(row.get("reading") or ""),
+                self._reading_text(row),
             ]
             for c, v in enumerate(vals):
                 item = QTableWidgetItem(str(v))
@@ -2721,7 +2731,7 @@ class ReportsPage(BasePage):
                     exp = safe_float(r.get("expenses", r.get("expense", 0)))
                     sav = safe_float(r.get("savings", inc - exp))
                     sr = (sav / inc * 100) if inc else safe_float(r.get("savings_rate", 0))
-                    rate_str = "•••%" if privacy else f"{sr:.1f}%"
+                    rate_str = "•••%" if privacy else f"{decimal_comma(sr)}%"
                     f.write(
                         f"{r.get('month', '')}: receitas {eur(inc, privacy)}, "
                         f"despesas {eur(exp, privacy)}, poupança {eur(sav, privacy)}, "

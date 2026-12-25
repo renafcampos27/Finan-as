@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import shutil
+import sqlite3
 import time
 import zlib
 from datetime import date
@@ -165,6 +166,7 @@ class ChangeJournalService:
         ),
         "monthly_goals": ("delete_monthly_goal", {}, {}),
         "planned_purchases": ("delete_planned_purchase", {}, {}),
+        "liabilities": ("delete_liability", {}, {}),
     }
     _ALLOWED_JOURNAL_TABLES = (
         _SNAPSHOT_TABLES | _STATE_TABLES | {"holdings"} | frozenset(_PLANNING_ENTITIES)
@@ -179,6 +181,7 @@ class ChangeJournalService:
             "restore_investment_disposal",
         }
     )
+    _RULE_COLUMNS = ("category", "category_id", "split_json")
     _MAX_UNDO_ROWS = 100_000
     _MAX_UNDO_FILES = 10_000
 
@@ -487,8 +490,13 @@ class ChangeJournalService:
         label: str | Callable[[T], str],
         action_type: str,
         journal_when: Optional[Callable[[T], bool]] = None,
+        rule_keywords: Iterable[str] = (),
     ) -> T:
-        """Commit a mutation and its pre-change undo snapshot together."""
+        """Commit a mutation and its pre-change undo snapshot together.
+
+        ``rule_keywords`` names the category rules the mutation will write, so
+        that undoing the change also undoes what the app learned from it.
+        """
 
         ids = self._normalise_ids(transaction_ids)
         expand = getattr(self.repo, "expand_transfer_linked_ids", None)
@@ -499,6 +507,9 @@ class ChangeJournalService:
         connection = self.repo.db.conn
         connection.commit()
         snapshot = self.capture_transactions(ids)
+        rules = self.capture_category_rules(rule_keywords)
+        if rules:
+            snapshot["category_rules"] = rules
 
         if len(snapshot.get("transactions", [])) != len(ids):
             raise RuntimeError(
@@ -643,10 +654,57 @@ class ChangeJournalService:
             validated.append({"source": str(source), "stash": str(stash)})
         return validated
 
+    def _validated_rules(self, value: Any) -> list[dict[str, str]]:
+        """Rules by keyword; one without a category did not exist before."""
+        columns = {"keyword", *self._RULE_COLUMNS}
+        if not isinstance(value, list) or len(value) > self._MAX_UNDO_ROWS:
+            raise RuntimeError("O histórico contém regras de categoria inválidas.")
+        for row in value:
+            if (
+                not isinstance(row, dict)
+                or not row.get("keyword")
+                or any(key not in columns for key in row)
+                or any(not isinstance(item, str) for item in row.values())
+            ):
+                raise RuntimeError("O histórico contém regras de categoria inválidas.")
+        return [dict(row) for row in value]
+
+    def capture_category_rules(self, keywords: Iterable[str]) -> list[dict[str, str]]:
+        """Remember the rules that a category change is about to write."""
+        rows: list[dict[str, str]] = []
+        for keyword in dict.fromkeys(str(item or "").strip().lower() for item in keywords):
+            if not keyword:
+                continue
+            found = self.repo.db.conn.execute(
+                "SELECT category,category_id,split_json FROM category_rules WHERE keyword=?",
+                (keyword,),
+            ).fetchone()
+            row = {"keyword": keyword}
+            if found is not None:
+                row.update(
+                    {name: str(found[name] or "") for name in self._RULE_COLUMNS}
+                )
+            rows.append(row)
+        return rows
+
+    def _restore_category_rules(self, rules: list[dict[str, str]]) -> None:
+        connection = self.repo.db.conn
+        for row in rules:
+            connection.execute(
+                "DELETE FROM category_rules WHERE keyword=?", (row["keyword"],)
+            )
+            if row.get("category"):
+                current = self._resolve_merged(connection, row)
+                connection.execute(
+                    "INSERT INTO category_rules(keyword,category,category_id,split_json) "
+                    "VALUES(?,?,?,?)",
+                    tuple(current.get(name, "") for name in ("keyword", *self._RULE_COLUMNS)),
+                )
+
     def _validated_snapshot(self, value: Any) -> dict[str, Any]:
         if not isinstance(value, dict):
             raise RuntimeError("O estado guardado no histórico está danificado.")
-        allowed_keys = {"transaction_ids", *self._SNAPSHOT_TABLES}
+        allowed_keys = {"transaction_ids", "category_rules", *self._SNAPSHOT_TABLES}
         if any(key not in allowed_keys for key in value):
             raise RuntimeError("O estado guardado contém campos não permitidos.")
         try:
@@ -656,6 +714,8 @@ class ChangeJournalService:
         if len(transaction_ids) > self._MAX_UNDO_ROWS:
             raise RuntimeError("O histórico contém demasiados movimentos.")
         result: dict[str, Any] = {"transaction_ids": transaction_ids}
+        if "category_rules" in value:
+            result["category_rules"] = self._validated_rules(value["category_rules"])
         total_rows = 0
         transaction_id_set = set(transaction_ids)
         for table in self._SNAPSHOT_TABLES:
@@ -1393,6 +1453,7 @@ class ChangeJournalService:
         for row in rows:
             if not row:
                 continue
+            row = cls._resolve_merged(connection, row)
             columns = cls._validated_row_columns(connection, table, row)
             placeholders = ",".join("?" for _ in columns)
             # BUG-PERS-003: snapshot rows carry their original primary keys.
@@ -1410,8 +1471,44 @@ class ChangeJournalService:
                 tuple(row[column] for column in columns),
             )
 
+    @staticmethod
+    def _resolve_merged(connection, row: dict[str, Any]) -> dict[str, Any]:
+        """Point an old row at the account or category its own was merged into.
+
+        A merge moves every movement to the target. Bringing back the archived
+        name would show the same money in two accounts.
+        """
+        resolved = dict(row)
+        for table, id_column, name_column in (
+            ("financial_accounts", "account_id", "account"),
+            ("financial_accounts", "linked_account_id", "linked_account"),
+            ("categories", "category_id", "category"),
+        ):
+            identity = str(row.get(id_column) or "")
+            seen: set[str] = set()
+            while identity and identity not in seen:
+                seen.add(identity)
+                try:
+                    found = connection.execute(
+                        f"SELECT name,is_active,merged_into_id FROM {table} "
+                        "WHERE stable_id=?",
+                        (identity,),
+                    ).fetchone()
+                except sqlite3.OperationalError:
+                    break  # A database without identities has nothing to follow.
+                if found is None:
+                    break
+                if found["is_active"]:
+                    if len(seen) > 1:
+                        resolved[id_column] = identity
+                        resolved[name_column] = str(found["name"])
+                    break
+                identity = str(found["merged_into_id"] or "")
+        return resolved
+
     @classmethod
     def _update_transaction_row(cls, connection, row: dict[str, Any]) -> None:
+        row = cls._resolve_merged(connection, row)
         cls._validated_row_columns(connection, "transactions", row)
         if "id" not in row:
             raise RuntimeError("O histórico não identifica o movimento a repor.")
@@ -1433,6 +1530,7 @@ class ChangeJournalService:
 
     def _restore_existing_snapshot(self, snapshot: dict[str, Any]) -> None:
         connection = self.repo.db.conn
+        self._restore_category_rules(list(snapshot.get("category_rules", [])))
         ids = self._normalise_ids(snapshot.get("transaction_ids", []))
         for row in snapshot.get("transactions", []):
             # BUG-R6-JRN-01: compensate goals.saved_amount when reverting (mirroring database/repo/transactions.py:1416-1437)

@@ -65,7 +65,7 @@ from ui.core import (
 )
 from ui.core.smart_table import SmartTableWidgetItem as QTableWidgetItem
 from utils.app_logging import log_exception
-from utils.helpers import BLUE, GREEN, ORANGE, RED, eur, open_path, safe_float
+from utils.helpers import decimal_comma, BLUE, GREEN, ORANGE, RED, eur, open_path, safe_float
 from services.documents import (
     AttachmentIntegrityError,
     AttachmentValidationError,
@@ -994,7 +994,7 @@ class FinanceCenterPage(BasePage):
         trend = commitments.get("trend_pct")
         trend_label = (
             (
-                f"{safe_float(trend):+.1f}% entre os primeiros e últimos "
+                f"{decimal_comma(safe_float(trend), 1, sign=True)}% entre os primeiros e últimos "
                 "meses completos"
             ).replace(".", ",")
             if trend is not None
@@ -1298,10 +1298,10 @@ class DocumentsPage(BasePage):
         if size < 1024:
             return f"{size} B"
         if size < 1024 * 1024:
-            return f"{size / 1024:.1f} KB"
+            return f"{decimal_comma(size / 1024)} KB"
         if size < 1024 * 1024 * 1024:
-            return f"{size / (1024 * 1024):.1f} MB"
-        return f"{size / (1024 * 1024 * 1024):.1f} GB"
+            return f"{decimal_comma(size / (1024 * 1024))} MB"
+        return f"{decimal_comma(size / (1024 * 1024 * 1024))} GB"
 
     @staticmethod
     def _status_background(color_value: str, alpha: int) -> str:

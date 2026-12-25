@@ -487,7 +487,10 @@ class HistoryPage(BasePage):
         self.comparison_label.setText(self._comparison_html())
 
     def save_notes(self) -> None:
-        self._persist_note_draft()
+        saved = self._persist_note_draft()
+        status_bar = getattr(self.app, "statusBar", None)
+        if saved is not False and callable(status_bar):
+            status_bar().showMessage("Notas do mês guardadas.", 4000)
 
     def save_snapshot(self) -> None:
         start, end = self.period()

@@ -232,11 +232,11 @@ def test_bug_investments_crud_001_delete_liability_none_cell_fallback_and_except
     with patch("ui.pages.investments.QMessageBox.question", return_value=QMessageBox.Yes) as mock_q:
         PortfolioPage.delete_liability(page)
         assert "esta dívida" in mock_q.call_args[0][2]
-        page.repo.delete_liability.assert_called_once_with(15)
+        assert page.delete_with_undo.call_args.args[:2] == ("liabilities", 15)
         page.app.notify_data_changed.assert_called_with("Dívida eliminada.")
 
     # SQLite OperationalError handling
-    page.repo.delete_liability.side_effect = sqlite3.OperationalError("database is locked")
+    page.delete_with_undo.side_effect = sqlite3.OperationalError("database is locked")
     with patch("ui.pages.investments.QMessageBox.question", return_value=QMessageBox.Yes),          patch("ui.pages.investments.QMessageBox.critical") as mock_crit:
         PortfolioPage.delete_liability(page)
         mock_crit.assert_called_once()

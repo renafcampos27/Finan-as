@@ -92,7 +92,8 @@ class ChangeCredentialDialog(QDialog):
         title = QLabel("Alterar credencial de segurança")
         title.setObjectName("SecurityTitle")
         subtitle = QLabel(
-            "A mesma chave de proteção continua a abrir os backups atuais."
+            "Os backups já feitos continuam a abrir neste computador. Noutro "
+            "computador, usa a credencial que tinhas quando os criaste."
         )
         subtitle.setObjectName("SecuritySubtitle")
         subtitle.setWordWrap(True)

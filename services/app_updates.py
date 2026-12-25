@@ -18,6 +18,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -26,6 +27,8 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from typing import Any
+
+from utils.app_logging import log_warning
 
 REPOSITORY = "renafcampos27/Finan-as"
 RELEASES_URL = f"https://github.com/{REPOSITORY}/releases"
@@ -305,6 +308,27 @@ def _extract_package(
     return destination / "LiquidGlass", manifest_hash, installer_hash
 
 
+def remove_old_downloads(cache_root: Path, *, keep_seconds: int = 24 * 3600) -> int:
+    """Delete finished update packages, each of them over a hundred megabytes.
+
+    Recent folders are kept: the installer may still be reading one of them.
+    """
+    removed = 0
+    limit = time.time() - keep_seconds
+    for folder in Path(cache_root).glob("financas-update-*"):
+        marker = folder / ".update-workdir"
+        try:
+            if folder.is_symlink() or not marker.is_file():
+                continue
+            if marker.stat().st_mtime > limit:
+                continue
+            shutil.rmtree(folder)
+            removed += 1
+        except OSError as exc:
+            log_warning("Failed to remove an old update package: %s", exc)
+    return removed
+
+
 def download_update(
     release: ReleaseInfo,
     cache_root: Path,
@@ -314,6 +338,7 @@ def download_update(
     """Stage a verified package in a unique directory; clean partial failures."""
     cache_root = Path(cache_root).resolve()
     cache_root.mkdir(parents=True, exist_ok=True)
+    remove_old_downloads(cache_root)
     work_dir = Path(tempfile.mkdtemp(prefix="financas-update-", dir=cache_root))
     try:
 

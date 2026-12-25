@@ -14,6 +14,7 @@ Statutory references verified for OE 2025 & OE 2026 (CIRS):
 
 from __future__ import annotations
 
+import re
 import unicodedata
 from dataclasses import dataclass
 from datetime import date, timedelta
@@ -84,27 +85,49 @@ def art78_global_deduction_cap(taxable_income: float) -> float | None:
     return round(1_000.0 + 1_500.0 * max(0.0, min(1.0, ratio)), 2)
 
 
+def _has_word(text: str, terms: Iterable[str]) -> bool:
+    """Find whole words, so "prendas" is not "renda" nor "netherlands" "eth".
+
+    A term ending in ``*`` is a word stem; the others also accept a plural.
+    """
+    return any(
+        re.search(
+            rf"\b{re.escape(term[:-1])}" if term.endswith("*")
+            else rf"\b{re.escape(term)}(?:s|es)?\b",
+            text,
+        )
+        for term in terms
+    )
+
+
 def _classify_efatura_expense(category: str, description: str) -> str:
-    """Map an expense movement to its Portuguese e-Fatura deduction bucket."""
+    """Map an expense movement to its Portuguese e-Fatura deduction bucket.
+
+    Investments return an empty bucket: buying an asset is not an expense.
+    """
     cat = _norm(category)
     desc = _norm(description)
-    combined = f"{cat} {desc}"
+    combined = f"{cat} {desc}".replace("fibra optica", "fibra")
 
-    if any(tok in combined for tok in ("ppr", "plano poupanca reforma", "poupanca reforma")):
+    if _has_word(combined, ("ppr", "plano poupanca reforma", "poupanca reforma")):
         return "ppr"
-    if any(tok in combined for tok in ("saude", "farmacia", "medico", "clinica", "hospital", "dentista", "optica", "seguro saude")):
+    if _has_word(cat, ("investimento",)):
+        return ""
+    if _has_word(combined, ("saude", "farmacia", "parafarmacia", "medico", "clinica", "hospital", "hospitais", "dentista", "optica", "seguro saude")):
         return "saude"
-    if any(tok in combined for tok in ("educacao", "propina", "escola", "universidade", "creche", "explicac", "manual escolar", "formacao")):
+    if _has_word(combined, ("educacao", "propina", "escola", "universidade", "creche", "explicac*", "manual escolar", "manuais escolares", "formacao", "formacoes")):
         return "educacao"
-    if any(tok in combined for tok in ("renda", "arrendamento", "aluguer habitacao", "senhorio")):
+    if _has_word(combined, ("renda", "arrendamento", "aluguer habitacao", "senhorio")):
         return "habitacao"
-    if any(
-        tok in combined
-        for tok in (
+    if _has_word(
+        combined,
+        (
             "restaurante",
             "restauracao",
             "cafe",
+            "cafetaria",
             "hotel",
+            "hoteis",
             "alojamento",
             "oficina",
             "mecanico",
@@ -112,15 +135,16 @@ def _classify_efatura_expense(category: str, description: str) -> str:
             "barbeiro",
             "ginasio",
             "veterinario",
+            "veterinaria",
             "animais",
             "passe",
             "navegante",
             "andante",
-            "cp ",
+            "cp",
             "metro",
             "livraria",
             "museu",
-        )
+        ),
     ):
         return "iva_fatura"
     return "gerais"
@@ -169,6 +193,8 @@ def build_efatura_deductions_summary(
             continue
         desc = str(row_get(row, "description") or "")
         bucket = _classify_efatura_expense(cat, desc)
+        if not bucket:
+            continue
         spent_by_bucket[bucket] += abs(amount)
         tx_count += 1
 
@@ -304,6 +330,19 @@ def compare_28pct_vs_englobamento(
     }
 
 
+def _is_crypto_holding(asset_class: str, name: str) -> bool:
+    """Trust the class the user chose; use the name only when it says nothing."""
+    kind = _norm(asset_class)
+    if "cripto" in kind or "crypto" in kind:
+        return True
+    if kind and not _has_word(kind, ("outro", "outra", "diverso", "manual")):
+        return False
+    return _has_word(
+        _norm(name),
+        ("cripto*", "crypto*", "bitcoin", "btc", "ethereum", "eth", "solana", "sol"),
+    )
+
+
 def build_crypto_365_countdown(
     holdings: Iterable[Any],
     *,
@@ -315,8 +354,7 @@ def build_crypto_365_countdown(
     for row in holdings or []:
         name = str(row_get(row, "name") or "Criptoativo")
         cat = str(row_get(row, "asset_class", row_get(row, "category", "")) or "")
-        combined = f"{cat} {name}".casefold()
-        if not any(tok in combined for tok in ("cripto", "crypto", "bitcoin", "btc", "eth", "sol")):
+        if not _is_crypto_holding(cat, name):
             continue
         country = str(row_get(row, "jurisdiction", row_get(row, "country_code", "PT")) or "PT").strip().upper()[:2] or "PT"
         is_offshore = country in OFFSHORE_JURISDICTIONS

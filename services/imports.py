@@ -18,7 +18,11 @@ from utils.app_logging import log_exception
 from database.broker_evidence import BROKERS, LATEST_SQL, PREFIX, statement_rows, verified_rows
 from database.validation import INTERNAL_FLOW_CATEGORIES
 from utils.helpers import require_eur_cent_precision
-from utils.import_dates import detect_import_date_format, parse_import_date
+from utils.import_dates import (
+    detect_import_date_format,
+    parse_import_date,
+    portuguese_import_date_format,
+)
 from services.bank_parsers import OFXParser, QIFParser
 from services.category_taxonomy import canonical_category
 from services.account_identity import account_identity_key, clean_account_name
@@ -552,6 +556,13 @@ class ImportService:
         if date_hint:
             column_dates = [row[date_hint] for row in rows if row[date_hint]]
             detected_date_format = detect_date_format_globally(column_dates)
+            if not detected_date_format and "data" in date_hint.casefold():
+                # A Portuguese column title settles dates such as 04/11/2026.
+                detected_date_format = portuguese_import_date_format(column_dates)
+                if detected_date_format:
+                    warnings.append(
+                        "Datas lidas como dia/mês/ano. Se não for assim, muda «Formato das datas»."
+                    )
             if detected_date_format == DATE_FORMAT_MM_DD:
                 warnings.append(
                     "Formato de datas detetado como MM/DD/AAAA (internacional); "
@@ -646,6 +657,14 @@ class ImportService:
     def detect_bank_dialect(headers: list[str]) -> str:
         """Identify Portuguese and international banking CSV/statement dialects."""
         clean_headers = [str(h or "").strip().casefold() for h in headers]
+        # Titles shared by several banks only tell them apart in combination.
+        for bank, required in (
+            ("Santander Totta", ("data opera", "montante")),
+            ("Caixa Geral de Depósitos (CGD)", ("data mov.", "saldo contabil")),
+            ("Millennium BCP", ("data lançamento", "montante", "tipo")),
+        ):
+            if all(any(term in header for header in clean_headers) for term in required):
+                return bank
         dialect_signatures: dict[str, tuple[str, ...]] = {
             "Caixa Geral de Depósitos (CGD)": (
                 "data movimento",

@@ -20,7 +20,7 @@ from typing import TYPE_CHECKING, Any, Callable, Iterable, Optional
 
 from database.repo.analysis_scope import AnalysisScope
 from utils.qt_runtime import configure_qt_runtime, is_qt_valid
-from utils.output_security import privacy_export_row
+from utils.output_security import csv_decimal_row, privacy_export_row
 
 configure_qt_runtime()
 
@@ -68,6 +68,7 @@ except (
 
 from ui.components import ChipButton, GlassCard, MetricCard
 from ui.components.movement_table import MovementHoverCard, MovementsTableView
+from ui.core.widgets import busy_cursor
 from ui.core import (
     BasePage,
     FlowLayout,
@@ -446,6 +447,11 @@ class MovementsPage(BasePage):
         self.body.addLayout(self.summary)
         self.body.addWidget(table_card, 1)
         self.apply_btn.clicked.connect(self.refresh)
+        # Every filter answers at once, like the period and the search.
+        for combo in (self.kind, self.category, self.attach_filter):
+            combo.currentTextChanged.connect(lambda *_: self._search_timer.start())
+        for day in (self.start, self.end):
+            day.dateChanged.connect(self._use_custom_dates)
         self.period.currentTextChanged.connect(self.on_period_changed)
         self.search.returnPressed.connect(self.refresh)
         self._search_timer = QTimer(self)
@@ -463,6 +469,9 @@ class MovementsPage(BasePage):
         self.delete_btn.clicked.connect(self.delete_selected)
         self.attach_btn.clicked.connect(self.attach_to_selected)
         self.duplicate_btn.clicked.connect(self.duplicate_selected)
+        self.enable_with_selection(
+            self.table, self.edit_btn, self.delete_btn, self.attach_btn, self.duplicate_btn
+        )
         self.bulk_btn.clicked.connect(self.open_bulk_menu)
         self.rules_btn.clicked.connect(self.apply_rules_to_current_scope)
         self.duplicates_btn.clicked.connect(self.review_duplicates)
@@ -903,6 +912,7 @@ class MovementsPage(BasePage):
         self._hide_movement_hover()
         if selected_tx_id is None:
             selected_tx_id = self.selected_id()
+        kept = self._selection_to_keep(selected_tx_id)
         summary = dict(summary or self._summary_from_rows(rows))
         self._last_rows_signature = self._rows_signature(rows)
         self._last_summary_signature = self._summary_signature(summary)
@@ -910,7 +920,10 @@ class MovementsPage(BasePage):
         self.movements_model.set_rows(rows, self.app.theme)
         self._refresh_summary_from_rows(rows, summary)
         self.apply_view_mode(self.view_mode.currentText())
-        self._select_transaction_row(selected_tx_id)
+        if len(kept) > 1:
+            self._select_transaction_rows(kept)
+        else:
+            self._select_transaction_row(selected_tx_id)
         self._update_table_status(len(rows), summary)
 
     def _update_table_status(self, loaded: int, summary: dict[str, Any]) -> None:
@@ -1036,6 +1049,17 @@ class MovementsPage(BasePage):
             self.app.invalidate_after_movement_change(selected_tx_id=selected_tx_id)
         return True
 
+    def _announce_learned_rule(self, count: int, category: str) -> None:
+        """Say that the app will reuse this category; undoing removes the rule."""
+        status_bar = getattr(self.app, "statusBar", None)
+        if count and callable(status_bar):
+            target = "dados ocultos" if self.app.theme.privacy else f"«{category}»"
+            status_bar().showMessage(
+                f"{count} regra(s) de categoria guardada(s) → {target}. "
+                "Ctrl+Z desfaz a alteração e a regra.",
+                9000,
+            )
+
     def _run_journaled_change(
         self,
         ids: list[int],
@@ -1044,6 +1068,7 @@ class MovementsPage(BasePage):
         label: str | Callable[[Any], str],
         action_type: str = "bulk_edit",
         journal_when: Optional[Callable[[Any], bool]] = None,
+        rule_keywords: Iterable[str] = (),
     ) -> tuple[bool, Any]:
         try:
             result = self.app.change_journal_service.run_with_snapshot(
@@ -1052,6 +1077,7 @@ class MovementsPage(BasePage):
                 label=label,
                 action_type=action_type,
                 journal_when=journal_when,
+                rule_keywords=rule_keywords,
             )
         except (ValueError, RuntimeError) as exc:
             log_exception("Validation error committing movement change", exc)
@@ -1245,11 +1271,31 @@ class MovementsPage(BasePage):
     def on_period_changed(self, text: str) -> None:
         if text != "Personalizado":
             start, end = start_end_for_period(text)
-            if start:
-                self.start.setDate(to_qdate(parse_date(start)))
-            if end:
-                self.end.setDate(to_qdate(parse_date(end)))
+            for control, value in ((self.start, start), (self.end, end)):
+                if value:
+                    previous = control.blockSignals(True)
+                    control.setDate(to_qdate(parse_date(value)))
+                    control.blockSignals(previous)
+        else:
+            # The two dates are in the panel that is closed by default.
+            self.set_advanced_filters_expanded(True)
         self.refresh()
+
+    def _use_custom_dates(self, *_args: Any) -> None:
+        """Choosing a date means that the period is that one."""
+        first, last = self.start.date(), self.end.date()
+        if first > last:
+            # Follow the date that was just chosen instead of finding nothing.
+            other = self.end if self.sender() is self.start else self.start
+            previous = other.blockSignals(True)
+            other.setDate(self.sender().date() if self.sender() is not None else first)
+            other.blockSignals(previous)
+        if self.period.currentText() != "Personalizado":
+            previous = self.period.blockSignals(True)
+            self.period.setCurrentText("Personalizado")
+            self.period.blockSignals(previous)
+            self.set_advanced_filters_expanded(True)
+        self._search_timer.start()
 
     def filter_dates(self) -> tuple[str, str]:
         if self.period.currentText() == "Tudo":
@@ -1555,8 +1601,17 @@ class MovementsPage(BasePage):
         if not self._loader_task.start(background_load):
             self._pending_load = True
 
+    def _selection_to_keep(self, tx_id: Optional[int]) -> list[int]:
+        """Rows to select again after a reload.
+
+        A reload that asks for one of the selected rows is the end of a bulk
+        action or a refresh, so the others stay selected with it.
+        """
+        ids = self.selected_ids()
+        return ids if tx_id is not None and int(tx_id) in ids else []
+
     def _select_transaction_row(self, tx_id: Optional[int]) -> None:
-        if not tx_id:
+        if not tx_id or len(self._selection_to_keep(tx_id)) > 1:
             return
         for row in range(self.movements_model.rowCount()):
             if self.movements_model.transaction_id(row) == int(tx_id):
@@ -2033,6 +2088,17 @@ class MovementsPage(BasePage):
                 continue
             break
         category_changed = row["category"] != data["category"]
+        if category_changed and self.repo.transaction_splits(tx_id):
+            answer = QMessageBox.question(
+                self,
+                APP_TITLE,
+                "Este movimento está dividido por várias categorias. Se mudares a "
+                "categoria, a divisão é apagada. Continuar?",
+                QMessageBox.Yes | QMessageBox.No,
+                QMessageBox.No,
+            )
+            if answer != QMessageBox.Yes:
+                return
 
         def apply_edit() -> None:
             self.repo.update_transaction_with_meta(
@@ -2067,9 +2133,12 @@ class MovementsPage(BasePage):
             apply_edit,
             label=f"Edição · {data['description']}",
             action_type="edit",
+            rule_keywords=[data["description"]] if category_changed else [],
         )
         if not applied:
             return
+        if category_changed:
+            self._announce_learned_rule(1, data["category"])
         self._attach_dialog_files(
             tx_id,
             dialog.attachment_paths(),
@@ -2303,13 +2372,20 @@ class MovementsPage(BasePage):
                 commit=False,
             )
 
+        learned = {
+            str(tx["description"] or "").strip().lower()
+            for tx in map(self.repo.transaction_by_id, target_ids)
+            if tx and tx["category"] != category
+        }
         applied, count = self._run_journaled_change(
             target_ids,
             apply_category_change,
             label=lambda value: f"Categoria em lote · {value} movimento(s)",
+            rule_keywords=learned,
         )
         if not applied:
             return
+        self._announce_learned_rule(len(learned), category)
         self.force_refresh_after_save(target_ids[0] if target_ids else None)
         self.table_status.setText(
             f"{count} movimento(s) atualizados para categoria {category}."
@@ -2571,9 +2647,10 @@ class MovementsPage(BasePage):
         if page is not None and hasattr(page, "tx"):
             try:
                 page.reload_transactions()
-                idx = page.tx.findData(tx_id)
-                if idx >= 0:
-                    page.tx.setCurrentIndex(idx)
+                if not page.select_transaction(tx_id):
+                    self.app.statusBar().showMessage(
+                        "Só as despesas podem ser divididas por categorias.", 6000
+                    )
             except Exception as exc:
                 log_exception("Failed to open movement in smart splitter", exc)
 
@@ -2715,7 +2792,7 @@ class MovementsPage(BasePage):
             )
             for r in rows:
                 writer.writerow(
-                    privacy_export_row(
+                    csv_decimal_row(privacy_export_row(
                         [
                             row_get(r, "id"),
                             row_get(r, "payment_date") or row_get(r, "date"),
@@ -2747,7 +2824,7 @@ class MovementsPage(BasePage):
                             "attachments",
                         ] + (["date", "amount"] if self._analysis_scope else []),
                         self.app.theme.privacy,
-                    )
+                    ))
                 )
 
     def export_pdf(self, *, run_async: bool = False) -> None:
@@ -2769,11 +2846,12 @@ class MovementsPage(BasePage):
                 self._start_async_pdf_export(path)
                 return
 
-            export_movements_to_pdf_file(
-                self.rows(),
-                path,
-                privacy=self.app.theme.privacy,
-            )
+            with busy_cursor():
+                export_movements_to_pdf_file(
+                    self.rows(),
+                    path,
+                    privacy=self.app.theme.privacy,
+                )
             QMessageBox.information(self, "Sucesso", f"Relatório PDF guardado em:\n{path}")
         except PermissionError as exc:
             log_exception(f"Ficheiro PDF bloqueado ou sem permissão em {path}", exc)

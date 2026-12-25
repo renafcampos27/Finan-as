@@ -19,10 +19,11 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from ui.core.widgets import ReleasedAfterExec
 from services.product_review import ProductReviewService
 
 
-class QualityChecklistDialog(QDialog):
+class QualityChecklistDialog(ReleasedAfterExec, QDialog):
     def __init__(self, app, parent=None):
         super().__init__(parent)
         self.app = app

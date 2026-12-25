@@ -20,7 +20,7 @@ from database.validation import (
     sql_external_financial_flow,
     sql_transactions_dated_between,
 )
-from utils.helpers import add_months, cached_repo_read, eur, parse_month_key, row_get, safe_float, strict_float
+from utils.helpers import decimal_comma, add_months, cached_repo_read, eur, parse_month_key, row_get, safe_float, strict_float
 
 if TYPE_CHECKING:
     from database.repo import Repo
@@ -329,7 +329,7 @@ class FinancialHealthService:
             execution = max(0.0, 60.0 - (utilisation - 100.0) * 3.0)
         raw = execution * 0.75 + _clamp(coverage) * 0.25
         reading = (
-            f"{utilisation:.1f}% do orçamento usado; "
+            f"{decimal_comma(utilisation)}% do orçamento usado; "
             f"{coverage:.1f}% das despesas estão cobertas por limites."
         ).replace(".", ",")
         res = (
@@ -407,7 +407,7 @@ class FinancialHealthService:
         duplicate_penalty = min(35.0, duplicate_groups / total * 180.0)
         raw = _clamp(categorized_pct - duplicate_penalty)
         reading = (
-            f"{categorized_pct:.1f}% categorizados; "
+            f"{decimal_comma(categorized_pct)}% categorizados; "
             f"{duplicate_groups} grupo(s) potencialmente duplicado(s)."
         ).replace(".", ",")
         res = (
@@ -509,13 +509,13 @@ class FinancialHealthService:
             if coverage_years >= 5.0:
                 savings_raw = 100.0
                 savings_reading = (
-                    f"Sem rendimento ativo registado; cobertura patrimonial de {coverage_years:.1f} anos "
+                    f"Sem rendimento ativo registado; cobertura patrimonial de {decimal_comma(coverage_years)} anos "
                     f"(independência financeira / reforma assegurada)."
                 ).replace(".", ",")
             elif coverage_years >= 1.0:
                 savings_raw = _clamp(coverage_years / 5.0 * 100.0)
                 savings_reading = (
-                    f"Sem rendimento ativo registado; património cobre {coverage_years:.1f} anos "
+                    f"Sem rendimento ativo registado; património cobre {decimal_comma(coverage_years)} anos "
                     f"de despesas ({savings_raw:.0f}/100)."
                 ).replace(".", ",")
             else:
@@ -528,7 +528,7 @@ class FinancialHealthService:
                 + rate_stability * 10.0
             )
             savings_reading = (
-                f"Taxa média {average_rate:.1f}%; poupança positiva em "
+                f"Taxa média {decimal_comma(average_rate)}%; poupança positiva em "
                 f"{positive_ratio * 100:.0f}% dos meses com rendimento."
             ).replace(".", ",")
 
@@ -569,13 +569,13 @@ class FinancialHealthService:
         elif net_worth_value <= 0.0 and total_liabilities > 0:
             debt_reading = (
                 "Passivos igualam ou excedem os ativos (património líquido "
-                f"negativo: {net_worth_value:.2f} €). Prioridade: plano de "
+                f"negativo: {decimal_comma(net_worth_value, 2)} €). Prioridade: plano de "
                 "redução de dívida."
             )
         else:
             debt_reading = (
-                f"Prestações representam {debt_service_ratio:.1f}% do rendimento médio; "
-                f"dívida equivale a {debt_ratio:.1f}% dos ativos."
+                f"Prestações representam {decimal_comma(debt_service_ratio)}% do rendimento médio; "
+                f"dívida equivale a {decimal_comma(debt_ratio)}% dos ativos."
             )
         debt_reading = debt_reading.replace(".", ",")
 

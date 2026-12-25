@@ -144,7 +144,6 @@ def test_holdings_weight_reconciles_with_positive_eur_chart_and_privacy(empty_pr
         two = repo.add_holding("Second position", "ETF", "B", 300, 400)
         zero = repo.add_holding("Zero", "ETF", "B", 0, 0)
         win.goto("carteira")
-        win._finish_page_transition()
         page = win.pages["carteira"]
         page.refresh()
         table = page.table
@@ -179,11 +178,9 @@ def test_holdings_weight_reconciles_with_positive_eur_chart_and_privacy(empty_pr
         win.toggle_privacy()
         assert cell(one, 1).toolTip()
         win.goto("dinamica")
-        win._finish_page_transition()
         win.toggle_privacy()
         assert table.rowCount() == 0
         win.goto("carteira")
-        win._finish_page_transition()
         assert cell(one, 1).text() == "Dados ocultos"
     finally:
         win.pages["carteira"]._monte_carlo_timer.stop()

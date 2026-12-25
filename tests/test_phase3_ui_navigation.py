@@ -5,10 +5,8 @@ from types import SimpleNamespace
 
 import pytest
 from PySide6.QtCore import QCoreApplication, QEvent, QPoint
-from PySide6.QtTest import QTest
 from PySide6.QtWidgets import (
     QApplication,
-    QGraphicsOpacityEffect,
     QScrollArea,
     QStackedWidget,
     QWidget,
@@ -25,7 +23,6 @@ class _Pages(dict):
 
 class _Navigation(SimpleNamespace):
     goto = LiquidFinanceApp.goto
-    _finish_page_transition = LiquidFinanceApp._finish_page_transition
 
 
 @pytest.fixture
@@ -33,8 +30,7 @@ def navigation(monkeypatch):
     import main
 
     app = QApplication.instance() or QApplication([])
-    # Layout callbacks are unrelated to this regression; Qt still advances
-    # the real QPropertyAnimation through its event loop.
+    # Layout callbacks are unrelated to this regression.
     monkeypatch.setattr(main.QTimer, "singleShot", lambda *_args: None)
     stack = QStackedWidget()
     pages = _Pages((key, QWidget()) for key in ("a", "b", "c"))
@@ -56,7 +52,6 @@ def navigation(monkeypatch):
         _update_page_tools=lambda: None,
     )
     yield nav
-    nav._finish_page_transition()
     # Complete this fixture's Qt deletions while its widget tree is still owned.
     QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
     stack.close()
@@ -64,73 +59,14 @@ def navigation(monkeypatch):
     app.processEvents()
 
 
-def test_rapid_navigation_removes_previous_page_opacity(navigation):
-    navigation.goto("b")
-    old_animation = navigation._transition_anim
-    assert navigation.pages["b"].graphicsEffect() is not None
-    navigation.goto("c")
-    assert navigation.pages["b"].graphicsEffect() is None
-    assert old_animation.targetObject() is None
-    current_effect = navigation.pages["c"].graphicsEffect()
-    old_animation.finished.emit()
-    assert navigation.pages["c"].graphicsEffect() is current_effect
-    # A stale completion must never clear the new page's transition.
-    navigation._finish_page_transition(old_animation)
-    assert navigation.pages["c"].graphicsEffect() is current_effect
-    QTest.qWait(250)
-    assert navigation.pages["c"].graphicsEffect() is None
-    assert navigation._transition_anim is None
-    assert navigation._transition_widget is None
-    assert navigation._transition_effect is None
-
-
-def test_repeated_navigation_and_reselect_leave_no_dimmed_pages(navigation):
+def test_pages_are_fully_visible_at_once(navigation):
     for key in ("b", "a", "c", "b", "b", "a"):
         navigation.goto(key)
-        assert all(
-            page.graphicsEffect() is None
-            for name, page in navigation.pages.items()
-            if name != key
-        )
-    QTest.qWait(250)
-    assert all(page.graphicsEffect() is None for page in navigation.pages.values())
+        assert navigation.stack.currentWidget() is navigation.pages[key]
+        assert all(page.graphicsEffect() is None for page in navigation.pages.values())
 
 
-def test_transition_cleanup_tolerates_destroyed_page(navigation):
-    from shiboken6 import delete
-
-    navigation.goto("b")
-    delete(navigation.pages["b"])
-    navigation._finish_page_transition()
-    assert navigation._transition_anim is None
-    assert navigation._transition_widget is None
-    navigation.goto("c")
-    QTest.qWait(250)
-    assert navigation.pages["c"].graphicsEffect() is None
-
-
-def test_transition_cleanup_preserves_an_unrelated_replacement_effect(navigation):
-    navigation.goto("b")
-    page = navigation.pages["b"]
-    replacement = QGraphicsOpacityEffect(page)
-    replacement.setOpacity(1.0)
-    page.setGraphicsEffect(replacement)
-    navigation._finish_page_transition()
-    assert page.graphicsEffect() is replacement
-    page.setGraphicsEffect(None)
-
-
-def test_transition_cleanup_is_idempotent(navigation):
-    navigation.goto("b")
-    navigation._finish_page_transition()
-    navigation._finish_page_transition()
-    assert navigation.pages["b"].graphicsEffect() is None
-    assert navigation._transition_anim is None
-    assert navigation._transition_widget is None
-    assert navigation._transition_effect is None
-
-
-def test_shutdown_releases_transition_even_while_waiting_for_workers(navigation):
+def test_shutdown_waits_for_workers(navigation):
     from PySide6.QtGui import QCloseEvent
 
     navigation.goto("b")
@@ -147,9 +83,6 @@ def test_shutdown_releases_transition_even_while_waiting_for_workers(navigation)
     assert not event.isAccepted()
     assert polls == [True]
     assert navigation.pages["b"].graphicsEffect() is None
-    assert navigation._transition_anim is None
-    assert navigation._transition_widget is None
-    assert navigation._transition_effect is None
 
 
 def test_liquid_sheet_covers_nested_parent_in_global_coordinates():

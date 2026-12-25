@@ -33,6 +33,7 @@ _FINANCIAL_DATE_SQL = "COALESCE(NULLIF(m.payment_date,''),t.date)"
 _VALID_TRANSACTION_AMOUNT_SQL = sql_finite_number("t.amount", non_zero=True)
 _VALID_FINANCIAL_DATE_SQL = sql_iso_date(_FINANCIAL_DATE_SQL)
 _EXTERNAL_FLOW_SQL = sql_external_financial_flow("t.category")
+MAX_MISSED_INCOMES = 1
 
 
 @functools.lru_cache(maxsize=4096)
@@ -186,9 +187,30 @@ class CashflowForecastService:
             day_values = sorted(value.day for value in dates)
             typical_day = day_values[len(day_values) // 2]
             last_date = dates[-1]
-            candidate = add_months(last_date, 1, typical_day)
+            month_step = (
+                max(1, sorted(month_gaps)[len(month_gaps) // 2]) if month_gaps else 1
+            )
+            day_step = self._regular_day_step(dates)
+
+            def following(
+                value: date,
+                months: int = month_step,
+                days: int = day_step,
+                day: int = typical_day,
+            ) -> date:
+                if days:
+                    return value + timedelta(days=days)
+                return add_months(value, months, day)
+
+            candidate = following(last_date)
+            missed = 0
             while candidate <= reference:
-                candidate = add_months(candidate, 1, typical_day)
+                missed += 1
+                candidate = following(candidate)
+            if missed > MAX_MISSED_INCOMES:
+                # One late or missing payment can happen; more than that means
+                # this income stopped and must not hold up the forecast.
+                continue
 
             latest = grouped_rows[-1]
             name = str(
@@ -209,8 +231,20 @@ class CashflowForecastService:
                         "overdue": False,
                     }
                 )
-                candidate = add_months(candidate, 1, typical_day)
+                candidate = following(candidate)
         return events
+
+    @staticmethod
+    def _regular_day_step(dates: list[date]) -> int:
+        """Return 7 or 14 for income that comes every week or fortnight."""
+        gaps = [(right - left).days for left, right in zip(dates, dates[1:])]
+        if len(gaps) < 3:
+            return 0
+        for step in (7, 14):
+            regular = sum(1 for gap in gaps if abs(gap - step) <= 2)
+            if regular >= len(gaps) * 0.75:
+                return step
+        return 0
 
     def _subscription_forecast_events(
         self,
@@ -267,58 +301,35 @@ class CashflowForecastService:
     ) -> list[dict[str, Any]]:
         events: list[dict[str, Any]] = []
         tomorrow = reference + timedelta(days=1)
-        existing_occurrences = {
-            (int(r["scheduled_id"]), str(r["due_date"])[:10])
-            for r in self.repo.q(
-                "SELECT scheduled_id, due_date FROM scheduled_payment_occurrences "
-                "WHERE due_date <= ?",
-                (iso(end_day),),
-            )
-            if r["scheduled_id"] is not None and r["due_date"]
-        }
         for row in self.repo.scheduled_payments():
             if int(row_get(row, "active", 1) or 0) != 1:
                 continue
-            total = max(0, int(row_get(row, "months_total", 1) or 0))
-            index = max(0, int(row_get(row, "months_paid", 0) or 0))
-            for _ in range(240):
-                if total > 0 and index >= total:
-                    break
+            for index in self.payments_service.unpaid_payment_indexes(
+                row,
+                end_day,
+                first=max(0, int(row_get(row, "months_paid", 0) or 0)),
+            ):
                 anchor = self.payments_service.due_date_for_payment(row, index)
                 due = self.payments_service.effective_due_date_for_payment(row, index)
-                if due > end_day:
-                    break
-                scheduled_id = int(row_get(row, "id", 0) or 0)
-                due_iso = iso(due)
-                if not any(
-                    (scheduled_id, value) in existing_occurrences
-                    for value in (due_iso, iso(anchor))
-                ):
-                    overdue = due <= reference
-                    forecast_day = next_business_day(tomorrow) if overdue else due
-                    if forecast_day > end_day:
-                        index += 1
-                        continue
-                    events.append(
-                        {
-                            "date": iso(forecast_day),
-                            "due_date": due_iso,
-                            "anchor_date": iso(anchor),
-                            "name": str(
-                                row_get(row, "name", "Pagamento") or "Pagamento"
-                            ),
-                            "amount": -abs(safe_float(row_get(row, "amount"))),
-                            "source": "scheduled",
-                            "kind": "expense",
-                            "category": str(
-                                row_get(row, "category", "Outros") or "Outros"
-                            ),
-                            "recorded": False,
-                            "overdue": overdue,
-                            "source_id": scheduled_id,
-                        }
-                    )
-                index += 1
+                overdue = due <= reference
+                forecast_day = next_business_day(tomorrow) if overdue else due
+                if forecast_day > end_day:
+                    continue
+                events.append(
+                    {
+                        "date": iso(forecast_day),
+                        "due_date": iso(due),
+                        "anchor_date": iso(anchor),
+                        "name": str(row_get(row, "name", "Pagamento") or "Pagamento"),
+                        "amount": -abs(safe_float(row_get(row, "amount"))),
+                        "source": "scheduled",
+                        "kind": "expense",
+                        "category": str(row_get(row, "category", "Outros") or "Outros"),
+                        "recorded": False,
+                        "overdue": overdue,
+                        "source_id": int(row_get(row, "id", 0) or 0),
+                    }
+                )
         return events
 
     def _recorded_future_events(

@@ -222,8 +222,8 @@ class PanoramaPage(BasePage):
         y = self._selected_year()
         m = self.month.currentIndex() + 1
         s, e, ym = self.repo.month_period(y, m)
-        if ym == date.today().strftime("%Y-%m"):
-            e = min(e, date.today().isoformat())
+        # The whole month, like the history and the reports: a movement already
+        # recorded for the end of this month counts in all of them.
         return s, e, ym, y, m
 
     def _annual_period(self) -> tuple[str, str]:

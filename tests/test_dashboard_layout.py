@@ -320,41 +320,6 @@ def test_dashboard_secondary_metrics_drawer_interactive() -> None:
         win.close()
 
 
-def test_page_header_widget_contract() -> None:
-    from PySide6.QtWidgets import QApplication
-    from ui.components.page_header import PageHeaderWidget
-
-    _ = QApplication.instance() or QApplication([])
-
-    header = PageHeaderWidget(
-        title="Movimentos",
-        subtitle="Registo histórico",
-        show_period_selector=True,
-    )
-    assert header.title_label.text() == "Movimentos"
-    assert header.sub_label.text() == "Registo histórico"
-    assert header.sub_label.objectName() == "Subtle"
-    assert not header.period_container.isHidden()
-
-    clicked = []
-    action_btn = header.add_action_button(
-        "Novo",
-        icon="➕",
-        callback=lambda: clicked.append(True),
-        variant="Primary",
-    )
-    assert action_btn.text() == "➕ Novo"
-    assert action_btn.objectName() == "Primary"
-    action_btn.click()
-    assert clicked == [True]
-
-    header.set_title("Novo Título")
-    assert header.title_label.text() == "Novo Título"
-
-    header.set_subtitle("")
-    assert header.sub_label.isHidden()
-
-
 def test_metric_card_compact_geometry_and_helpers() -> None:
     from PySide6.QtWidgets import QApplication
     from ui.components.cards import MetricCard
@@ -467,5 +432,3 @@ def test_dashboard_coverage_tone_and_goals_empty_state() -> None:
         assert not dash.goals_card.grab().isNull()
     finally:
         win.close()
-
-

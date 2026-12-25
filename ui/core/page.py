@@ -31,6 +31,7 @@ if TYPE_CHECKING:
 try:
     from PySide6.QtCore import QDate, Qt, QTimer
     from PySide6.QtWidgets import (
+        QAbstractItemView,
         QAbstractButton,
         QButtonGroup,
         QComboBox,
@@ -112,6 +113,7 @@ class BasePage(QWidget):
         self.payments_service = app.payments_service
         self.import_service = app.import_service
         self._responsive_grids: list[tuple[QGridLayout, int, int]] = []
+        self._reflowing = False
         self._responsive_reflow_timer = QTimer(self)
         self._responsive_reflow_timer.setSingleShot(True)
         self._responsive_reflow_timer.setInterval(24)
@@ -614,7 +616,9 @@ class BasePage(QWidget):
     def _schedule_responsive_reflow(self) -> None:
         """Coalesce repeated resize requests into one event-loop callback."""
 
-        self._responsive_reflow_timer.start()
+        # A reflow resizes the window content, which asks for another reflow.
+        if not self._reflowing:
+            self._responsive_reflow_timer.start()
 
     def _responsive_column_count(
         self,
@@ -691,6 +695,13 @@ class BasePage(QWidget):
             resolved_min,
             max(0, spacing),
         )
+        if len(positioned) == columns + 1 and columns > 2:
+            # One card alone on a second row wastes the row. Fit it with the
+            # others when they can shrink a little; otherwise use even rows.
+            tight = self._responsive_column_count(
+                resolved_max, int(resolved_min * 0.85), max(0, spacing)
+            )
+            columns = columns + 1 if tight > columns else (columns + 2) // 2
         for _row, _column, widget, _alignment in positioned:
             layout.removeWidget(widget)
         for index, (_row, _column, widget, alignment) in enumerate(positioned):
@@ -700,6 +711,13 @@ class BasePage(QWidget):
         layout.invalidate()
 
     def reflow_responsive_grids(self) -> None:
+        self._reflowing = True
+        try:
+            self._reflow_responsive_grids()
+        finally:
+            self._reflowing = False
+
+    def _reflow_responsive_grids(self) -> None:
         for layout, max_columns, min_column_width in self._responsive_grids:
             self.reflow_responsive_grid(
                 layout,
@@ -724,6 +742,24 @@ class BasePage(QWidget):
 
     def refresh(self) -> None:
         pass
+
+    def enable_with_selection(self, table: QAbstractItemView, *buttons: QPushButton) -> None:
+        """Turn on the buttons that act on a row only while there is one."""
+        hints = {button: button.toolTip() for button in buttons}
+
+        def update(*_args: Any) -> None:
+            if not _is_qt_object_valid(table):
+                return
+            chosen = table.selectionModel().hasSelection()
+            for button, hint in hints.items():
+                if _is_qt_object_valid(button):
+                    button.setEnabled(chosen)
+                    button.setToolTip(hint if chosen else "Seleciona primeiro uma linha")
+
+        table.selectionModel().selectionChanged.connect(update)
+        for signal in (table.model().modelReset, table.model().rowsRemoved):
+            signal.connect(update)
+        update()
 
     def delete_with_undo(self, table: str, entity_id: int, label: str) -> bool:
         """Delete a planning record so that Ctrl+Z can bring it back."""

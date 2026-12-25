@@ -66,7 +66,6 @@ def test_expand_select_similar_sort_edit_and_mask(empty_profile, monkeypatch):
         win.resize(1200, 850)
         win.show()
         win.goto("movimentos")
-        win._finish_page_transition()
         page = win.pages["movimentos"]
         page.period.setCurrentText("Tudo")
         page.refresh()

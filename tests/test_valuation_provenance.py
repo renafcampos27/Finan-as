@@ -66,7 +66,6 @@ def test_portfolio_coverage_uses_eur_and_masks_accessibility_and_totals(empty_pr
         )
         win.repo.add_holding("Domestic", "ETF", "Broker B", 20, 10)
         win.goto("carteira")
-        win._finish_page_transition()
         page = win.pages["carteira"]
         page.refresh()
         label = page.valuation_coverage
@@ -86,7 +85,6 @@ def test_portfolio_coverage_uses_eur_and_masks_accessibility_and_totals(empty_pr
         win.toggle_privacy()
         assert "80,0%" in label.text()
         win.goto("dinamica")
-        win._finish_page_transition()
         win.toggle_privacy()
         assert label.text() == "Avaliações · dados ocultos"
         assert not label.toolTip() and not label.accessibleDescription()

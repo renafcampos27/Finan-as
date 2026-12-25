@@ -15,11 +15,14 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
 )
 
+from ui.core.widgets import ReleasedAfterExec
+from utils.output_security import private_change_label
+
 if TYPE_CHECKING:
     from main import LiquidFinanceApp
 
 
-class ChangeHistoryDialog(QDialog):
+class ChangeHistoryDialog(ReleasedAfterExec, QDialog):
     def __init__(self, app: "LiquidFinanceApp") -> None:
         super().__init__(app)
         self.app = app
@@ -69,7 +72,7 @@ class ChangeHistoryDialog(QDialog):
             state = "🟢 Disponível" if is_available else "↶ Desfeita"
             created = str(row.get("created_at") or "").replace("T", " ")
             item = QListWidgetItem(
-                f"{state}   {row.get('label', 'Alteração')}\n          {created}"
+                f"{state}   {private_change_label(row.get('label', 'Alteração'), self.app.theme.privacy)}\n          {created}"
             )
             item.setToolTip(str(row.get("action_type") or "alteração"))
             item.setSizeHint(QSize(0, 52))

@@ -9,7 +9,7 @@ from PySide6.QtWidgets import QFrame, QHBoxLayout, QPushButton, QWidget
 
 
 class PageToolsBar(QFrame):
-    """Keep top, filters and reset actions reachable while scrolling."""
+    """Keep the top and the filters of the page reachable while scrolling."""
 
     def __init__(
         self,
@@ -17,7 +17,6 @@ class PageToolsBar(QFrame):
         *,
         on_top: Callable[[], None],
         on_filters: Callable[[], None],
-        on_reset: Callable[[], None],
     ) -> None:
         super().__init__(parent)
         self.setObjectName("PageToolsBar")
@@ -33,14 +32,8 @@ class PageToolsBar(QFrame):
             "Abrir e localizar os filtros desta página",
             on_filters,
         )
-        self.reset_button = self._button(
-            "\u21ba Repor",
-            "Repor filtros, zoom e comparações desta página",
-            on_reset,
-        )
         layout.addWidget(self.top_button)
         layout.addWidget(self.filters_button)
-        layout.addWidget(self.reset_button)
         self.hide()
 
     def _button(

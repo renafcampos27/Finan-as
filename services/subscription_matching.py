@@ -84,7 +84,7 @@ def subscription_history_linkage(
         """
     )
     today = reference_date or date.today()
-    year_prefix = str(today.year)
+    year_prefix, until = str(today.year), today.isoformat()
     year_to_date = 0.0
     all_time = 0.0
     linked = probable = unlinked = ambiguous = 0
@@ -108,7 +108,8 @@ def subscription_history_linkage(
         if len(matched_ids) == 1:
             amount = abs(safe_float(row_get(transaction, "amount", 0)))
             all_time += amount
-            if str(row_get(transaction, "financial_date", "")).startswith(year_prefix):
+            paid_on = str(row_get(transaction, "financial_date", ""))
+            if paid_on.startswith(year_prefix) and paid_on[:10] <= until:
                 year_to_date += amount
             linked += 1
             continue

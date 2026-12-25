@@ -27,7 +27,7 @@ from ui.components.charts.utils import (
 )
 from ui.core.theme import Theme
 from ui.components.charts.presentation import format_axis_money
-from utils.helpers import eur, safe_float
+from utils.helpers import decimal_comma, eur, safe_float
 
 
 _MONTHS = (
@@ -577,7 +577,7 @@ class SavingsEfficiencyChart(StableChart):
                     else f"{len(with_income)} meses com receita"
                 )
                 self.setAccessibleDescription(
-                    f"Taxa média de poupança de {average_rate:.1f}% em "
+                    f"Taxa média de poupança de {decimal_comma(average_rate)}% em "
                     f"{income_period_label}; "
                     f"{len(clean)} blocos apresentados."
                 )

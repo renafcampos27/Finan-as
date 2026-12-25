@@ -51,6 +51,51 @@ from utils.helpers import (
 _FTS5_HOSTILE_CHARS = re.compile(r"[\"'\u2018\u2019\u201c\u201d*:^()\[\]{}\\/+~-]")
 
 
+# Portuguese letters with accents, and the plain letter people type instead.
+_ACCENTED = {
+    "a": "áàâãä", "e": "éèêë", "i": "íìîï", "o": "óòôõö", "u": "úùûü", "c": "ç", "n": "ñ",
+}
+_PLAIN_LETTERS = {
+    ord(accented): plain
+    for plain, letters in _ACCENTED.items()
+    for accented in letters + letters.upper()
+}
+
+
+def plain_text(value: object) -> str:
+    """Lower case without Portuguese accents, as ``plain_text_sql`` does."""
+    return str(value or "").translate(_PLAIN_LETTERS).lower()
+
+
+def plain_text_sql(column: str) -> str:
+    expression = f"LOWER(COALESCE({column},''))"
+    # SQLite only lowers ASCII, so each accented letter needs both cases.
+    for accented, plain in _PLAIN_LETTERS.items():
+        expression = f"REPLACE({expression},'{chr(accented)}','{plain}')"
+    return expression
+
+
+def _amount_searched(text: str) -> float | None:
+    """Return the amount when the search is a number such as ``1.234,56``."""
+    number = text.replace("€", "").replace(" ", "").lstrip("+-")
+    if re.fullmatch(r"\d{1,3}(\.\d{3})+(,\d{1,2})?", number):
+        number = number.replace(".", "")
+    if not re.fullmatch(r"\d{1,9}([.,]\d{1,2})?", number):
+        return None
+    return float(number.replace(",", "."))
+
+
+def _date_searched(text: str) -> str:
+    """Return the ISO date when the search is a date such as ``24/12/2026``."""
+    found = re.fullmatch(r"(\d{1,2})[/.-](\d{1,2})[/.-](\d{4})", text.strip())
+    if found is None:
+        return ""
+    try:
+        return date(int(found[3]), int(found[2]), int(found[1])).isoformat()
+    except ValueError:
+        return ""
+
+
 def sanitize_fts5_query(term: object) -> str:
     """Normalize a user search term into a safe FTS5 quoted-phrase query.
 
@@ -313,30 +358,25 @@ class TransactionsRepoMixin:
                 raise
 
     @staticmethod
-    def _append_literal_instr_filter(
-        where: list[str], params: list[Any], literal_search: str
+    def _append_word_filter(
+        where: list[str], params: list[Any], words: list[str]
     ) -> None:
-        """Append the case-insensitive INSTR fallback used by short/raw terms."""
-        fields = (
-            "t.description",
-            "t.category",
-            "t.account",
-            "t.notes",
-            "m.external_reference",
-            "m.tags",
-            "m.merchant",
-            "m.subcategory",
-            "m.payment_method",
-        )
-        where.append(
-            "("
-            + " OR ".join(
-                f"INSTR(LOWER(COALESCE({field},'')), LOWER(?)) > 0"
-                for field in fields
+        """Every word must appear, with or without its accents."""
+        conditions: list[str] = []
+        for word in words:
+            plain = plain_text(word)
+            # The pattern accepts any letter where an accent could be. It is
+            # quick and leaves few rows for the exact comparison after it.
+            pattern = "%" + re.sub(r"[aeioucn%]", "_", plain) + "%"
+            conditions.append(
+                f"(search_text LIKE ? AND INSTR({plain_text_sql('search_text')},?)>0)"
             )
+            params.extend((pattern, plain))
+        where.append(
+            "t.id IN (SELECT rowid FROM transaction_search_fts WHERE "
+            + " AND ".join(conditions)
             + ")"
         )
-        params.extend([literal_search] * len(fields))
 
     def _transaction_filter_parts(
         self,
@@ -363,20 +403,21 @@ class TransactionsRepoMixin:
             params.append(end[:10])
         literal_search = str(search or "").strip()
         if literal_search:
-            # BUG-AUD-C123: user terms go through the FTS5 sanitizer first so
-            # quotes/punctuation can never change MATCH semantics.  When the
-            # sanitizer yields tokens the FTS path runs; a too-short term (the
-            # trigram tokenizer cannot index it) degrades to the literal INSTR
-            # fallback which stays correct for one- and two-character searches.
-            fts_query = sanitize_fts5_query(literal_search)
-            if fts_query:
-                where.append(
-                    "t.id IN (SELECT rowid FROM transaction_search_fts "
-                    "WHERE transaction_search_fts MATCH ?)"
-                )
-                params.append(fts_query)
-            else:
-                self._append_literal_instr_filter(where, params, literal_search)
+            # The indexed text is compared without accents, which MATCH cannot
+            # do. Every word is a parameter, so punctuation has no meaning.
+            text_where: list[str] = []
+            words = sanitize_fts5_query(literal_search).replace('"', "").replace("*", "").split()
+            # One or two letters are searched as typed, in the same place.
+            self._append_word_filter(text_where, params, words or literal_search.split())
+            amount = _amount_searched(literal_search)
+            if amount is not None:
+                text_where.append("ABS(ABS(t.amount)-?)<0.005")
+                params.append(amount)
+            day = _date_searched(literal_search)
+            if day:
+                text_where.append(f"? IN (t.date, {date_col})")
+                params.append(day)
+            where.append("(" + " OR ".join(text_where) + ")")
         if category and category != "Todas":
             where.append("t.category=?")
             params.append(category)

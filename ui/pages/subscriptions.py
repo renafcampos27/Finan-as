@@ -41,6 +41,7 @@ from ui.core.smart_table import SmartTableWidgetItem as QTableWidgetItem
 from ui.dialogs import SubscriptionDialog
 from services.subscription_matching import subscription_history_linkage
 from utils.helpers import (
+    decimal_comma,
     APP_TITLE,
     BLUE,
     GREEN,
@@ -96,6 +97,7 @@ class SubscriptionsPage(BasePage):
         self.search_input = QLineEdit()
         self.search_input.setPlaceholderText("🔍 Pesquisar subscrição...")
         self.search_input.setClearButtonEnabled(True)
+        self.search_input.setMinimumWidth(190)
         self.search_input.setMaximumWidth(260)
         self.search_input.textChanged.connect(self.refresh)
 
@@ -118,9 +120,11 @@ class SubscriptionsPage(BasePage):
             "Gera imediatamente um movimento na lista de transações com a data de hoje"
         )
         self.pay_now_btn.setObjectName("Secondary")
-        top.addWidget(self.active_only)
-        top.addWidget(self.search_input)
-        top.addWidget(self.detect_btn)
+        tools = QHBoxLayout()
+        tools.addWidget(self.search_input)
+        tools.addWidget(self.active_only)
+        tools.addStretch()
+        tools.addWidget(self.detect_btn)
         top.addStretch()
         top.addWidget(self.pay_now_btn)
         top.addWidget(self.edit_btn)
@@ -165,6 +169,7 @@ class SubscriptionsPage(BasePage):
         self.status_label.setObjectName("Subtle")
         self.status_label.setWordWrap(True)
         self.list_card.v.addWidget(self.status_label)
+        self.body.addLayout(tools)
         self.body.addLayout(top)
         radar_row = QHBoxLayout()
         self.radar_btn = QPushButton("Radar de aumentos")
@@ -184,6 +189,9 @@ class SubscriptionsPage(BasePage):
         self.delete_btn.clicked.connect(self.delete_selected)
         self.toggle_btn.clicked.connect(self.toggle_selected)
         self.pay_now_btn.clicked.connect(self.pay_now_selected)
+        self.enable_with_selection(
+            self.table, self.edit_btn, self.delete_btn, self.toggle_btn, self.pay_now_btn
+        )
         self.table.itemDoubleClicked.connect(lambda *_: self.edit_selected())
         self.refresh()
 
@@ -215,7 +223,7 @@ class SubscriptionsPage(BasePage):
             total_effort = monthly / income * 100
             monthly_color = _effort_color(total_effort) or PURPLE
             monthly_value += (
-                f" <span style='color: {monthly_color};'>({total_effort:.1f}%)</span>"
+                f" <span style='color: {monthly_color};'>({decimal_comma(total_effort)}%)</span>"
             )
         metrics = [
             ("Custo mensal", monthly_value, "estimado", monthly_color, "◔"),
@@ -291,7 +299,7 @@ class SubscriptionsPage(BasePage):
         for row_index, row in enumerate(rows):
             monthly_amount = _monthly_subscription_amount(row)
             effort_value = monthly_amount / income * 100 if income > 0 else None
-            effort_text = f"{effort_value:.1f}%" if effort_value is not None else "—"
+            effort_text = f"{decimal_comma(effort_value)}%" if effort_value is not None else "—"
             effort_color = (
                 _effort_color(effort_value) if effort_value is not None else None
             )
@@ -486,12 +494,17 @@ class SubscriptionsPage(BasePage):
         subscription = self.repo.subscription_by_id(subscription_id)
         if not subscription:
             return
+        next_due = self.payments_service.next_due_after_payment(
+            subscription,
+            date.today(),
+        )
         reply = QMessageBox.question(
             self,
             APP_TITLE,
             (
                 f"Criar movimento de pagamento para '{subscription['name']}' "
-                "agora com a data de hoje?"
+                "agora com a data de hoje?\n\n"
+                f"A próxima renovação passa a ser {next_due:%d/%m/%Y}."
             ),
             QMessageBox.Yes | QMessageBox.No,
             QMessageBox.No,
@@ -506,10 +519,6 @@ class SubscriptionsPage(BasePage):
                 "Esta subscrição já tem um pagamento registado hoje.",
             )
             return
-        next_due = self.payments_service.advance_subscription_due(
-            subscription,
-            date.today(),
-        )
         try:
             created_ids = self.app.change_journal_service.run_with_created_transactions(
                 lambda: [

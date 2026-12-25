@@ -14,7 +14,6 @@ def test_concentration_reconciles_with_holdings_and_keeps_chart_selection(empty_
         window.auto_backup_timer.stop()
         window.subscription_reminder_timer.stop()
         window.goto("carteira")
-        window._finish_page_transition()
         page = window.pages["carteira"]
         page.refresh()
         assert page.portfolio_concentration.isHidden()

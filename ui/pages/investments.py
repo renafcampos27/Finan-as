@@ -85,6 +85,8 @@ from services.investment_performance import (
 from services.investment_projection import build_financial_independence_outlook
 from services.valuation_provenance import valuation_coverage
 from utils.helpers import (
+    decimal_comma,
+    format_eur_number,
     APP_TITLE,
     BLUE,
     GREEN,
@@ -887,6 +889,12 @@ class PortfolioPage(BasePage):
         self.add_liability_btn.clicked.connect(self.add_liability)
         self.edit_liability_btn.clicked.connect(self.edit_liability)
         self.delete_liability_btn.clicked.connect(self.delete_liability)
+        self.enable_with_selection(
+            self.table, self.edit_btn, self.close_position_btn, self.delete_btn
+        )
+        self.enable_with_selection(
+            self.liability_table, self.edit_liability_btn, self.delete_liability_btn
+        )
         self.open_debt_optimizer_btn.clicked.connect(
             lambda _checked=False: self._set_portfolio_section("debt")
         )
@@ -1370,28 +1378,42 @@ class PortfolioPage(BasePage):
                 "para simular o calendário de liquidação Avalanche vs. Bola de Neve."
             )
         else:
-            months_saved = int(comp["months_saved_vs_baseline"])
-            int_saved = safe_float(comp["interest_saved_vs_baseline"])
             int_vs_sn = safe_float(comp["interest_saved_vs_snowball"])
+            savings_known = comp["interest_saved_vs_baseline"] is not None
+            int_saved = safe_float(comp["interest_saved_vs_baseline"])
+            if not comp["plan_pays_off"]:
+                free_value = "Nunca"
+                free_note = "o que pagas não cobre os juros; aumenta o reforço"
+            else:
+                free_value = f"{av.months_to_free} meses"
+                free_note = f"previsão {av.payoff_date[:7]}" + (
+                    f" · poupa {int(comp['months_saved_vs_baseline'])}m vs. mínimo"
+                    if savings_known
+                    else ""
+                )
             cards = (
                 (
                     "Livre de dívidas (Avalanche)",
-                    f"{av.months_to_free} meses",
-                    f"previsão {av.payoff_date[:7]} · poupa {months_saved}m vs. mínimo",
-                    GREEN,
+                    free_value,
+                    free_note,
+                    GREEN if comp["plan_pays_off"] else ORANGE,
                     "🏁",
                 ),
                 (
                     "Juros poupados vs. mínimo",
-                    eur(int_saved, privacy),
-                    f"vs. Bola de Neve: {eur(int_vs_sn, privacy)}",
+                    eur(int_saved, privacy) if savings_known else "—",
+                    f"vs. Bola de Neve: {eur(int_vs_sn, privacy)}"
+                    if savings_known
+                    else "só com o mínimo, a dívida nunca acaba",
                     GREEN if int_saved > 0 else BLUE,
                     "💰",
                 ),
                 (
                     "Juros totais (Avalanche)",
-                    eur(av.total_interest_paid, privacy),
-                    f"Bola de Neve: {eur(sn.total_interest_paid, privacy)}",
+                    eur(av.total_interest_paid, privacy) if comp["plan_pays_off"] else "—",
+                    f"Bola de Neve: {eur(sn.total_interest_paid, privacy)}"
+                    if comp["plan_pays_off"]
+                    else "sem fim previsto",
                     ORANGE,
                     "📊",
                 ),
@@ -1444,11 +1466,11 @@ class PortfolioPage(BasePage):
         self._mortgage_shock = res
         privacy = bool(getattr(self.app.theme, "privacy", False))
         self.ch_summary_lbl.setText(
-            f"<b>Prestação atual (TAN {res['base_tan_pct']:.2f}%):</b> {eur(res['base_monthly_payment'], privacy)}/mês  ·  "
+            f"<b>Prestação atual (TAN {decimal_comma(res['base_tan_pct'], 2)}%):</b> {eur(res['base_monthly_payment'], privacy)}/mês  ·  "
             f"<b>Após amortizar {eur(res['early_amortization_eur'], privacy)}:</b> "
             f"{eur(res['monthly_payment_after_amort'], privacy)}/mês "
             f"(−{eur(res['monthly_relief_eur'], privacy)}/mês)<br>"
-            f"<b>Comissão DL 74-A/2017 ({res['early_amortization_fee_pct']:.1f}%):</b> "
+            f"<b>Comissão DL 74-A/2017 ({decimal_comma(res['early_amortization_fee_pct'])}%):</b> "
             f"{eur(res['early_amortization_fee_eur'], privacy)}  ·  "
             f"<b>Poupança líquida de juros:</b> <span style='color:{GREEN}; font-weight:700;'>"
             f"{eur(res['net_interest_saved_eur'], privacy)}</span>."
@@ -2430,9 +2452,9 @@ class PortfolioPage(BasePage):
                     if curr != "EUR":
                         val_str = (
                             "••••" if self.app.theme.privacy
-                            else f"{safe_float(r['value']):,.2f}"
+                            else f"{format_eur_number(safe_float(r['value']))}"
                         )
-                        fx = "••••" if self.app.theme.privacy else f"{rate:.4f}"
+                        fx = "••••" if self.app.theme.privacy else f"{decimal_comma(rate, 4)}"
                         tooltip += f"\n{val_str} {curr} (câmbio: {fx})"
                     item.setToolTip(tooltip)
                     item.setData(Qt.ItemDataRole.AccessibleDescriptionRole, tooltip)
@@ -3091,12 +3113,18 @@ class PortfolioPage(BasePage):
                 else "esta dívida"
             )
             if (
-                QMessageBox.question(self, APP_TITLE, f"Eliminar a dívida {name}?")
+                QMessageBox.question(
+                    self,
+                    APP_TITLE,
+                    f"Eliminar a dívida {name}?\n\nEsta ação pode ser desfeita com Ctrl+Z.",
+                )
                 != QMessageBox.Yes
             ):
                 return
-            self.repo.delete_liability(liability_id)
-            self.app.notify_data_changed("Dívida eliminada.")
+            if self.delete_with_undo(
+                "liabilities", liability_id, f"Eliminar dívida · {name}"
+            ):
+                self.app.notify_data_changed("Dívida eliminada.")
         except Exception as exc:
             log_exception("PortfolioPage.delete_liability", exc)
             QMessageBox.critical(

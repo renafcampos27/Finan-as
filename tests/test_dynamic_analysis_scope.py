@@ -11,7 +11,7 @@ from database.engine import FinanceDB
 from database.repo import Repo
 from database.repo.analysis_scope import AnalysisScope
 from main import LiquidFinanceApp
-from services.export_documents import build_movements_pdf_html
+from services.export_documents import movement_report_lines
 from ui.chart_detail_support import open_movements_view
 
 
@@ -150,7 +150,6 @@ def test_ui_scope_preview_list_export_and_clear(empty_profile, tmp_path, monkeyp
         win.subscription_reminder_timer.stop()
         tx, other, refund = seed(win.repo)
         win.goto("dinamica")
-        win._finish_page_transition()
         page = win.pages["dinamica"]
         page.start.setDate(QDate(2026, 1, 15))
         page.end.setDate(QDate(2026, 1, 31))
@@ -192,8 +191,8 @@ def test_ui_scope_preview_list_export_and_clear(empty_profile, tmp_path, monkeyp
         assert mov._active_scope().kind == "Saldo"
         assert dict((k, v) for k, v, _ in page.chart.items)["Saúde"] == -30
         assert "original" in preview["rows"][0]["subtitle"]
-        assert "2026-01-30" in build_movements_pdf_html(mov.rows())
-        assert "100 €" not in build_movements_pdf_html(mov.rows(), privacy=True)
+        assert "2026-01-30" in str(movement_report_lines(mov.rows()))
+        assert "100 €" not in str(movement_report_lines(mov.rows(), privacy=True))
         path = tmp_path / "filtered.csv"
         monkeypatch.setattr(QFileDialog, "getSaveFileName", lambda *a: (str(path), ""))
         monkeypatch.setattr(QMessageBox, "information", lambda *a: None)
@@ -204,7 +203,7 @@ def test_ui_scope_preview_list_export_and_clear(empty_profile, tmp_path, monkeyp
                 return list(csv.DictReader(file, delimiter=";"))
 
         (row,) = exported()
-        assert float(row["valor"]) == -30 and float(row["valor_original"]) == -100
+        assert (row["valor"], row["valor_original"]) == ("-30,00", "-100,00")
         assert row["data_analise"] == "2026-01-30"
         win.theme.privacy = True
         mov.update_export_privacy_labels()

@@ -642,6 +642,11 @@
         }
         QPushButton#Danger { background: rgba(@negative_rgb@,0.14); color: @danger_on_tint@; }
         QPushButton#Danger:hover { background: rgba(@negative_rgb@,0.24); border-color: rgba(@negative_rgb@,0.40); }
+        QPushButton#Secondary:disabled, QPushButton#CardAction:disabled, QPushButton#Danger:disabled {
+            color: @muted@;
+            background: rgba(148,163,184,0.12);
+            border-color: rgba(148,163,184,0.18);
+        }
         QPushButton#Nav {
             text-align: left;
             padding: 7px 6px;

@@ -16,7 +16,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, Optional
 
 from utils.qt_runtime import configure_qt_runtime
-from utils.output_security import privacy_export_row
+from utils.output_security import csv_decimal_row, privacy_export_row
 
 configure_qt_runtime()
 
@@ -59,6 +59,7 @@ from ui.dialogs import (
 )
 from utils.app_logging import log_exception
 from utils.config import parse_date
+from utils.helpers import decimal_comma, parse_flexible_date
 from utils.helpers import (
     APP_TITLE,
     BLUE,
@@ -592,7 +593,7 @@ class BudgetsPage(BasePage):
             pb.setRange(0, 100)
             util = safe_float(r.get("utilisation", 0))
             pb.setValue(min(100, int(util)))
-            pb.setFormat(f"{util:.1f}%")
+            pb.setFormat(f"{decimal_comma(util)}%")
             pb.setTextVisible(True)
             status = str(r.get("forecast_status") or "")
             color = (
@@ -787,6 +788,8 @@ class BudgetsPage(BasePage):
         d = BudgetEditDialog(category, current, self.app)
         if d.exec() == QDialog.Accepted:
             data = d.get_data()
+            if abs(data["budget"] - safe_float(current)) < 0.005:
+                return  # Saving the same value must not pin it to this month.
             self.repo.set_category_budget(category, data["budget"], month_key)
             self.app.notify_data_changed("Orçamento atualizado.")
 
@@ -817,7 +820,7 @@ class BudgetsPage(BasePage):
                 )
                 for r in rows:
                     w.writerow(
-                        privacy_export_row(
+                        csv_decimal_row(privacy_export_row(
                             [
                                 r.get("category"),
                                 r.get("spent"),
@@ -839,7 +842,7 @@ class BudgetsPage(BasePage):
                                 "status",
                             ],
                             self.app.theme.privacy,
-                        )
+                        ))
                     )
             QMessageBox.information(self, APP_TITLE, f"Exportado para:\n{path}")
         except Exception as exc:
@@ -920,6 +923,9 @@ class GoalsPage(BasePage):
         self.delete_btn.clicked.connect(self.delete_selected)
         self.deposit_btn.clicked.connect(self.deposit_selected)
         self.withdraw_btn.clicked.connect(self.withdraw_selected)
+        self.enable_with_selection(
+            self.table, self.edit_btn, self.delete_btn, self.deposit_btn, self.withdraw_btn
+        )
         self.table.doubleClicked.connect(self.edit_selected)
         self.refresh()
 
@@ -1115,11 +1121,10 @@ class GoalsPage(BasePage):
         d.target.setValue(safe_float(r["target_amount"]))
         d.saved.setValue(safe_float(r["saved_amount"]))
         d.monthly.setValue(safe_float(r["monthly_contribution"]))
-        try:
-            dd = parse_date(r["deadline"])
-            d.deadline.setDate(to_qdate(dd))
-        except Exception as _exc:
-            log_exception(f"{type(self).__name__} failed to parse goal deadline", _exc)
+        deadline = parse_flexible_date(r["deadline"])
+        if deadline is not None:
+            d.deadline.setDate(to_qdate(deadline))
+            d.has_deadline.setChecked(True)
         d.notes.setPlainText(r["notes"] or "")
         type_index = d.goal_type.findData(str(r["goal_type"] or "standard"))
         d.goal_type.setCurrentIndex(max(0, type_index))
@@ -1361,6 +1366,7 @@ class ScheduledPaymentsPage(BasePage):
         self.edit_btn.clicked.connect(self.edit_selected)
         self.launch_btn.clicked.connect(self.launch_due)
         self.delete_btn.clicked.connect(self.delete_selected)
+        self.enable_with_selection(self.table, self.edit_btn, self.delete_btn)
         self.table.itemDoubleClicked.connect(lambda *_: self.edit_selected())
         self.refresh()
 
@@ -1500,6 +1506,12 @@ class ScheduledPaymentsPage(BasePage):
         pending = int(report.get("remaining_due", 0) or 0)
         invalid = int(report.get("invalid_payments", 0) or 0)
         details = [f"Foram criados {n} movimento(s) em falta."]
+        recognised = int(report.get("recognised", 0) or 0)
+        if recognised:
+            details.append(
+                f"{recognised} pagamento(s) já estavam nos teus movimentos e "
+                "foram associados, sem criar repetidos."
+            )
         if pending:
             details.append(
                 f"Ficaram {pending} pagamento(s) vencido(s) por rever. "
@@ -1531,6 +1543,8 @@ class MonthlyGoalsPage(BasePage):
         self.month.setCurrentIndex(date.today().month - 1)
         self.add_btn = QPushButton("+ Nova meta")
         self.add_btn.setObjectName("CardAction")
+        self.edit_btn = QPushButton("Editar")
+        self.edit_btn.setObjectName("Secondary")
         self.del_btn = QPushButton("Eliminar")
         self.del_btn.setObjectName("Danger")
         top.addWidget(QLabel("Ano"))
@@ -1539,6 +1553,7 @@ class MonthlyGoalsPage(BasePage):
         top.addWidget(self.month)
         top.addStretch()
         top.addWidget(self.add_btn)
+        top.addWidget(self.edit_btn)
         top.addWidget(self.del_btn)
         self.table = QTableWidget(0, 7)
         self.table.setProperty("columnPersistenceId", "monthly_goals.list")
@@ -1557,7 +1572,10 @@ class MonthlyGoalsPage(BasePage):
         self.body.addLayout(top)
         self.body.addWidget(card)
         self.add_btn.clicked.connect(self.add_goal)
+        self.edit_btn.clicked.connect(self.edit_goal)
+        self.table.itemDoubleClicked.connect(lambda *_: self.edit_goal())
         self.del_btn.clicked.connect(self.delete_goal)
+        self.enable_with_selection(self.table, self.edit_btn, self.del_btn)
         self.year.currentIndexChanged.connect(self.refresh)
         self.month.currentIndexChanged.connect(self.refresh)
         self.refresh()
@@ -1607,6 +1625,39 @@ class MonthlyGoalsPage(BasePage):
                 QMessageBox.critical(
                     self, APP_TITLE, f"Erro ao guardar a meta mensal: {exc}"
                 )
+
+    def edit_goal(self) -> None:
+        item = self.table.item(self.table.currentRow(), 0)
+        goal = next(
+            (
+                row for row in self.repo.monthly_goals(self.ym())
+                if item is not None and str(row["id"]) == item.text().strip()
+            ),
+            None,
+        )
+        if goal is None:
+            QMessageBox.information(self, APP_TITLE, "Seleciona uma meta mensal.")
+            return
+        d = MonthlyGoalDialog(self.repo, self.ym(), self, goal)
+        if d.exec() != QDialog.Accepted:
+            return
+        data = d.get_data()
+        try:
+            self.repo.update_monthly_goal(
+                int(goal["id"]),
+                data["name"],
+                data["goal_type"],
+                data["category"],
+                data["target"],
+                data["notes"],
+            )
+        except Exception as exc:
+            log_exception("MonthlyGoalsPage.edit_goal", exc)
+            QMessageBox.critical(
+                self, APP_TITLE, f"Erro ao guardar a meta mensal: {exc}"
+            )
+            return
+        self.app.notify_data_changed("Meta mensal atualizada.")
 
     def delete_goal(self):
         row = self.table.currentRow()

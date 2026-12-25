@@ -213,7 +213,7 @@ def test_savings_efficiency_average_ignores_blocks_without_income() -> None:
     )
 
     assert app is not None
-    assert "50.0%" in chart.accessibleDescription()
+    assert "50,0%" in chart.accessibleDescription()
     assert "1 mês com receita" in chart.accessibleDescription()
     assert "2 blocos apresentados" in chart.accessibleDescription()
     chart.close()

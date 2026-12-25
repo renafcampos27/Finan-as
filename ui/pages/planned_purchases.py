@@ -63,7 +63,12 @@ class PlanningPage(BasePage):
         self.edit_btn = QPushButton("Editar")
         self.delete_btn = QPushButton("Eliminar")
         self.delete_btn.setObjectName("Danger")
+        self.bought_btn = QPushButton("✓ Já comprei")
+        self.bought_btn.setToolTip(
+            "Regista a despesa com o valor real e retira a compra desta lista."
+        )
         top.addStretch()
+        top.addWidget(self.bought_btn)
         top.addWidget(self.delete_btn)
         top.addWidget(self.edit_btn)
         top.addWidget(self.add_btn)
@@ -92,7 +97,11 @@ class PlanningPage(BasePage):
         self.body.addWidget(self.scenarios)
         self.add_btn.clicked.connect(self.add_purchase)
         self.edit_btn.clicked.connect(self.edit_selected)
+        self.bought_btn.clicked.connect(self.mark_as_bought)
         self.delete_btn.clicked.connect(self.delete_selected)
+        self.enable_with_selection(
+            self.table, self.bought_btn, self.edit_btn, self.delete_btn
+        )
         self.table.itemDoubleClicked.connect(lambda *_: self.edit_selected())
         self.refresh()
 
@@ -274,6 +283,25 @@ class PlanningPage(BasePage):
         )
         self.app.notify_data_changed("Compra planeada atualizada.")
         self._select_id(purchase_id)
+
+    def mark_as_bought(self) -> None:
+        """Record the expense, then take the purchase out of the plan."""
+        purchase_id = self.selected_id()
+        row = next(
+            (item for item in self.repo.planned_purchases() if item["id"] == purchase_id),
+            None,
+        )
+        if row is None:
+            QMessageBox.information(self, APP_TITLE, "Seleciona uma compra planeada.")
+            return
+        name = str(row["name"] or "Compra")
+        created = self.app.quick_add(
+            description=name, amount=safe_float(row["target_amount"])
+        )
+        if created and self.delete_with_undo(
+            "planned_purchases", purchase_id, f"Compra feita · {name}"
+        ):
+            self.app.notify_data_changed("Compra registada e retirada da lista.")
 
     def delete_selected(self) -> None:
         purchase_id = self.selected_id()

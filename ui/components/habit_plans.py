@@ -28,6 +28,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from ui.core.widgets import ReleasedAfterExec
 from services.habit_plans import SCENARIO_LABELS, build_habit_plan_tracking
 from ui.components.cards import GlassCard
 from ui.components.charts.habit_plan import HabitPlanTrackingChart
@@ -54,7 +55,7 @@ def _set_tone(widget: QWidget, tone: str) -> None:
     widget.update()
 
 
-class HabitPlanDialog(QDialog):
+class HabitPlanDialog(ReleasedAfterExec, QDialog):
     """Small, non-technical confirmation dialog for a plan snapshot."""
 
     def __init__(

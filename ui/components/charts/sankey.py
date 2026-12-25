@@ -21,7 +21,7 @@ from ui.components.charts.utils import (
     compact_value_items,
 )
 from ui.core.theme import Theme
-from utils.helpers import eur, safe_float
+from utils.helpers import decimal_comma, eur, safe_float
 
 RED = "#FF3B30"
 GREEN = "#34C759"
@@ -297,7 +297,7 @@ class SankeyChart(StableChart):
             )
 
             pct_x = int(right_x + 25 + avail_label_w + 4)
-            pct_str = "•••%" if getattr(theme, "privacy", False) else f"{pct:.1f}%"
+            pct_str = "•••%" if getattr(theme, "privacy", False) else f"{decimal_comma(pct)}%"
             painter.setFont(QFont("Segoe UI", 8))
             painter.setPen(_chart_muted(theme))
             painter.drawText(

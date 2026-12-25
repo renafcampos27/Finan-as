@@ -12,7 +12,7 @@ from datetime import date
 from typing import Any, Iterable
 
 from utils.helpers import row_get
-from utils.output_security import spreadsheet_safe_row
+from utils.output_security import csv_decimal_row, spreadsheet_safe_row
 
 
 DISPOSAL_PREFIX = "investment_disposal:v1:"
@@ -253,7 +253,7 @@ def realized_report_csv(report: dict[str, Any], *, privacy: bool = False) -> str
     writer = csv.writer(stream, delimiter=";")
     writer.writerow([report["limitation"]])
     writer.writerow(REPORT_COLUMNS)
-    writer.writerows(spreadsheet_safe_row(row) for row in rows)
+    writer.writerows(csv_decimal_row(spreadsheet_safe_row(row), exact=True) for row in rows)
     return stream.getvalue()
 
 

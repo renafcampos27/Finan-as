@@ -19,6 +19,7 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
     QWidget,
 )
+from ui.core.widgets import ReleasedAfterExec
 from ui.core.smart_table import SmartTableWidgetItem as QTableWidgetItem
 
 from services.habit_personalization import normalise_habit_audit_rules
@@ -30,7 +31,7 @@ def _fold(value: Any) -> str:
     return " ".join("".join(ch for ch in text if not unicodedata.combining(ch)).split())
 
 
-class HabitAuditDialog(QDialog):
+class HabitAuditDialog(ReleasedAfterExec, QDialog):
     ROLE_ID = Qt.UserRole
     ROLE_BUILT_IN = Qt.UserRole + 1
     ROLE_SEARCH = Qt.UserRole + 2

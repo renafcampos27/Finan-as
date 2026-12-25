@@ -180,20 +180,15 @@ def test_sec_exp04_render_html_to_pdf_and_async_exporter(qapp: QApplication, tmp
         {"date": "2026-03-02", "description": "Salário", "category": "Rendimento", "account": "Ordem", "amount": 2000.0},
     ]
     out_mov = tmp_path / "movements_out.pdf"
-    with patch("PySide6.QtPrintSupport.QPrinter"):
-        with patch("PySide6.QtGui.QTextDocument.print_") as mock_print:
-            res_mov = export_movements_to_pdf_file(rows, str(out_mov), privacy=False)
-            assert Path(res_mov) == out_mov.resolve()
-            mock_print.assert_called_once()
+    res_mov = export_movements_to_pdf_file(rows, str(out_mov), privacy=False)
+    assert Path(res_mov) == out_mov.resolve()
+    assert out_mov.read_bytes().startswith(b"%PDF")
 
     # Test AsyncPdfExporter callable
     async_pdf = tmp_path / "async_out.pdf"
     op = AsyncPdfExporter(rows, str(async_pdf), privacy=True)
-    with patch("PySide6.QtPrintSupport.QPrinter"):
-        with patch("PySide6.QtGui.QTextDocument.print_") as mock_print:
-            async_res = op()
-            assert Path(async_res) == async_pdf.resolve()
-            mock_print.assert_called_once()
+    assert Path(op()) == async_pdf.resolve()
+    assert async_pdf.read_bytes().startswith(b"%PDF")
 
 
 def test_sec_exp04_movements_page_async_export(qapp: QApplication, tmp_path: Path) -> None:

@@ -137,12 +137,13 @@ def test_aud31_movements_export_pdf_handles_print_error(qapp, tmp_path):
     page.rows = MagicMock(return_value=[])
 
     with patch("PySide6.QtWidgets.QFileDialog.getSaveFileName", return_value=(str(pdf_file), "PDF (*.pdf)")):
-        with patch("PySide6.QtPrintSupport.QPrinter"):
-            with patch("PySide6.QtGui.QTextDocument.print_", side_effect=OSError("Disk write failed")):
-                with patch("PySide6.QtWidgets.QMessageBox.critical") as mock_critical:
-                    page.export_pdf()
-                    mock_critical.assert_called_once()
-                    assert "Erro ao exportar PDF" in mock_critical.call_args[0][2]
+        with patch(
+            "services.export_documents._paint_movements", side_effect=OSError("Disk write failed")
+        ):
+            with patch("PySide6.QtWidgets.QMessageBox.critical") as mock_critical:
+                page.export_pdf()
+                mock_critical.assert_called_once()
+                assert "Erro ao exportar PDF" in mock_critical.call_args[0][2]
 
 
 def test_aud31_pdf_reports_export_pdf_ready_handles_error(qapp, tmp_path):

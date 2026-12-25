@@ -27,7 +27,7 @@ from ui.chart_detail_support import (
 )
 from ui.core import BasePage, clear_layout_recursive, prepare_date_edit
 from ui.core.smart_table import SmartTableWidgetItem as QTableWidgetItem
-from utils.output_security import privacy_export_row
+from utils.output_security import csv_decimal_row, privacy_export_row
 from utils.app_logging import log_exception
 from utils.helpers import (
     APP_TITLE,
@@ -304,12 +304,12 @@ class DynamicAnalysisPage(BasePage):
                 )
                 for r in rows:
                     writer.writerow(
-                        privacy_export_row(
+                        csv_decimal_row(privacy_export_row(
                             [r["label"], r["total"], r["movements"]],
                             [group_field, "total", "count"],
                             self.app.theme.privacy,
                             mask_categories=self.app.theme.privacy,
-                        )
+                        ))
                     )
             QMessageBox.information(self, APP_TITLE, f"Exportado para:\n{path}")
         except Exception as exc:

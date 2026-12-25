@@ -202,6 +202,7 @@ class BackupService:
         self.configuration_directory = Path(resolved_paths.configuration)
         self.default_backup_directory = Path(resolved_paths.backups)
         self.primary_directory_error = ""
+        self.restored_protections: tuple[str, ...] = ()
         stored_preferences = self._read_preferences_path(self.preferences_file)
         configured_primary = str(
             stored_preferences.get("primary_backup_directory") or ""
@@ -843,6 +844,17 @@ class BackupService:
             "Nenhuma das palavras-passe guardadas consegue abrir este backup."
         ) from last_error
 
+    def _is_current_credential(self, secret: str) -> bool:
+        from services.startup_security import StartupSecurityService
+
+        try:
+            StartupSecurityService(
+                database_file=Path(self.database_file)
+            ).verify_credential_matches(secret)
+        except Exception:
+            return False
+        return True
+
     def _decrypt_lgbk2_with_fallbacks(
         self,
         source: Path,
@@ -875,6 +887,18 @@ class BackupService:
                     source,
                     target,
                     credential=candidate.encode("utf-8"),
+                )
+            except ValueError as exc:
+                last_error = exc
+                Path(target).unlink(missing_ok=True)
+        if explicit and session is not None and self._is_current_credential(explicit):
+            # A backup keeps the credential it was made with. The key itself does
+            # not change, so today's credential opens it through the session.
+            try:
+                return codec.decrypt(
+                    source,
+                    target,
+                    session_master_key=session.backup_master_key,
                 )
             except ValueError as exc:
                 last_error = exc
@@ -2029,6 +2053,8 @@ class BackupService:
         source = Path(source)
         if not source.exists():
             raise FileNotFoundError(source)
+        self.restored_protections = ()
+        protections = self._active_protections()
         with self._operation_lock:
             if self._guard().restore_marker.exists():
                 raise DataIntegrityError(
@@ -2094,13 +2120,63 @@ class BackupService:
                             guard.clear_restore_marker()
                             recovery.unlink(missing_ok=True)
                         raise exc
+                    self._keep_protections(protections)
                     return safety
 
-            return self._restore_legacy_backup(
+            safety = self._restore_legacy_backup(
                 source,
                 before_replace=before_replace,
                 password=password,
             )
+            self._keep_protections(protections)
+            return safety
+
+    def _active_protections(self) -> dict[str, Any]:
+        """Backup protections in use now, which a restore must not weaken."""
+        try:
+            current = self.preferences()
+        except Exception as exc:
+            log_exception("Failed to read backup protections before a restore", exc)
+            return {}
+        active: dict[str, Any] = {"backup_keep": int(current.get("backup_keep", 0) or 0)}
+        if current.get("backup_encryption_enabled"):
+            active["backup_encryption_enabled"] = True
+        if current.get("backup_on_close"):
+            active["backup_on_close"] = True
+        if current.get("secondary_backup_enabled"):
+            active["secondary_backup_enabled"] = True
+            active["secondary_backup_directory"] = str(
+                current.get("secondary_backup_directory") or ""
+            )
+        return active
+
+    def _keep_protections(self, protections: dict[str, Any]) -> None:
+        """Put back the protections that an older backup had turned off."""
+        restored = self._read_preferences_file()
+        labels = {
+            "backup_encryption_enabled": "cifragem",
+            "secondary_backup_enabled": "segunda cópia",
+            "backup_on_close": "backup ao fechar",
+        }
+        lost = [
+            key for key in labels
+            if protections.get(key) and not self._preference_bool(restored.get(key))
+        ]
+        if not lost:
+            return
+        try:
+            changes = {key: True for key in lost}
+            if "secondary_backup_enabled" in lost:
+                changes["secondary_backup_directory"] = protections[
+                    "secondary_backup_directory"
+                ]
+            if protections.get("backup_keep", 0) > int(restored.get("backup_keep", 0) or 0):
+                changes["backup_keep"] = protections["backup_keep"]
+            self._update_backup_metadata(**changes)
+        except Exception as exc:
+            log_exception("Failed to keep backup protections after a restore", exc)
+            return
+        self.restored_protections = tuple(labels[key] for key in lost)
 
     def _restore_legacy_backup(
         self,
@@ -2588,6 +2664,18 @@ class BackupService:
             last_verified_backup_encrypted=self.is_encrypted_backup(path),
         )
 
+    def _own_secondary_files(self, folder: Path) -> set[str]:
+        """Copies in the second folder that this profile made.
+
+        Two computers can share that folder and use the same kind of names, so
+        retention must not touch a copy that is not known to be ours.
+        """
+        recorded = self._read_preferences_file().get("secondary_backup_files")
+        if not isinstance(recorded, list):
+            # Copies made before this record: the ones also in the main folder.
+            recorded = [path.name for path in self.backup_directory.glob("financas_backup_*")]
+        return {str(name) for name in recorded if (folder / str(name)).is_file()}
+
     def _mirror_to_secondary(self, source: Path) -> Optional[Path]:
         preferences = self.preferences()
         if not bool(preferences.get("secondary_backup_enabled")):
@@ -2632,6 +2720,9 @@ class BackupService:
                 )
             now = datetime.now().isoformat(timespec="seconds")
             self._update_backup_metadata(
+                secondary_backup_files=sorted(
+                    {*self._own_secondary_files(target_root), target.name}
+                ),
                 last_secondary_backup_file=target.name,
                 last_secondary_backup_sha256=source_hash,
                 last_secondary_backup_at=now,
@@ -3208,9 +3299,13 @@ class BackupService:
                 reverse=True,
             )
 
-        def prune_folder(folder: Path) -> None:
+        def prune_folder(folder: Path, own: Optional[set[str]] = None) -> None:
             for family, patterns in automatic_families.items():
-                for old in family_files(folder, patterns)[keep:]:
+                candidates = [
+                    path for path in family_files(folder, patterns)
+                    if own is None or path.name in own
+                ]
+                for old in candidates[keep:]:
                     try:
                         old.unlink()
                     except OSError as exc:
@@ -3232,7 +3327,7 @@ class BackupService:
                 )
                 assert secondary is not None
                 if secondary.is_dir():
-                    prune_folder(secondary)
+                    prune_folder(secondary, self._own_secondary_files(secondary))
             except Exception as exc:
                 log_warning(
                     "Não foi possível aplicar a retenção na segunda localização: %s",

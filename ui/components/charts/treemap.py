@@ -20,7 +20,7 @@ from ui.components.charts.utils import (
     category_color,
 )
 from ui.core.theme import Theme
-from utils.helpers import eur, safe_float
+from utils.helpers import decimal_comma, eur, safe_float
 
 
 class TreemapChart(StableChart):
@@ -211,7 +211,7 @@ class TreemapChart(StableChart):
             impact_text = (
                 "Impacto •••%"
                 if self.theme_provider().privacy
-                else f"Impacto {percentage:.1f}%"
+                else f"Impacto {decimal_comma(percentage)}%"
             )
             painter.drawText(
                 QRectF(inner.left(), inner.top() + 45, inner.width(), 18),
@@ -231,7 +231,7 @@ class TreemapChart(StableChart):
                 label_text,
             )
             painter.setFont(QFont("Segoe UI", 8, QFont.Bold))
-            pct_text = "•••%" if self.theme_provider().privacy else f"{percentage:.1f}%"
+            pct_text = "•••%" if self.theme_provider().privacy else f"{decimal_comma(percentage)}%"
             painter.drawText(
                 QRectF(inner.left(), inner.top() + 17, inner.width(), 17),
                 Qt.AlignLeft | Qt.AlignVCenter,
@@ -286,7 +286,7 @@ class TreemapChart(StableChart):
         )
         painter.setFont(QFont("Segoe UI", 8))
         painter.setPen(_chart_muted(theme))
-        impact_str = "Impacto •••%" if theme.privacy else f"Impacto {percentage:.1f}%"
+        impact_str = "Impacto •••%" if theme.privacy else f"Impacto {decimal_comma(percentage)}%"
         painter.drawText(
             QRectF(x + 12, y + 32, width - 24, 21),
             Qt.AlignLeft | Qt.AlignVCenter,

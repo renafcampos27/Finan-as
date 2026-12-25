@@ -139,7 +139,9 @@ class SettingsPage(BasePage):
         self.primary_color_cb.addItems(["Azul", "Verde", "Roxo", "Rosa", "Laranja"])
         current_color = self.repo.setting("liquid_primary", "Azul")
         self.primary_color_cb.setCurrentText(str(current_color))
-        self.primary_color_cb.currentTextChanged.connect(self.update_theme)
+        self.primary_color_cb.currentTextChanged.connect(
+            lambda name: self._save_appearance("liquid_primary", name)
+        )
         color_row.addWidget(self.primary_color_cb)
         color_row.addStretch(1)
         prefs.v.addLayout(color_row)
@@ -504,8 +506,12 @@ class SettingsPage(BasePage):
         self.body.addWidget(paths)
         self.body.addStretch(1)
 
-        self.dark.stateChanged.connect(self.update_theme)
-        self.privacy.stateChanged.connect(self.update_theme)
+        self.dark.toggled.connect(
+            lambda on: self._save_appearance("liquid_dark", "1" if on else "0")
+        )
+        self.privacy.toggled.connect(
+            lambda on: self._save_appearance("liquid_privacy", "1" if on else "0")
+        )
         save_backup.clicked.connect(self.save_backup_settings)
         self.change_credential_button.clicked.connect(
             self.open_change_credential_dialog
@@ -951,13 +957,24 @@ class SettingsPage(BasePage):
         status = self.security_controller.security_status()
         self._render_security_status(status)
 
-    def update_theme(self) -> None:
-        self.app.repo.set_setting("liquid_dark", "1" if self.dark.isChecked() else "0")
-        self.app.repo.set_setting(
-            "liquid_privacy", "1" if self.privacy.isChecked() else "0"
-        )
-        self.app.repo.set_setting("liquid_primary", self.primary_color_cb.currentText())
+    def _save_appearance(self, key: str, value: str) -> None:
+        """Save only what changed, so an old switch never undoes the top bar."""
+        self.app.repo.set_setting(key, value)
         self.app.apply_theme()
+
+    def sync_appearance_controls(self) -> None:
+        """Show the theme in use, which the top bar can also change."""
+        for control, checked in (
+            (self.dark, self.app.theme.dark),
+            (self.privacy, self.app.theme.privacy),
+        ):
+            previous = control.blockSignals(True)
+            control.setChecked(bool(checked))
+            control.blockSignals(previous)
+
+    def showEvent(self, event) -> None:  # type: ignore[override]
+        super().showEvent(event)
+        self.sync_appearance_controls()
 
     def update_font(self) -> None:
         val = self.font_size.currentText()
@@ -1144,7 +1161,16 @@ class SettingsPage(BasePage):
 
     def backup_database(self) -> None:
         if not self.save_backup_settings(silent=True):
-            return
+            answer = QMessageBox.question(
+                self,
+                APP_TITLE,
+                f"{self.backup_save_status.text()}\n\nCriar agora o backup na pasta "
+                f"predefinida?\n{self.backup_service.default_backup_directory}",
+                QMessageBox.Yes | QMessageBox.No,
+                QMessageBox.Yes,
+            )
+            if answer != QMessageBox.Yes:
+                return
         database_file = Path(self.repo.db.path)
         service_type = type(self.backup_service)
         self._start_backup_task(
@@ -1342,6 +1368,7 @@ class SettingsPage(BasePage):
                 before_replace=self.app.prepare_database_restore,
                 password=password,
             )
+            kept = tuple(getattr(self.backup_service, "restored_protections", ()) or ())
             self.app.reload_data_services()
             self.repo = self.app.repo
             self.refresh()
@@ -1349,7 +1376,13 @@ class SettingsPage(BasePage):
             QMessageBox.information(
                 self,
                 APP_TITLE,
-                f"Backup reposto. Cópia anterior guardada em:\n{safety}",
+                f"Backup reposto. Cópia anterior guardada em:\n{safety}"
+                + (
+                    "\n\nEste backup tinha proteções desligadas. Mantive ligado o que "
+                    "já usavas: " + ", ".join(kept) + "."
+                    if kept
+                    else ""
+                ),
             )
         except Exception as exc:
             self.app.reload_data_services()

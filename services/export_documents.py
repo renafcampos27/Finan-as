@@ -6,17 +6,14 @@ rules independently testable and avoids growing the page classes further.
 
 from __future__ import annotations
 
-import html
 import threading
 from collections.abc import Callable, Iterable
+from dataclasses import dataclass
+from pathlib import Path
 from typing import Any
 
 from utils.helpers import eur, row_get, safe_float
 from utils.output_security import privacy_export_cell
-
-
-def _html_text(value: Any) -> str:
-    return html.escape(str(value if value is not None else ""), quote=True)
 
 
 def _on_gui_thread() -> bool:
@@ -96,60 +93,56 @@ def _render_on_gui_thread(work: Callable[[], Any]) -> Any:
         marshaller.deleteLater()
 
 
-def build_movements_pdf_html(
-    rows: Iterable[Any],
-    *,
-    privacy: bool = False,
-) -> str:
-    """Return a complete, escaped HTML movement report.
+@dataclass(slots=True, frozen=True)
+class MovementLine:
+    """Text of one row of the movement report, already masked for privacy."""
 
-    User-entered descriptions, categories and account names are always escaped
-    before being handed to ``QTextDocument``. Monetary values follow the
-    application's current privacy state.
-    """
+    date: str
+    description: str
+    category: str
+    account: str
+    amount: str
+    original: str
+    colour: str
 
-    movement_rows = list(rows)
-    parts = [
-        "<!doctype html><html lang='pt'><head><meta charset='utf-8'>",
-        "<style>",
-        "body { color:#0f172a; font-family:sans-serif; }",
-        "table { border-collapse:collapse; width:100%; font-size:10px; }",
-        "th, td { border:1px solid #dbe3ef; padding:5px; text-align:left; }",
-        "th { background-color:#eef4fb; font-weight:700; }",
-        "h2 { color:#0f172a; margin-bottom:12px; }",
-        ".amount { font-weight:700; text-align:right; }",
-        "</style></head><body>",
-        f"<h2>Relat\u00f3rio de Movimentos (Total: {'•••' if privacy else len(movement_rows)})</h2>",
-        "<table>",
-        (
-            "<tr><th>Data</th><th>Descri\u00e7\u00e3o</th><th>Categoria</th>"
-            "<th>Conta</th><th>Valor</th></tr>"
-        ),
-    ]
 
-    for row in movement_rows:
+def movement_report_lines(
+    rows: Iterable[Any], *, privacy: bool = False
+) -> list[MovementLine]:
+    """Return what the report shows; the painter adds nothing to it."""
+
+    lines: list[MovementLine] = []
+    for row in rows:
         amount = safe_float(row_get(row, "amount"))
-        original = ""
-        if row_get(row, "split_contribution"):
-            original = "<br>Original " + _html_text(eur(row_get(row, "original_amount"), privacy))
-        amount_color = "#334155" if privacy else "#15803d" if amount >= 0 else "#dc2626"
-        parts.extend(
-            [
-                "<tr>",
-                f"<td>{_html_text(row_get(row, 'financial_date') or row_get(row, 'date'))}</td>",
-                f"<td>{_html_text(privacy_export_cell(row_get(row, 'description'), 'description', privacy))}</td>",
-                f"<td>{_html_text(privacy_export_cell(row_get(row, 'category'), 'category', privacy, mask_categories=True))}</td>",
-                f"<td>{_html_text(privacy_export_cell(row_get(row, 'account'), 'account', privacy))}</td>",
-                (
-                    f"<td class='amount' style='color:{amount_color};'>"
-                    f"{_html_text(eur(amount, privacy))}{original}</td>"
+        split = bool(row_get(row, "split_contribution"))
+        lines.append(
+            MovementLine(
+                date=str(row_get(row, "financial_date") or row_get(row, "date") or ""),
+                description=str(
+                    privacy_export_cell(row_get(row, "description"), "description", privacy)
+                    or ""
                 ),
-                "</tr>",
-            ]
+                category=str(
+                    privacy_export_cell(
+                        row_get(row, "category"), "category", privacy, mask_categories=True
+                    )
+                    or ""
+                ),
+                account=str(
+                    privacy_export_cell(row_get(row, "account"), "account", privacy) or ""
+                ),
+                amount=eur(amount, privacy),
+                original=f"Original {eur(row_get(row, 'original_amount'), privacy)}"
+                if split
+                else "",
+                colour="#334155" if privacy else "#15803d" if amount >= 0 else "#dc2626",
+            )
         )
+    return lines
 
-    parts.append("</table></body></html>")
-    return "".join(parts)
+
+def movement_report_title(count: int, *, privacy: bool = False) -> str:
+    return f"Relatório de Movimentos (Total: {'•••' if privacy else count})"
 
 
 def render_html_to_pdf(html_content: str, output_path: str) -> str:
@@ -158,7 +151,6 @@ def render_html_to_pdf(html_content: str, output_path: str) -> str:
     Verifies file writability on Windows before invoking Qt printer.
     Returns the resolved output path.
     """
-    from pathlib import Path
     from PySide6.QtGui import QTextDocument
     from PySide6.QtPrintSupport import QPrinter
 
@@ -185,15 +177,131 @@ def render_html_to_pdf(html_content: str, output_path: str) -> str:
     return str(_render_on_gui_thread(_render))
 
 
+# Share of the page width: date, description, category, account and amount.
+_REPORT_COLUMNS = (
+    ("Data", 0.12), ("Descrição", 0.37), ("Categoria", 0.18), ("Conta", 0.17), ("Valor", 0.16),
+)
+
+
+def _paint_movements(path: str, title: str, lines: list[MovementLine]) -> None:
+    """Paint the table directly: a rich-text document needs minutes for 30 000 rows."""
+    from PySide6.QtCore import QMarginsF, QRectF, Qt
+    from PySide6.QtGui import QColor, QFont, QPageLayout, QPageSize, QPainter, QPdfWriter
+
+    writer = QPdfWriter(path)
+    writer.setResolution(150)
+    writer.setTitle("Relatório de Movimentos")
+    writer.setPageSize(QPageSize(QPageSize.PageSizeId.A4))
+    writer.setPageMargins(QMarginsF(12, 12, 12, 14), QPageLayout.Unit.Millimeter)
+    painter = QPainter()
+    if not painter.begin(writer):
+        raise OSError(f"Não foi possível escrever o ficheiro {path}.")
+    try:
+        width, height = float(writer.width()), float(writer.height())
+        body, bold, heading = QFont("Segoe UI", 8), QFont("Segoe UI", 8), QFont("Segoe UI", 14)
+        bold.setBold(True)
+        heading.setBold(True)
+        painter.setFont(body)
+        metrics = painter.fontMetrics()
+        pad, line_height = 7.0, float(metrics.lineSpacing())
+        lefts: list[float] = []
+        widths = [width * share for _name, share in _REPORT_COLUMNS]
+        for index in range(len(widths)):
+            lefts.append(sum(widths[:index]))
+        ink, border, shade = QColor("#0f172a"), QColor("#dbe3ef"), QColor("#eef4fb")
+        whole_words = int(Qt.TextFlag.TextWordWrap)
+        anywhere = int(Qt.TextFlag.TextWrapAnywhere)
+        left = int(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop)
+        right = int(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignTop)
+
+        def wrapping(index: int, text: str) -> int:
+            """Break inside a word only when that word alone does not fit."""
+            room = widths[index] - 2 * pad
+            if metrics.horizontalAdvance(text) <= room:
+                return whole_words
+            longest = max(text.split(), key=len, default="")
+            return whole_words if metrics.horizontalAdvance(longest) <= room else anywhere
+
+        def row(top: float, texts: list[str], row_height: float, colour: QColor, strong: bool) -> None:
+            for index, text in enumerate(texts):
+                cell = QRectF(lefts[index], top, widths[index], row_height)
+                if strong:
+                    painter.fillRect(cell, shade)
+                painter.setPen(border)
+                painter.drawRect(cell)
+                last = index == len(texts) - 1
+                painter.setPen(colour if last else ink)
+                painter.setFont(bold if strong or last else body)
+                painter.drawText(
+                    cell.adjusted(pad, pad, -pad, -pad), (right if last else left) | wrapping(index, text), text
+                )
+
+        def header(top: float) -> float:
+            row_height = line_height + 2 * pad
+            row(top, [name for name, _share in _REPORT_COLUMNS], row_height, ink, True)
+            return top + row_height
+
+        painter.setFont(heading)
+        painter.setPen(ink)
+        title_height = painter.fontMetrics().height()
+        painter.drawText(QRectF(0, 0, width, title_height), left, title)
+        page = 1
+
+        def footer() -> None:
+            painter.setFont(body)
+            painter.setPen(ink)
+            painter.drawText(
+                QRectF(0, height - line_height, width, line_height), right, f"Página {page}"
+            )
+
+        limit = height - line_height - pad
+        top = header(title_height + 2 * pad)
+        for line in lines:
+            amount = line.amount + (f"\n{line.original}" if line.original else "")
+            texts = [line.date, line.description, line.category, line.account, amount]
+            row_height = line_height * (2 if line.original else 1)
+            for index in (1, 2, 3):
+                room = widths[index] - 2 * pad
+                # Measuring is only needed for the few texts that do not fit.
+                if metrics.horizontalAdvance(texts[index]) > room or "\n" in texts[index]:
+                    bounds = metrics.boundingRect(
+                        0, 0, int(room), 100_000, left | wrapping(index, texts[index]), texts[index]
+                    )
+                    row_height = max(row_height, float(bounds.height()))
+            row_height = min(row_height + 2 * pad, limit - title_height)
+            if top + row_height > limit:
+                footer()
+                writer.newPage()
+                page += 1
+                top = header(0.0)
+            row(top, texts, row_height, QColor(line.colour), False)
+            top += row_height
+        footer()
+    finally:
+        painter.end()
+
+
 def export_movements_to_pdf_file(
     rows: Iterable[Any],
     output_path: str,
     *,
     privacy: bool = False,
 ) -> str:
-    """Render movements PDF directly to disk safely."""
-    report_html = build_movements_pdf_html(rows, privacy=privacy)
-    return render_html_to_pdf(report_html, output_path)
+    """Write the movement report to a PDF file."""
+    lines = movement_report_lines(rows, privacy=privacy)
+    title = movement_report_title(len(lines), privacy=privacy)
+    resolved_path = Path(output_path).resolve()
+    resolved_path.parent.mkdir(parents=True, exist_ok=True)
+    resolved = str(resolved_path)
+    # Fails here, with a clear error, when another program holds the file.
+    with open(resolved, "ab"):
+        pass
+
+    def _render() -> str:
+        _paint_movements(resolved, title, lines)
+        return resolved
+
+    return str(_render_on_gui_thread(_render))
 
 
 class AsyncPdfExporter:

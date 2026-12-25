@@ -245,7 +245,7 @@ def test_c_rep_03_helpers_percent_supports_privacy():
 def test_c_rep_03_export_txt_source_contract():
     """export_txt creates parents, handles PermissionError, and masks savings rate."""
     source = (ROOT / "ui" / "pages" / "reports.py").read_text(encoding="utf-8")
-    assert "rate_str = \"•••%\" if privacy else f\"{sr:.1f}%\"" in source
+    assert "rate_str = \"•••%\" if privacy else f\"{decimal_comma(sr)}%\"" in source
     assert "except PermissionError" in source
     assert "Path(path).parent.mkdir(parents=True, exist_ok=True)" in source
 

@@ -9,7 +9,7 @@ from PySide6.QtCore import QCoreApplication, QEvent
 from PySide6.QtWidgets import QApplication, QLabel, QVBoxLayout, QWidget
 from shiboken6 import isValid
 
-from services.export_documents import build_movements_pdf_html
+from services.export_documents import movement_report_lines
 from ui.components.chart_details import ChartDetailDialog
 from ui.components.charts import DonutChart
 from ui.core.theme import Theme
@@ -148,7 +148,7 @@ def test_private_comparison_masks_counts_percentage_points_and_identity(qapp):
 
 
 def test_private_movement_report_masks_same_text_fields_as_clipboard():
-    html = build_movements_pdf_html(
+    line = movement_report_lines(
         [
             {
                 "date": "2026-01-01",
@@ -160,9 +160,8 @@ def test_private_movement_report_masks_same_text_fields_as_clipboard():
         ],
         privacy=True,
     )
-    assert "PRIVATE-" not in html
-    assert "Total: •••" in html
-    assert "945" not in html
+    assert "PRIVATE-" not in str(line)
+    assert "945" not in str(line)
 
 
 def test_privacy_toggle_refreshes_existing_focus_and_pinned_badge(qapp):

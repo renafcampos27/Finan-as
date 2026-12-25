@@ -54,11 +54,18 @@ def test_explicit_compact_order_is_used(service):
     assert result.date == "2026-02-01"
 
 
-def test_separated_ambiguous_dates_are_not_assigned_a_default(tmp_path):
+def test_portuguese_title_reads_ambiguous_dates_day_first_and_says_so(tmp_path):
     file = tmp_path / "statement.csv"
     file.write_text("Data;Descrição;Valor\n01/02/2026;Compra;-10\n", encoding="utf-8")
     data = ImportService.read_csv(file)
-    assert data.date_format == ""
+    assert data.date_format == "%d/%m/%Y"
+    assert any("dia/mês/ano" in warning for warning in data.warnings)
+
+
+def test_other_ambiguous_dates_are_not_assigned_a_default(tmp_path):
+    file = tmp_path / "statement.csv"
+    file.write_text("Date;Description;Amount\n01/02/2026;Compra;-10\n", encoding="utf-8")
+    assert ImportService.read_csv(file).date_format == ""
 
 
 def test_qif_retains_original_date_until_batch_decision():

@@ -32,7 +32,6 @@ def test_portfolio_reference_and_received_dividends(tmp_path, empty_profile, mon
             gross_amount_eur=900,
         )
         window.goto("carteira")
-        window._finish_page_transition()
         page = window.pages["carteira"]
         page.refresh()
         assert page.table.item(0, 4).toolTip() == f"Valor do extrato · {previous:%d/%m/%Y}"

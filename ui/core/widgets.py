@@ -10,10 +10,11 @@ from __future__ import annotations
 
 import re
 import sys
-from typing import Optional
+from contextlib import contextmanager
+from typing import Any, Optional
 
 from utils.app_logging import log_exception
-from utils.helpers import format_eur_number
+from utils.helpers import APP_TITLE, format_eur_number
 from utils.qt_runtime import configure_qt_runtime
 
 configure_qt_runtime()
@@ -30,8 +31,11 @@ try:
     )
     from PySide6.QtGui import QKeyEvent, QValidator
     from PySide6.QtWidgets import (
+        QAbstractSpinBox,
         QApplication,
         QCalendarWidget,
+        QCheckBox,
+        QComboBox,
         QDateEdit,
         QDialog,
         QDialogButtonBox,
@@ -40,9 +44,11 @@ try:
         QLabel,
         QLayout,
         QLineEdit,
+        QMessageBox,
         QScrollArea,
         QSizePolicy,
         QStyledItemDelegate,
+        QTextEdit,
         QVBoxLayout,
         QWidget,
     )
@@ -81,19 +87,57 @@ def configure_portuguese_number_locale() -> None:
 # BUG-AUD-C134: strict Portuguese thousands notation (``1.250,50``) — dot
 # groups of exactly three digits plus a comma-decimal tail.  Anything else
 # containing a dot (e.g. ``3.14``) keeps the old rejection behaviour.
-_THOUSANDS_DOT_RE = re.compile(r"[-+]?\d{1,3}(?:\.\d{3})+,\d{1,2}")
+_THOUSANDS_DOT_RE = re.compile(r"[-+]?[1-9]\d{0,2}(?:\.\d{3})+(?:,\d{1,2})?")
+# Typed ``1.50`` just before a third digit shows that the point meant thousands.
+_TYPED_THOUSANDS_RE = re.compile(r"([-+]?[1-9]\d*),(\d{2})")
 
 
 class PortugueseMoneyLineEdit(QLineEdit):
     """Editor that keeps manual monetary entry in Portuguese notation."""
 
+    def __init__(self, parent=None) -> None:
+        super().__init__(parent)
+        # Position of a comma that was typed as a point, while the next digits
+        # can still show that it separated thousands.
+        self._typed_point: int | None = None
+        self._grouped = False
+
     def keyPressEvent(self, event: QKeyEvent) -> None:  # type: ignore[override]
         # Converting a typed decimal key avoids the dangerous ``3.14`` ->
         # ``314`` outcome that would occur if Qt merely ignored the point.
         if event.text() == ".":
+            position = self.selectionStart() if self.hasSelectedText() else self.cursorPosition()
+            whole = self.text()[:position].lstrip("+-")
+            self._grouped = self._grouped and self._typed_point is None
             self.insert(",")
+            inserted = self.text()[position : position + 1] == ","
+            groups = whole.isdigit() and (len(whole) <= 3 or self._grouped)
+            self._typed_point = position if inserted and groups else None
             return
+        if event.text().isdigit() and self._complete_thousands(event.text()):
+            return
+        if event.text() and not event.text().isdigit():
+            self._typed_point = None
+            self._grouped = False
         super().keyPressEvent(event)
+
+    def _complete_thousands(self, digit: str) -> bool:
+        """Turn ``1,50`` typed as ``1.50`` into ``1500`` on its third digit.
+
+        The comma alone would keep 1,50 € and drop the last digit in silence.
+        """
+        point = self._typed_point
+        if point is None or self.hasSelectedText():
+            return False
+        end = self.cursorPosition()
+        typed = _TYPED_THOUSANDS_RE.fullmatch(self.text()[:end])
+        if typed is None or end != point + 3 or self.text()[end : end + 1].isdigit():
+            return False
+        self._typed_point = None
+        self.setSelection(point, 3)
+        self.insert(typed.group(2) + digit)
+        self._grouped = True
+        return True
 
     def insertFromMimeData(self, source) -> None:  # type: ignore[override]
         text = str(source.text() if source is not None and source.hasText() else "")
@@ -203,10 +247,80 @@ class OptionalDateEdit(QDateEdit):
         super().keyPressEvent(event)
 
 
-class LiquidSheetDialog(QDialog):
+@contextmanager
+def busy_cursor():
+    """Show the wait cursor while a step keeps the window from answering."""
+    QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
+    try:
+        yield
+    finally:
+        QApplication.restoreOverrideCursor()
+
+
+def form_values(form: QWidget) -> tuple:
+    """What the fields of a form hold now, to tell whether it was changed."""
+    values: list[Any] = []
+    for field in form.findChildren(QWidget):
+        if isinstance(field, QComboBox):
+            values.append(field.currentText())
+        elif isinstance(field, QAbstractSpinBox):
+            values.append(field.text())
+        elif isinstance(field, QTextEdit):
+            values.append(field.toPlainText())
+        elif isinstance(field, QCheckBox):
+            values.append(field.isChecked())
+        elif isinstance(field, QLineEdit) and not isinstance(
+            field.parent(), (QComboBox, QAbstractSpinBox)
+        ):
+            values.append(field.text())
+    return tuple(values)
+
+
+class ReleasedAfterExec:
+    """Free a dialog once the code that opened it has read its answers.
+
+    Dialogs belong to the main window, so without this every one that was ever
+    opened stays in memory and is restyled on each theme change. The deletion
+    waits for the event loop that called ``exec``, never a nested one.
+
+    Forms also ask before Esc throws away what was typed.
+    """
+
+    CONFIRM_ESCAPE = False
+    _opened_with: tuple | None = None
+
+    def exec(self):
+        if self.CONFIRM_ESCAPE and self._opened_with is None:
+            self._opened_with = form_values(self)
+        try:
+            return super().exec()
+        finally:
+            self.deleteLater()
+
+    def keyPressEvent(self, event: QKeyEvent) -> None:  # type: ignore[override]
+        if (
+            event.key() == Qt.Key.Key_Escape
+            and self._opened_with is not None
+            and form_values(self) != self._opened_with
+        ):
+            answer = QMessageBox.question(
+                self,
+                APP_TITLE,
+                "Queres fechar sem guardar o que escreveste?",
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                QMessageBox.StandardButton.No,
+            )
+            if answer != QMessageBox.StandardButton.Yes:
+                event.accept()
+                return
+        super().keyPressEvent(event)
+
+
+class LiquidSheetDialog(ReleasedAfterExec, QDialog):
     # The sheet is frameless, so the window title is repeated inside it. Forms
     # that build their own heading turn this off.
     SHOW_SHEET_TITLE = True
+    CONFIRM_ESCAPE = True
 
     def __init__(self, parent=None, theme_provider=None):
         super().__init__(parent)

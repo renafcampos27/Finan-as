@@ -57,6 +57,7 @@ except (
 
 from database.repo import Repo
 from domain.models import MONETARY_ASSET_CLASSES, effective_budget_bucket
+from services.account_identity import account_identity_key
 from services.documents import AttachmentValidationError, DocumentService
 from ui.core import (
     EuroSpinBox,
@@ -65,12 +66,13 @@ from ui.core import (
     theme_for_widget,
 )
 from ui.core.smart_table import SmartTableWidgetItem as QTableWidgetItem
-from ui.core.widgets import LiquidSheetDialog, OptionalDateEdit
+from ui.core.widgets import ReleasedAfterExec, LiquidSheetDialog, OptionalDateEdit
 from ui.core.form_accessibility import bind_field
 # BUG-DLG-04: parse_date estrito deixou de ser usado neste módulo (substituído
 # por parse_flexible_date, tolerante a timestamps ISO).
 from utils.company_identity import is_stock_asset_class, normalize_holding_company_identity
 from utils.helpers import (
+    APP_TITLE,
     eur,
     format_eur_number,
     parse_dot_decimal,
@@ -85,7 +87,9 @@ from utils.app_logging import log_warning
 from utils.output_security import html_text
 
 
-class TransactionDialog(QDialog):
+class TransactionDialog(ReleasedAfterExec, QDialog):
+    CONFIRM_ESCAPE = True
+
     def __init__(
         self, repo: Repo, parent: Optional[QWidget] = None, row: Optional[Any] = None
     ):
@@ -218,7 +222,8 @@ class TransactionDialog(QDialog):
         self.desc = QLineEdit()
         self.desc.setPlaceholderText("Ex.: Continente, salário, renda...")
         self.amount = EuroSpinBox()
-        self.amount.setRange(0.01, 1_000_000)
+        # Starts at zero so that a forgotten value is refused, not saved as 0,01 €.
+        self.amount.setRange(0.0, 1_000_000)
         self.amount.setDecimals(2)
         self.amount.setSingleStep(1)
         self.amount.setSuffix(" €")
@@ -323,6 +328,10 @@ class TransactionDialog(QDialog):
                 if self.payment_method.findText(pm) < 0:
                     self.payment_method.addItem(pm)
                 self.payment_method.setCurrentText(pm)
+            else:
+                # An unknown method stays unknown instead of becoming the first.
+                self.payment_method.setCurrentIndex(-1)
+                self.payment_method.clearEditText()
             self.merchant.setText(str(meta.get("merchant") or ""))
             self.tags.setText(str(meta.get("tags") or ""))
             self.notes.setPlainText(str(row["notes"] or ""))
@@ -671,9 +680,7 @@ class TransactionDialog(QDialog):
             return
         # BUG-AUD-C141: validate the amount inside accept() so a zero/invalid
         # value can never close the dialog and force the page to reopen a
-        # warning modal (modal reentrancy).  The spinbox minimum clamps typed
-        # zeros to 0.01, so the explicit cent-precision check is the only
-        # barrier that keeps an effective zero from being submitted.
+        # warning modal (modal reentrancy).
         if abs(round(amount, 2)) < 0.01:
             QMessageBox.warning(
                 self,
@@ -774,6 +781,11 @@ class ScheduledPaymentDialog(LiquidSheetDialog):
         self.debit_day = QSpinBox()
         self.debit_day.setRange(1, 31)
         self.debit_day.setValue(date.today().day)
+        if row is None:
+            # The day follows the first debit, so nothing falls before it.
+            self.start_date.dateChanged.connect(
+                lambda day: self.debit_day.setValue(day.day())
+            )
         self.months = QSpinBox()
         self.months.setRange(0, 240)
         self.months.valueChanged.connect(
@@ -860,12 +872,25 @@ class ScheduledPaymentDialog(LiquidSheetDialog):
         }
 
 
+def _link_optional_date(switch: QCheckBox, field: QDateEdit) -> None:
+    """Enable a date only when it is wanted; choosing one means it is."""
+    field.setEnabled(switch.isChecked())
+    switch.toggled.connect(field.setEnabled)
+    field.dateChanged.connect(lambda _day: switch.setChecked(True))
+
+
 class MonthlyGoalDialog(LiquidSheetDialog):
-    def __init__(self, repo: Repo, ym: str, parent: Optional[QWidget] = None):
+    def __init__(
+        self,
+        repo: Repo,
+        ym: str,
+        parent: Optional[QWidget] = None,
+        row: Optional[Any] = None,
+    ):
         super().__init__(parent)
         self.repo = repo
         self.ym = ym
-        self.setWindowTitle("Nova meta mensal")
+        self.setWindowTitle("Nova meta mensal" if row is None else "Editar meta mensal")
         self.setMinimumWidth(500)
         form = QFormLayout()
         self.set_content_layout(form)
@@ -889,6 +914,12 @@ class MonthlyGoalDialog(LiquidSheetDialog):
         self.target.setSuffix(" €")
         self.notes = QTextEdit()
         self.notes.setMaximumHeight(80)
+        if row is not None:
+            self.name.setText(str(row_get(row, "name", "") or ""))
+            self.goal_type.setCurrentText(str(row_get(row, "goal_type", "") or ""))
+            self.category.setCurrentText(str(row_get(row, "category", "") or ""))
+            self.target.setValue(safe_float(row_get(row, "target_value", 0)))
+            self.notes.setPlainText(str(row_get(row, "notes", "") or ""))
         form.addRow("Mês", QLabel(ym))
         form.addRow("Nome", self.name)
         form.addRow("Tipo", self.goal_type)
@@ -964,9 +995,11 @@ class GoalDialog(LiquidSheetDialog):
         self.monthly.setRange(0, 100_000)
         self.monthly.setDecimals(2)
         self.monthly.setSuffix(" €")
+        self.has_deadline = QCheckBox("Definir um prazo")
         self.deadline = QDateEdit()
         prepare_date_edit(self.deadline, theme_for_widget(parent))
-        self.deadline.setDate(QDate.currentDate())
+        self.deadline.setDate(QDate.currentDate().addYears(1))
+        _link_optional_date(self.has_deadline, self.deadline)
         self.notes = QTextEdit()
         self.notes.setMaximumHeight(80)
         form.addRow("Nome", self.name)
@@ -974,7 +1007,8 @@ class GoalDialog(LiquidSheetDialog):
         form.addRow("Meta", self.target)
         form.addRow("Atual", self.saved)
         form.addRow("Poupança mensal", self.monthly)
-        form.addRow("Prazo", self.deadline)
+        form.addRow("Prazo", self.has_deadline)
+        form.addRow("", self.deadline)
         form.addRow("Notas", self.notes)
         buttons = QDialogButtonBox(QDialogButtonBox.Save | QDialogButtonBox.Cancel)
         buttons.accepted.connect(self.accept)
@@ -1008,7 +1042,9 @@ class GoalDialog(LiquidSheetDialog):
             "target": self.target.value(),
             "saved": self.saved.value(),
             "monthly": self.monthly.value(),
-            "deadline": self.deadline.date().toPython().isoformat(),
+            "deadline": self.deadline.date().toPython().isoformat()
+            if self.has_deadline.isChecked()
+            else "",
             "notes": self.notes.toPlainText().strip(),
             "goal_type": str(self.goal_type.currentData() or "standard").strip(),
         }
@@ -1137,7 +1173,8 @@ class SubscriptionDialog(LiquidSheetDialog):
             self.renewal.setValue(max(1, min(31, int(row["renewal_day"] or 1))))
             from services.payments import PaymentsService
 
-            next_due = PaymentsService(repo).next_subscription_due_date(row)
+            # The date on record, even when late: saving must not skip charges.
+            next_due = PaymentsService(repo).subscription_scheduled_due(row)
             self.next_renewal.setDate(to_qdate(next_due))
             pidx = self.period.findText(str(row["period"] or "Mensal"))
             if pidx >= 0:
@@ -2008,7 +2045,7 @@ class LiabilityDialog(LiquidSheetDialog):
         self.balance.setSuffix(" €")
         self.interest_rate = QDoubleSpinBox()
         self.interest_rate.setRange(0, 100)
-        self.interest_rate.setDecimals(2)
+        self.interest_rate.setDecimals(3)
         self.interest_rate.setSuffix(" % / ano")
         self.monthly_payment = EuroSpinBox()
         self.monthly_payment.setRange(0, 10_000_000)
@@ -2096,6 +2133,9 @@ class PlannedPurchaseDialog(LiquidSheetDialog):
         self.date = QDateEdit()
         prepare_date_edit(self.date, theme_for_widget(parent))
         self.date.setDate(QDate.currentDate().addMonths(6))
+        self.has_date = QCheckBox("Definir uma data")
+        self.has_date.setChecked(row is None)
+        _link_optional_date(self.has_date, self.date)
         self.priority = QComboBox()
         self.priority.addItems(["Alta", "Média", "Baixa"])
         self.notes = QTextEdit()
@@ -2104,8 +2144,10 @@ class PlannedPurchaseDialog(LiquidSheetDialog):
             self.name.setText(str(row_get(row, "name", "") or ""))
             self.target.setValue(safe_float(row_get(row, "target_amount", 0)))
             self.saved.setValue(safe_float(row_get(row, "saved_amount", 0)))
-            desired = parse_flexible_date(row_get(row, "desired_date")) or date.today()
-            self.date.setDate(to_qdate(desired))
+            desired = parse_flexible_date(row_get(row, "desired_date"))
+            if desired is not None:
+                self.date.setDate(to_qdate(desired))
+                self.has_date.setChecked(True)
             priority = str(row_get(row, "priority", "") or "")
             idx = self.priority.findText(priority)
             if idx < 0 and priority:
@@ -2117,7 +2159,8 @@ class PlannedPurchaseDialog(LiquidSheetDialog):
         lay.addRow("Compra", self.name)
         lay.addRow("Valor alvo", self.target)
         lay.addRow("Já guardado", self.saved)
-        lay.addRow("Data desejada", self.date)
+        lay.addRow("Data desejada", self.has_date)
+        lay.addRow("", self.date)
         lay.addRow("Prioridade", self.priority)
         lay.addRow("Notas", self.notes)
         buttons = QDialogButtonBox(QDialogButtonBox.Save | QDialogButtonBox.Cancel)
@@ -2151,13 +2194,15 @@ class PlannedPurchaseDialog(LiquidSheetDialog):
             "name": self.name.text().strip(),
             "target": self.target.value(),
             "saved": self.saved.value(),
-            "date": self.date.date().toPython().isoformat(),
+            "date": self.date.date().toPython().isoformat()
+            if self.has_date.isChecked()
+            else "",
             "priority": self.priority.currentText().strip(),
             "notes": self.notes.toPlainText().strip(),
         }
 
 
-class DashboardConfigDialog(QDialog):
+class DashboardConfigDialog(ReleasedAfterExec, QDialog):
     def __init__(self, current_config: dict, theme, parent=None):
         super().__init__(parent)
         self.setWindowTitle("Personalizar dashboard")
@@ -2613,7 +2658,7 @@ class TransferDialog(LiquidSheetDialog):
                 "Seleciona a conta de origem e a conta de destino.",
             )
             return
-        if source == dest:
+        if account_identity_key(source) == account_identity_key(dest):
             QMessageBox.warning(
                 self,
                 "Contas Inválidas",
@@ -3813,6 +3858,14 @@ class PortugueseTaxDialog(QDialog):
             )
             self.div_gross.setFocus()
             return
+        if self.div_foreign_tax.value() + self.div_domestic_tax.value() > gross:
+            QMessageBox.warning(
+                self,
+                "Valor Inválido",
+                "O imposto retido não pode ser maior do que o valor bruto do dividendo.",
+            )
+            self.div_foreign_tax.setFocus()
+            return
         pay_iso = self.div_date.date().toString("yyyy-MM-dd")
         country = self.div_country.currentText().strip().upper()[:2] or "US"
         adder(
@@ -3847,6 +3900,15 @@ class PortugueseTaxDialog(QDialog):
         try:
             dividend_id = int(id_item.text())
         except ValueError:
+            return
+        answer = QMessageBox.question(
+            self,
+            APP_TITLE,
+            "Eliminar este dividendo?\n\nEsta ação não pode ser desfeita.",
+            QMessageBox.Yes | QMessageBox.No,
+            QMessageBox.No,
+        )
+        if answer != QMessageBox.Yes:
             return
         deleter(dividend_id)
         self._refresh_dividends_tab()

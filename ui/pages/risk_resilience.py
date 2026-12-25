@@ -22,7 +22,7 @@ from ui.components import (
     ScoreGauge,
 )
 from ui.core import BasePage, EuroSpinBox, ScrollPassthroughSlider
-from utils.helpers import BLUE, GREEN, ORANGE, PURPLE, RED, eur, percent, safe_float
+from utils.helpers import decimal_comma, BLUE, GREEN, ORANGE, PURPLE, RED, eur, percent, safe_float
 
 if TYPE_CHECKING:
     from main import LiquidFinanceApp
@@ -488,7 +488,7 @@ class RiskResiliencePage(BasePage):
         if not component:
             return
         readings = {
-            "reserve": f"A reserva cobre {safe_float(self._data.get('emergency_months')):.1f} meses de despesas.",
+            "reserve": f"A reserva cobre {decimal_comma(safe_float(self._data.get('emergency_months')))} meses de despesas.",
             "margin": f"A margem mensal média é {eur(self._data.get('monthly_margin', 0), self.app.theme.privacy)}.",
             "stability": "Compara a variação observada de rendimentos e despesas nos últimos meses.",
             "debt": (

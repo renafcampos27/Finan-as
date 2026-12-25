@@ -124,6 +124,18 @@ def spreadsheet_safe_cell(value: Any) -> Any:
     return text
 
 
+def csv_decimal_row(values: Iterable[Any], *, exact: bool = False) -> list[Any]:
+    """Write decimals as ``12,50``: a Portuguese spreadsheet reads 12.50 as text."""
+
+    return [
+        # ``exact`` keeps the digits of rates; amounts only need the cents.
+        (f"{value:.10g}" if exact else f"{value:.2f}").replace(".", ",")
+        if isinstance(value, float)
+        else value
+        for value in values
+    ]
+
+
 def spreadsheet_safe_row(values: Iterable[Any]) -> list[Any]:
     """Return one CSV row with every textual cell made non-executable."""
 
@@ -191,6 +203,24 @@ def html_text(value: Any) -> str:
     """Escape a dynamic value before inserting it in rich text or HTML."""
 
     return html.escape(str(value if value is not None else ""), quote=True)
+
+
+_EURO_AMOUNT = re.compile(r"[-+−]?\d[\d\s\u00a0\u202f.,]*\s?(?:[kKM]\s?)?€")
+
+
+def mask_euro_amounts(text: Any) -> str:
+    """Hide the euro amounts inside a sentence and keep the rest readable."""
+
+    return _EURO_AMOUNT.sub("••••• €", str(text if text is not None else ""))
+
+
+def private_change_label(label: Any, privacy: bool) -> str:
+    """Name an undoable change without its description in privacy mode."""
+
+    text = str(label or "alteração")
+    if not privacy or " · " not in text:
+        return mask_euro_amounts(text) if privacy else text
+    return text.split(" · ", 1)[0] + " · dados ocultos"
 
 
 def safe_hex_colour(value: Any, fallback: str = "#94A3B8") -> str:

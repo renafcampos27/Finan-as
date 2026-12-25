@@ -14,6 +14,7 @@ from dataclasses import dataclass
 from datetime import date
 from typing import TYPE_CHECKING, Any, Callable, Optional
 
+from services.name_masking import mask_person_names
 from services.secret_store import SecretStore, SecretStoreError, default_secret_store
 from utils.helpers import add_months, safe_float
 
@@ -44,7 +45,7 @@ _EMAIL_PATTERN = re.compile(r"(?<![\w.-])[\w.+-]+@[\w.-]+\.[A-Za-z]{2,}(?![\w.-]
 _API_KEY_PATTERN = re.compile(
     r"(?i)\b(?:AIza[0-9A-Za-z-_]{30,}|sk-[A-Za-z0-9]{30,}|ghp_[A-Za-z0-9]{30,}|bearer\s+[A-Za-z0-9._-]{20,})\b"
 )
-_IBAN_PATTERN = re.compile(r"\b[A-Z]{2}\s?\d{2}(?:[\s-]?[A-Z0-9]){11,30}\b", re.I)
+_IBAN_PATTERN = re.compile(r"\b[A-Z]{2}\s?\d{2}(?:[\s.-]?[A-Z0-9]){11,30}\b", re.I)
 _NISS_PATTERN = re.compile(r"(?i)\b(?:NISS[:\s]*)?([12]\d{10})\b")
 _CC_BI_PATTERN = re.compile(
     r"(?i)\b(?:CC|BI|CART[ÃA]O\s+DE\s+CIDAD[ÃA]O)[:\s]*\d{7,9}(?:[\s-]?[0-9A-Z]{3,4})?\b"
@@ -52,25 +53,15 @@ _CC_BI_PATTERN = re.compile(
 _CARD_MASKED_PATTERN = re.compile(
     r"(?i)\b(?:(?:CART[ÃA]O|CARD|VISA|MASTERCARD)\s+)?(?:[X*]{4}[\s-]*){1,3}\d{4}\b"
 )
-_NIF_PATTERN = re.compile(r"(?i)\b(?:NIF[:\s]*)?(?:PT\s?)?([1235689](?:[\s-]?\d){8})\b")
+_NIF_PATTERN = re.compile(r"(?i)\b(?:NIF[:\s]*)?(?:PT\s?)?([1235689](?:[\s.-]?\d){8})\b")
 _POSTAL_CODE_PT_PATTERN = re.compile(r"\b\d{4}[-\s]\d{3}\b")
 _PHONE_PT_PATTERN = re.compile(
     r"(?:\+351|00351)?[\s.-]?(?:9[1236]\d|2\d{2})[\s.-]?\d{3}[\s.-]?\d{3}\b"
 )
-_BANK_COUNTERPARTY_PATTERN = re.compile(
-    r"(?i)\b(?:"
-    r"MB\s?WAY(?:\s+DE|\s+P/|\s+ENVIADO\s+A|\s+RECEBIDO\s+DE)|"
-    r"TRANSF(?:\.|ER[ÊE]NCIA)?(?:\s+DE|\s+P/|\s+A\s+FAVOR\s+DE|\s+SEPA)|"
-    r"TRF(?:\s+DE|\s+P/)|"
-    r"SEPA\s+(?:DE|DD|DIRECT\s+DEBIT)|"
-    r"DEB\s+DIR|"
-    r"ENVIADO\s+POR|"
-    r"RECEBIDO\s+DE|"
-    r"DESTINAT[ÁA]RIO:?|"
-    r"BENEFICI[ÁA]RIO:?|"
-    r"ORDENANTE:?"
-    r")\s+[^\W\d_]+(?:\s+(?!\b(?:e|com|nif|niss|cc|bi|iban|ordenante|destinat[áa]rio|benefici[áa]rio)\b)[^\W\d_]+)*\b"
-)
+def _mask_iban(match: re.Match[str]) -> str:
+    # An IBAN is mostly digits; "CP 12 bilhetes comboio" only looks like one.
+    digits = sum(character.isdigit() for character in match.group(0))
+    return "[IBAN oculto]" if digits >= 10 else match.group(0)
 
 
 _LONG_NUMBER_PATTERN = re.compile(r"(?<!\d)(?:\d[\s-]?){8,16}(?!\d)")
@@ -588,14 +579,14 @@ class AIService:
         text = str(value or "").strip()
         text = _EMAIL_PATTERN.sub("[email oculto]", text)
         text = _API_KEY_PATTERN.sub("[chave de api oculta]", text)
-        text = _IBAN_PATTERN.sub("[IBAN oculto]", text)
+        text = _IBAN_PATTERN.sub(_mask_iban, text)
         text = _CARD_MASKED_PATTERN.sub("[cartão oculto]", text)
         text = _PHONE_PT_PATTERN.sub("[contacto oculto]", text)
         text = _NISS_PATTERN.sub("[NISS oculto]", text)
         text = _CC_BI_PATTERN.sub("[documento oculto]", text)
         text = _NIF_PATTERN.sub("[NIF oculto]", text)
         text = _POSTAL_CODE_PT_PATTERN.sub("[código postal oculto]", text)
-        text = _BANK_COUNTERPARTY_PATTERN.sub("[contraparte oculta]", text)
+        text = mask_person_names(text)
         text = _LONG_NUMBER_PATTERN.sub("[número oculto]", text)
         # BUG-AI-04: neutralize ledger sandbox delimiters so a hostile
         # transaction description cannot escape <financial_ledger> and inject

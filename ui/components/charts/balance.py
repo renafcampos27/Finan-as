@@ -28,7 +28,7 @@ from ui.components.charts.utils import (
     _chart_tooltip_bg,
 )
 from ui.core.theme import Theme
-from utils.helpers import eur as _format_eur
+from utils.helpers import decimal_comma, eur as _format_eur
 from utils.helpers import parse_backup_datetime, safe_float
 from utils.helpers import strict_float
 from utils.app_logging import log_warning
@@ -342,10 +342,10 @@ class BalanceChart(StableChart):
         zoomed = self.zoom_factor > 1.01
         if zoomed and self.width() >= 560:
             text = (
-                f"{self.zoom_factor:.1f}×  ·  Shift+roda navega  ·  duplo clique repõe"
+                f"{decimal_comma(self.zoom_factor)}×  ·  Shift+roda navega  ·  duplo clique repõe"
             )
         elif zoomed:
-            text = f"{self.zoom_factor:.1f}×  ·  duplo clique repõe"
+            text = f"{decimal_comma(self.zoom_factor)}×  ·  duplo clique repõe"
         else:
             text = "Ctrl+roda: zoom"
 
@@ -353,9 +353,10 @@ class BalanceChart(StableChart):
         metrics = QFontMetrics(font)
         width = min(
             max(84, metrics.horizontalAdvance(text) + 18),
-            max(84, int(self.width() - state["left"] - 18)),
+            max(84, int(self.width() - state["left"] - 58)),
         )
-        rect = QRectF(self.width() - width - 10, 7, width, 20)
+        # Leave the corner to the chart menu button.
+        rect = QRectF(self.width() - width - 50, 7, width, 20)
         fill = _chart_grid(theme)
         fill.setAlpha(74 if theme.dark else 52)
         painter.setPen(QPen(_chart_grid(theme), 1))

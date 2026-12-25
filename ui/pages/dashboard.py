@@ -80,6 +80,7 @@ from services.dashboard_metrics import DEFAULT_WEEKLY_WORK_HOURS
 from ui.dashboard_worker import DashboardWorker
 from utils.app_logging import log_exception
 from utils.helpers import (
+    decimal_comma,
     BLUE,
     GREEN,
     ORANGE,
@@ -1761,7 +1762,7 @@ class DashboardPage(BasePage):
             return
         self.repo.set_setting("work_hours_per_week", f"{hours:.1f}")
         self.app.show_toast(
-            f"Jornada atualizada para {hours:.1f} h por semana.",
+            f"Jornada atualizada para {decimal_comma(hours)} h por semana.",
             "⏱️",
             title="Valor do teu tempo",
             tone="success",
@@ -3094,7 +3095,7 @@ class DashboardPage(BasePage):
             )
         elif monthly_expense > 0:
             coverage = balance / monthly_expense
-            balance_status = f"🛟 {max(0.0, coverage):.1f} meses de despesas"
+            balance_status = f"🛟 {decimal_comma(max(0.0, coverage))} meses de despesas"
             balance_tone = "positive" if coverage >= 1 else "warning"
             balance_progress = min(1.0, max(0.0, coverage / 3.0))
         elif balance > 0:
@@ -3211,7 +3212,7 @@ class DashboardPage(BasePage):
         if reserve.get("source") == "goal":
             reserve_delta = (
                 f"Meta: {eur(reserve_target, self.app.theme.privacy)}"
-                f" · {reserve_coverage:.1f} meses cobertos"
+                f" · {decimal_comma(reserve_coverage)} meses cobertos"
             )
         else:
             reserve_delta = (
@@ -3241,7 +3242,7 @@ class DashboardPage(BasePage):
                 f"{eur(work_value.get('monthly_income'), self.app.theme.privacy)}"
             )
             hourly_status = (
-                f"🕒 Jornada de {weekly_hours:.1f} h/semana · clica para ajustar"
+                f"🕒 Jornada de {decimal_comma(weekly_hours)} h/semana · clica para ajustar"
             )
         else:
             hourly_value = "Sem salário registado"

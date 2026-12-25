@@ -7,7 +7,7 @@ from PySide6.QtWidgets import QSizePolicy
 from ui.components.charts.base import StableChart
 from ui.components.charts.utils import category_color, compact_value_items
 from ui.core.theme import Theme
-from utils.helpers import eur, safe_float
+from utils.helpers import decimal_comma, eur, safe_float
 
 RED = "#FF3B30"
 GREEN = "#34C759"
@@ -270,7 +270,7 @@ class BubbleChart(StableChart):
                 QColor(255, 255, 255),
             )
             draw_text_centered(
-                final_y + 20 * scale, 8, f"{pct:.1f}%", False, QColor(220, 220, 220)
+                final_y + 20 * scale, 8, f"{decimal_comma(pct)}%", False, QColor(220, 220, 220)
             )
 
         if self.hovered_label:

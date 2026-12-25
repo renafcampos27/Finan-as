@@ -207,7 +207,7 @@ def test_dash_02_emergency_reserve_value_not_compound_truncated(qapp, mock_app):
     # reserve_delta must contain the target
     assert "Meta:" in reserve_card.delta_label.text()
     assert "10 000" in reserve_card.delta_label.text()
-    assert "1.5 meses cobertos" in reserve_card.delta_label.text()
+    assert "1,5 meses cobertos" in reserve_card.delta_label.text()
 
 
 # ============================================================================

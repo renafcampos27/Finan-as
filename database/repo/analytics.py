@@ -946,6 +946,37 @@ class AnalyticsRepoMixin:
             )
         )
 
+    def category_spend_items(self, start: str, end: str) -> list[Any]:
+        """Movements behind ``category_spend_with_splits``, one row per category.
+
+        Uses the payment date and the same ``[start, end)`` contract.
+        """
+        return list(
+            self.cached_read(
+                ("category_spend_items", start, end),
+                lambda: self._load_category_spend_items(start, end),
+            )
+        )
+
+    def _load_category_spend_items(self, start: str, end: str) -> list[Any]:
+        narrow, bounds = self._date_index_filter(start, end, "<")
+        return self.q(
+            f"""
+            SELECT t.id, t.description, {_FINANCIAL_DATE_SQL} AS date,
+                   COALESCE(s.category, t.category) AS category,
+                   ABS(COALESCE(s.amount, t.amount)) AS amount
+            FROM transactions t
+            LEFT JOIN transaction_meta m ON m.transaction_id=t.id
+            LEFT JOIN transaction_splits s ON s.transaction_id=t.id
+            WHERE {narrow} {_FINANCIAL_DATE_SQL} >= ? AND {_FINANCIAL_DATE_SQL} < ?
+              AND t.amount < 0 AND {_EXTERNAL_FLOW_SQL}
+              AND {_VALID_TRANSACTION_AMOUNT_SQL}
+              AND {_VALID_FINANCIAL_DATE_SQL}
+            ORDER BY t.id
+            """,
+            (*bounds, start, end),
+        )
+
     def _load_category_spend(
         self, date_expr: str, start: str, end: str, basis: str
     ) -> list[Any]:

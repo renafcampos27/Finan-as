@@ -21,7 +21,7 @@ from ui.components.charts.utils import (
     _chart_tooltip_bg,
 )
 from ui.core.theme import Theme
-from utils.helpers import eur, percent, safe_float
+from utils.helpers import decimal_comma, eur, percent, safe_float
 
 
 class ForecastAccuracyChart(StableChart):
@@ -56,8 +56,8 @@ class ForecastAccuracyChart(StableChart):
             )
             self.setAccessibleDescription(
                 f"{len(self.rows)} meses comparados; {accuracy_label} "
-                f"{safe_float(data.get('accuracy_pct')):.1f} por cento, "
-                f"cobertura de {safe_float(data.get('interval_coverage_pct')):.1f} "
+                f"{decimal_comma(safe_float(data.get('accuracy_pct')))} por cento, "
+                f"cobertura de {decimal_comma(safe_float(data.get('interval_coverage_pct')))} "
                 "por cento e penalização por faixas demasiado largas."
             )
         self.invalidate_cache()

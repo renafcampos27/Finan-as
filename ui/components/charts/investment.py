@@ -29,7 +29,7 @@ from ui.components.charts.utils import (
 )
 from ui.core.theme import Theme
 from ui.components.charts.presentation import format_axis_money
-from utils.helpers import eur, safe_float
+from utils.helpers import decimal_comma, eur, safe_float
 
 
 def _percentage(value: float, signed: bool = False) -> str:
@@ -383,7 +383,7 @@ class PortfolioContributionChart(StableChart):
         gap = data.get("return_gap_pp", data.get("fee_impact_pp")) if data.get("net_return_pct") is not None else None
         gap_text = (
             "não disponível" if gap is None else
-            "••• p.p." if theme.privacy else f"{safe_float(gap):.1f} p.p."
+            "••• p.p." if theme.privacy else f"{decimal_comma(safe_float(gap))} p.p."
         )
         self.setAccessibleDescription(
             f"{'•••' if theme.privacy else len(self.rows)} ativos. Rentabilidade líquida ponderada "

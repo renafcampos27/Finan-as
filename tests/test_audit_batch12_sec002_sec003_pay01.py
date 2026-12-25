@@ -145,9 +145,8 @@ def test_sec002_movements_export_off_thread_uses_gui_thread(qapp) -> None:
 
     constructing_threads: list[object] = []
 
-    def _spy_printer_factory(*args: object, **kwargs: object) -> MagicMock:
+    def _spy_paint(*_args: object) -> None:
         constructing_threads.append(QThread.currentThread())
-        return MagicMock()
 
     rows = [
         {
@@ -160,31 +159,28 @@ def test_sec002_movements_export_off_thread_uses_gui_thread(qapp) -> None:
     ]
     out_mov = Path(tempfile.gettempdir()) / "sec002_mov.pdf"
 
-    with patch(
-        "PySide6.QtPrintSupport.QPrinter", side_effect=_spy_printer_factory
-    ):
-        with patch("PySide6.QtGui.QTextDocument.print_"):
-            errors: list[BaseException] = []
-            done = threading.Event()
+    with patch("services.export_documents._paint_movements", side_effect=_spy_paint):
+        errors: list[BaseException] = []
+        done = threading.Event()
 
-            def worker() -> None:
-                try:
-                    export_movements_to_pdf_file(rows, str(out_mov))
-                except BaseException as exc:
-                    errors.append(exc)
-                finally:
-                    done.set()
+        def worker() -> None:
+            try:
+                export_movements_to_pdf_file(rows, str(out_mov))
+            except BaseException as exc:
+                errors.append(exc)
+            finally:
+                done.set()
 
-            thread = threading.Thread(target=worker, name="sec002-worker-mov")
-            thread.start()
-            deadline = time.monotonic() + 30
-            while not done.is_set() and time.monotonic() < deadline:
-                QApplication.processEvents()
-                time.sleep(0.01)
-            thread.join(timeout=10)
+        thread = threading.Thread(target=worker, name="sec002-worker-mov")
+        thread.start()
+        deadline = time.monotonic() + 30
+        while not done.is_set() and time.monotonic() < deadline:
+            QApplication.processEvents()
+            time.sleep(0.01)
+        thread.join(timeout=10)
 
-            assert done.is_set(), "worker did not finish"
-            assert not errors, f"worker raised: {errors!r}"
+        assert done.is_set(), "worker did not finish"
+        assert not errors, f"worker raised: {errors!r}"
 
     assert len(constructing_threads) == 1
     assert constructing_threads[0] is QApplication.instance().thread()

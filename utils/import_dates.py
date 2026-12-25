@@ -77,6 +77,18 @@ def parse_import_date(value: str, date_format: str = "") -> tuple[date | None, b
     return parse_flexible_date(text), False
 
 
+def portuguese_import_date_format(values) -> str:
+    """Return the day-first format that fits every date of the column, if any."""
+    formats = {"%d/%m/%Y", "%d/%m/%y"}
+    found = False
+    for value in values:
+        candidates = import_date_candidates(str(value or ""))
+        if candidates:
+            found = True
+            formats &= set(candidates)
+    return next(iter(formats)) if found and len(formats) == 1 else ""
+
+
 def detect_import_date_format(values) -> str:
     """Infer only when the whole numeric column has one possible ordering."""
     compatible: set[str] | None = None

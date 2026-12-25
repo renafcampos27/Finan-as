@@ -23,7 +23,6 @@ def test_investment_detail_opens_company_analysis_and_compares_report(empty_prof
         fund_id = repo.add_holding("Synthetic ETF", "ETF", "Test broker", 500, 300)
         unknown_id = repo.add_holding("Synthetic stock", "Ações", "Test broker", 300, 200)
         window.goto("carteira")
-        window._finish_page_transition()
         page = window.pages["carteira"]
         page.refresh()
         assert page._company_analysis_section({"id": fund_id}) is None
