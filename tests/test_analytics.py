@@ -2283,7 +2283,8 @@ def test_financial_score_2_is_explainable_and_has_one_hundred_point_weight(
     assert score["grade"] in {"A+", "A", "B+", "B", "C+", "C", "D", "E"}
     assert len(score["dimensions"]) == len(score["criteria"]) == 7
     assert sum(row["max_points"] for row in score["dimensions"]) == pytest.approx(100)
-    assert len(score["trend"]) == 12
+    # Only the months that have movements: an empty one has no score.
+    assert len(score["trend"]) == 6
     assert 0 <= score["confidence"] <= 100
     assert score["data_as_of"] == "2026-06-16"
     assert score["actions"]

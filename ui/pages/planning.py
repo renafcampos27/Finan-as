@@ -22,6 +22,7 @@ configure_qt_runtime()
 
 try:
     from PySide6.QtCore import QTimer, Qt
+    from PySide6.QtGui import QColor
     from PySide6.QtWidgets import (
         QAbstractItemView,
         QComboBox,
@@ -37,6 +38,7 @@ try:
         QPushButton,
         QSizePolicy,
         QTableWidget,
+        QWidget,
     )
 except (
     Exception
@@ -45,6 +47,7 @@ except (
     print(exc)
     sys.exit(1)
 
+from ui.components.cards import EmptyStateWidget
 from ui.components import (
     BillCalendarWidget,
     BudgetForecastChart,
@@ -336,7 +339,19 @@ class BudgetsPage(BasePage):
         self.smart_budget_card.v.addLayout(smart_actions)
         self.smart_budget_card.v.addWidget(self.smart_budget_table)
         self.add_page_actions(top)
-        self.body.addLayout(self.summary)
+        self.summary_host = QWidget()
+        self.summary_host.setLayout(self.summary)
+        self.summary.setContentsMargins(0, 0, 0, 0)
+        self.body.addWidget(self.summary_host)
+        self.no_budget = EmptyStateWidget(
+            "🎯",
+            "Ainda não tens limites",
+            "Diz quanto recebes e a app sugere um limite para cada categoria.",
+            "Criar orçamento",
+            self.open_assistant,
+        )
+        self.no_budget.hide()
+        self.body.addWidget(self.no_budget)
         # The same categories three times over: one view at a time is enough.
         self.body.addWidget(
             self.add_sections(
@@ -373,6 +388,17 @@ class BudgetsPage(BasePage):
                 "Orçamentos gerados pelo assistente aplicados."
             )
             self.refresh()
+
+    def _apply_sections(self) -> None:
+        """Without a single limit there is nothing to compare: offer to create it."""
+        super()._apply_sections()
+        empty = bool(getattr(self, "_no_limits", False))
+        self.no_budget.setVisible(empty)
+        self.section_bar.setVisible(not empty)
+        self.summary_host.setVisible(not empty)
+        if empty:
+            for card in (self.forecast_card, self.smart_budget_card, self.execution_card):
+                card.hide()
 
     def _forecast(self) -> dict[str, Any]:
         key = self.month.currentData() or date.today().strftime("%Y-%m")
@@ -436,6 +462,8 @@ class BudgetsPage(BasePage):
         critical_count = int(forecast.get("over_count", 0) or 0) + int(
             forecast.get("risk_count", 0) or 0
         )
+        self._no_limits = not total_budget
+        self._apply_sections()
         self.clear_summary()
         data = [
             (
@@ -1310,8 +1338,8 @@ class ScheduledPaymentsPage(BasePage):
     def __init__(self, app: "LiquidFinanceApp"):
         super().__init__(
             app,
-            "Contas a pagar",
-            "Compras, serviços, subscrições e prestações debitadas mais tarde",
+            "A pagar e receber",
+            "O que vai sair e entrar nas tuas contas",
         )
         top = QHBoxLayout()
         self.calendar_toggle_btn = QPushButton("📅 Ocultar calendário")
@@ -1320,9 +1348,12 @@ class ScheduledPaymentsPage(BasePage):
         self.calendar_toggle_btn.setChecked(True)
         self.add_btn = QPushButton("+ Novo pagamento")
         self.add_btn.setObjectName("Primary")
+        self.income_btn = QPushButton("+ Nova receita")
+        self.income_btn.setObjectName("Secondary")
+        self.income_btn.setToolTip("Agendar o salário ou outra receita")
         self.edit_btn = QPushButton("Editar")
         self.launch_btn = QPushButton("Lançar em falta")
-        self.launch_btn.setToolTip("Registar os pagamentos em falta até hoje")
+        self.launch_btn.setToolTip("Registar o que já devia ter saído ou entrado até hoje")
         self.delete_btn = QPushButton("Eliminar")
         self.delete_btn.setObjectName("Danger")
         top.addWidget(self.calendar_toggle_btn)
@@ -1330,11 +1361,12 @@ class ScheduledPaymentsPage(BasePage):
         top.addWidget(self.launch_btn)
         top.addWidget(self.edit_btn)
         top.addWidget(self.delete_btn)
+        top.addWidget(self.income_btn)
         top.addWidget(self.add_btn)
 
         self.bill_calendar = BillCalendarWidget(lambda: self.app.theme, self)
         self.calendar_card = GlassCard(
-            "📅 Contas e subscrições do mês", strong=True
+            "📅 Calendário", strong=True
         )
         self.calendar_card.v.addWidget(self.bill_calendar)
 
@@ -1350,8 +1382,8 @@ class ScheduledPaymentsPage(BasePage):
                 "Início",
                 "Dia",
                 "Duração",
-                "Pago",
-                "Próximo débito",
+                "Feitos",
+                "Próxima data",
             ]
         )
         self.table.setColumnHidden(0, True)
@@ -1361,14 +1393,14 @@ class ScheduledPaymentsPage(BasePage):
         self.table.verticalHeader().setVisible(False)
         self.table.setMinimumHeight(280)
         self.table.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
-        card = GlassCard("Pagamentos configurados", strong=True)
+        card = GlassCard("Agendados", strong=True)
         card.v.addWidget(self.table)
         self.empty_state = self.add_empty_state(
             card,
             self.table,
             "⏳",
-            "Ainda não tens pagamentos futuros",
-            "Regista rendas, seguros ou prestações para não falhares nenhum.",
+            "Ainda não tens nada agendado",
+            "Junta a renda, o seguro ou o salário e a app conta com eles.",
             "+ Novo pagamento",
             self.add_payment,
         )
@@ -1377,6 +1409,7 @@ class ScheduledPaymentsPage(BasePage):
         self.body.addWidget(card)
         self.calendar_toggle_btn.toggled.connect(self._toggle_bill_calendar)
         self.add_btn.clicked.connect(self.add_payment)
+        self.income_btn.clicked.connect(self.add_income)
         self.edit_btn.clicked.connect(self.edit_selected)
         self.launch_btn.clicked.connect(self.launch_due)
         self.delete_btn.clicked.connect(self.delete_selected)
@@ -1406,7 +1439,8 @@ class ScheduledPaymentsPage(BasePage):
             vals = [
                 row["id"],
                 row["name"],
-                eur(row["amount"], self.app.theme.privacy),
+                ("+" if self.payments_service.is_income(row) else "")
+                + eur(row["amount"], self.app.theme.privacy),
                 row["category"],
                 row["payment_method"],
                 table_date(row["start_date"]),
@@ -1419,10 +1453,15 @@ class ScheduledPaymentsPage(BasePage):
                 item = QTableWidgetItem(str(v))
                 if c in (2, 6, 7, 8):
                     item.setTextAlignment(Qt.AlignRight | Qt.AlignVCenter)
+                if c == 2 and self.payments_service.is_income(row):
+                    item.setForeground(QColor(self.app.theme.positive))
                 self.table.setItem(r, c, item)
 
-    def add_payment(self):
-        d = ScheduledPaymentDialog(self.repo, self)
+    def add_income(self):
+        self.add_payment(income=True)
+
+    def add_payment(self, _checked: bool = False, *, income: bool = False):
+        d = ScheduledPaymentDialog(self.repo, self, income=income)
         if d.exec() == QDialog.Accepted:
             data = d.get_data()
             if not data["name"]:
@@ -1439,6 +1478,7 @@ class ScheduledPaymentsPage(BasePage):
                 data["debit_day"],
                 data["months"],
                 data["notes"],
+                kind=data["kind"],
             )
             self.app.notify_data_changed()
 
@@ -1463,12 +1503,12 @@ class ScheduledPaymentsPage(BasePage):
     def edit_selected(self):
         sid = self.selected_id()
         if not sid:
-            QMessageBox.information(self, APP_TITLE, "Seleciona um pagamento futuro.")
+            QMessageBox.information(self, APP_TITLE, "Seleciona primeiro uma linha.")
             return
         row = self.repo.scheduled_payment_by_id(sid)
         if not row:
             QMessageBox.warning(
-                self, APP_TITLE, "Não encontrei o pagamento selecionado."
+                self, APP_TITLE, "Não encontrei o que selecionaste."
             )
             self.refresh()
             return
@@ -1502,7 +1542,7 @@ class ScheduledPaymentsPage(BasePage):
             QMessageBox.question(
                 self,
                 APP_TITLE,
-                "Eliminar este pagamento futuro?\n\nEsta ação pode ser desfeita com Ctrl+Z.",
+                "Eliminar este agendamento?\n\nEsta ação pode ser desfeita com Ctrl+Z.",
             )
             == QMessageBox.Yes
         ):

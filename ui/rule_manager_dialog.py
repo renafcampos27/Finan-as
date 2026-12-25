@@ -50,7 +50,7 @@ class CategoryRuleManagerDialog(LiquidSheetDialog):
         self._last_preview: list[dict[str, Any]] = []
         self.applied_count: int = 0
         self.setObjectName("CategoryRuleManagerDialog")
-        self.setWindowTitle("Gestor de Regras Automáticas · Dry-Run")
+        self.setWindowTitle("Regras de categorias")
         self.setModal(True)
         if host is not None:
             self.setStyleSheet(host.styleSheet())
@@ -64,13 +64,13 @@ class CategoryRuleManagerDialog(LiquidSheetDialog):
         self.content_layout.setSpacing(10)
         self.set_content_layout(self.content_layout)
 
-        heading = QLabel("⚙️ Gestor de Regras Automáticas (Pré-visualização Dry-Run)")
+        heading = QLabel("⚙️ Regras de categorias")
         heading.setObjectName("SectionTitle")
         self.content_layout.addWidget(heading)
 
         intro = QLabel(
             "Cria, testa e elimina regras de categorização por palavra-chave. "
-            "O modo Dry-Run mostra exatamente que movimentos mudam antes de gravar na base de dados."
+            "Vê o que vai mudar antes de aplicar."
         )
         intro.setObjectName("Subtle")
         intro.setWordWrap(True)
@@ -106,7 +106,7 @@ class CategoryRuleManagerDialog(LiquidSheetDialog):
         self.rules_table = QTableWidget(0, 4)
         self.rules_table.setObjectName("CategoryRulesTable")
         self.rules_table.setHorizontalHeaderLabels(
-            ["ID", "Palavra-chave", "Categoria destino", "Impacto (Dry-Run)"]
+            ["ID", "Palavra-chave", "Categoria destino", "Movimentos"]
         )
         self.rules_table.setColumnHidden(0, True)
         r_hdr = self.rules_table.horizontalHeader()
@@ -134,7 +134,7 @@ class CategoryRuleManagerDialog(LiquidSheetDialog):
                 "scoped",
             )
             self.scope_combo.setCurrentIndex(1)
-        self.preview_btn = QPushButton("🔍 Simular Dry-Run")
+        self.preview_btn = QPushButton("🔍 Ver o que muda")
         self.preview_btn.setObjectName("Secondary")
         self.preview_btn.setMinimumHeight(36)
         self.preview_summary = QLabel()
@@ -295,11 +295,11 @@ class CategoryRuleManagerDialog(LiquidSheetDialog):
 
         if not matches:
             self.preview_summary.setText(
-                f"Dry-Run ({mode_note}): 0 movimentos alterados — base de dados intacta."
+                f"Nenhum movimento muda ({mode_note})."
             )
         else:
             self.preview_summary.setText(
-                f"Dry-Run ({mode_note}): {len(matches)} movimento(s) prontos a recategorizar "
+                f"{len(matches)} movimento(s) a mudar ({mode_note}) "
                 "(nenhuma alteração gravada até clicares em «Aplicar alterações»)."
             )
         # Apply button only enabled when saved rules (no unsaved draft) have pending changes

@@ -441,6 +441,7 @@ class FinanceCenterPage(BasePage):
             "recorded": "Movimento já registado",
             "subscription": "Subscrição prevista",
             "scheduled": "Pagamento planeado",
+            "scheduled_income": "Receita agendada",
             "recurring_income": "Receita recorrente estimada",
         }
         payload = movement_detail_payload(
@@ -747,6 +748,7 @@ class FinanceCenterPage(BasePage):
             "recurring_income": ("💶", "Receita prevista", GREEN),
             "subscription": ("🔁", "Subscrição", ORANGE),
             "scheduled": ("🧾", "Pagamento agendado", RED),
+            "scheduled_income": ("💶", "Receita agendada", GREEN),
             "recorded": ("✅", "Já registado", BLUE),
         }
         icon, source_label, accent = source_info.get(source, ("📌", "Evento", BLUE))

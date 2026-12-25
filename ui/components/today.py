@@ -60,7 +60,11 @@ class SpendTodayCard(GlassCard):
     def set_data(self, info: dict[str, Any], *, privacy: bool) -> None:
         if not info.get("available"):
             self.amount_label.setText("—")
-            self.left_label.setText("Regista movimentos para veres quanto podes gastar.")
+            self.left_label.setText(
+                "Indica o saldo da tua conta para veres quanto podes gastar."
+                if info.get("needs_balance")
+                else "Regista movimentos para veres quanto podes gastar."
+            )
             self.bar.hide()
             self.set_note("allowance", "")
             return

@@ -109,10 +109,10 @@ class CrisisDrawdownManager:
 
         # Tranches de Drawdown (Queda % do S&P 500 do pico)
         self.tranches = [
-            (-0.10, 0.15, "Correction Entry: Iniciar compras táticas"),
-            (-0.20, 0.25, "Bear Market Entry: Alocação com desconto de múltiplos"),
-            (-0.30, 0.30, "Deep Bear Crash: Implantação pesada de liquidez (Meta do Plano)"),
-            (-0.40, 0.20, "Generational Crisis: Alocação de convicção máxima"),
+            (-0.10, 0.15, "primeiras compras"),
+            (-0.20, 0.25, "preços já com desconto"),
+            (-0.30, 0.30, "o maior degrau"),
+            (-0.40, 0.20, "queda rara"),
             (-0.50, 0.10, "Capitulation Bottom: Varredura final de liquidez"),
         ]
 

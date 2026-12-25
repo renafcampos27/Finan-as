@@ -40,6 +40,8 @@ except (
     sys.exit(1)
 
 from ui.components import GlassCard
+from ui.components.cards import EmptyStateWidget
+from ui.components.chat import ChatInput, ChatView
 from ui.core import BasePage, FlowLayout
 from ui.core.smart_table import SmartTableWidgetItem as QTableWidgetItem
 from ui.workers import AsyncTask
@@ -57,12 +59,25 @@ if TYPE_CHECKING:
     from main import LiquidFinanceApp
 
 
+#: What each suggestion says, and what to write when it asks for a detail.
+SUGGESTIONS = {
+    "month": ("Como correu o mês?", ""),
+    "budget": ("Sugere um orçamento", ""),
+    "audit": ("Procura problemas", ""),
+    "categories": ("Arruma as categorias", ""),
+    "sentiment": ("Os meus hábitos", ""),
+    "simulator": ("E se eu comprar…", "O que queres comprar, e por quanto?"),
+    "vacation": ("Planear uma viagem", "Para onde, e com que orçamento?"),
+}
+ASKS_FIRST = ("simulator", "vacation")
+
+
 class AIAssistantPage(BasePage):
     def __init__(self, app: "LiquidFinanceApp"):
         super().__init__(
             app,
-            "Assistente IA Gemini",
-            "Análise financeira com Google Gemini, com controlo de privacidade",
+            "Conversar com a IA",
+            "Perguntas sobre o teu dinheiro, com o Google Gemini",
         )
         self.ai_service = app.ai_service
         self.ai_task = AsyncTask(
@@ -80,26 +95,8 @@ class AIAssistantPage(BasePage):
         self.ai_elapsed_timer = QTimer(self)
         self.ai_elapsed_timer.setInterval(1000)
         self.ai_elapsed_timer.timeout.connect(self._update_ai_elapsed)
-        # This page contains long AI answers. Let the body use the available height
-        # instead of staying at a fixed compact height, while keeping content anchored.
-        try:
-            self.layout().setStretch(1, 1)
-            self.layout().setStretch(2, 0)
-        except Exception as _exc:
-            log_exception(
-                f"{type(self).__name__} failed to adjust AI page stretch", _exc
-            )
-        top = GlassCard("Estado da ligação", strong=True)
-        top.v.setSpacing(8)
-        self.status = QLabel()
-        self.status.setObjectName("Subtle")
-        self.status.setWordWrap(True)
         self.month = QComboBox()
-        self.month.setMinimumWidth(135)
-        self.month.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Fixed)
         self.year = QComboBox()
-        self.year.setMinimumWidth(96)
-        self.year.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Fixed)
         for y in self.repo.available_years():
             self.year.addItem(str(y), y)
         current_y = str(date.today().year)
@@ -109,111 +106,104 @@ class AIAssistantPage(BasePage):
         for i, name in enumerate(PT_MONTHS, 1):
             self.month.addItem(name.capitalize(), i)
         self.month.setCurrentIndex(date.today().month - 1)
-        self.open_settings = QPushButton("Definições de IA")
-        self.test = QPushButton("Testar Gemini")
-        for b in [self.open_settings, self.test]:
-            b.setMinimumWidth(145)
-            b.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Fixed)
-        row_widget = QWidget()
-        row = FlowLayout(row_widget, margin=0, hspacing=8, vspacing=8)
-        lbl_year = QLabel("Ano")
-        lbl_month = QLabel("Mês")
-        for label in (lbl_year, lbl_month):
-            label.setFixedHeight(40)  # Centred beside the 40 px fields.
-        for w in [
-            lbl_year,
-            self.year,
-            lbl_month,
+        self.open_settings = QPushButton("⚙")
+        self.open_settings.setToolTip("Definições da IA")
+        self.open_settings.setAccessibleName("Definições da IA")
+        self.open_settings.setObjectName("Secondary")
+        self.history_btn = QPushButton("🕘 Guardadas")
+        self.history_btn.setToolTip("Ver as conversas guardadas")
+        self.history_btn.setObjectName("Secondary")
+        self.history_btn.setCheckable(True)
+        top = QHBoxLayout()
+        top.addStretch()
+        for widget in (
+            QLabel("Mês"),
             self.month,
+            QLabel("Ano"),
+            self.year,
+            self.history_btn,
             self.open_settings,
-            self.test,
-        ]:
-            row.addWidget(w)
-        top.v.addWidget(self.status)
-        top.v.addWidget(row_widget)
-
-        actions = GlassCard("Ações da IA", strong=True)
-        action_wrap = QWidget()
-        action_flow = FlowLayout(action_wrap, margin=0, hspacing=8, vspacing=8)
-        self.btn_month = QPushButton("Analisar mês")
-        self.btn_budget = QPushButton("Sugerir orçamento")
-        self.btn_audit = QPushButton("Auditoria financeira")
-        self.btn_categories = QPushButton("Sugerir categorias")
-        self.btn_questions = QPushButton("Responder pergunta")
-        self.btn_sentiment = QPushButton("Análise Sentimental")
-        self.btn_simulator = QPushButton("Simulador E Se?")
-        self.btn_vacation = QPushButton("Planeador de Férias")
-        for i, b in enumerate(
-            [
-                self.btn_month,
-                self.btn_budget,
-                self.btn_audit,
-                self.btn_categories,
-                self.btn_sentiment,
-                self.btn_simulator,
-                self.btn_vacation,
-                self.btn_questions,
-            ]
         ):
-            if i == 0:
-                b.setObjectName("Primary")
-            b.setMinimumWidth(170)
-            b.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Fixed)
-            action_flow.addWidget(b)
+            top.addWidget(widget)
+        self.add_page_actions(top)
+
+        self.connect_card = EmptyStateWidget(
+            "✨",
+            "Liga o Gemini para conversar",
+            "Precisas de uma chave gratuita da Google. A app funciona sem isto.",
+            "Abrir definições",
+            lambda: self.app.open_settings("ai"),
+        )
+
+        self.chat_card = GlassCard(strong=True)
+        self.chat_card.setProperty("pageCardKey", "ai_chat")
+        self.chat_card.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
+        self.chat = ChatView()
+        self.chat_card.v.addWidget(self.chat, 1)
+        self.suggestions = QWidget()
+        chips = FlowLayout(self.suggestions, margin=0, hspacing=8, vspacing=8)
+        self.mode_buttons: dict[str, QPushButton] = {}
+        for mode, (label, _placeholder) in SUGGESTIONS.items():
+            chip = QPushButton(label)
+            chip.setObjectName("Chip")
+            chip.setCursor(Qt.PointingHandCursor)
+            chip.setCheckable(mode in ASKS_FIRST)
+            if mode in ASKS_FIRST:
+                chip.clicked.connect(lambda _checked=False, m=mode: self._choose_mode(m))
+            else:
+                chip.clicked.connect(lambda _checked=False, m=mode: self.run_ai(m))
+            chips.addWidget(chip)
+            self.mode_buttons[mode] = chip
+        self.chat_card.v.addWidget(self.suggestions)
+        composer = QHBoxLayout()
+        composer.setSpacing(8)
+        self.question = ChatInput()
+        self.question.setAccessibleName("A tua pergunta")
+        self.question.submitted.connect(self.send)
+        self.btn_questions = QPushButton("Enviar")
+        self.btn_questions.setObjectName("Primary")
         self.cancel_ai = QPushButton("Cancelar")
-        self.cancel_ai.setMinimumWidth(120)
-        self.cancel_ai.setEnabled(False)
-        action_flow.addWidget(self.cancel_ai)
-        actions.v.addWidget(action_wrap)
-
-        question_card = GlassCard("Pergunta livre")
-        self.question = QTextEdit()
-        self.question.setPlaceholderText(
-            "Ex.: Porque poupei menos? (Pergunta) / Quero comprar uma PS5 por 500€ (Simulador) / Férias em Paris com 1500€ (Planeador)"
+        self.cancel_ai.hide()
+        composer.addWidget(self.question, 1)
+        composer.addWidget(self.btn_questions, 0, Qt.AlignBottom)
+        composer.addWidget(self.cancel_ai, 0, Qt.AlignBottom)
+        self.chat_card.v.addLayout(composer)
+        self.status = QLabel()
+        self.status.setObjectName("Subtle")
+        self.status.setWordWrap(True)
+        self.status.setToolTip(
+            "Por norma só seguem totais. Quando um pedido precisa dos movimentos, "
+            "a app mostra quantos e que campos vão, antes de enviar. "
+            "A IA nunca altera os teus dados."
         )
-        self.question.setMinimumHeight(78)
-        self.question.setMaximumHeight(150)
-        self.question.setLineWrapMode(QTextEdit.WidgetWidth)
-        self.question.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
-        question_card.v.addWidget(self.question)
+        self.chat_card.v.addWidget(self.status)
+        self._mode = "question"
+        self._history_total = 0
+        self._choose_mode("question")
 
-        output = GlassCard("Resposta", strong=True)
-        self.output = QTextEdit()
-        self.output.setReadOnly(True)
-        self.output.setLineWrapMode(QTextEdit.WidgetWidth)
-        self.output.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
-        self.output.setMinimumHeight(360)
-        self.output.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
-        self.output.setPlaceholderText(
-            "As respostas da IA aparecem aqui. As sugestões não são aplicadas automaticamente."
-        )
-        output.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
-        output.v.addWidget(self.output, 1)
-
-        history = GlassCard("Histórico de conversas IA")
+        self.history_card = GlassCard("🕘 Conversas guardadas", strong=True)
+        history = self.history_card
         history.v.setSpacing(8)
         hist_controls = QWidget()
         hist_flow = FlowLayout(hist_controls, margin=0, hspacing=8, vspacing=8)
-        hist_flow.addWidget(QLabel("Filtro"))
         self.history_filter = QComboBox()
         self.history_filter.setMinimumWidth(170)
+        self.history_filter.setAccessibleName("Mês das conversas")
         hist_flow.addWidget(self.history_filter)
-        self.history_reload = QPushButton("Atualizar")
-        self.history_load = QPushButton("Carregar resposta")
-        self.history_delete = QPushButton("Eliminar entrada")
-        self.history_clear_month = QPushButton("Limpar mês")
+        self.history_load = QPushButton("Abrir")
+        self.history_delete = QPushButton("Eliminar")
+        self.history_delete.setObjectName("Danger")
+        self.history_clear_month = QPushButton("Eliminar as deste mês")
+        self.history_clear_month.setObjectName("Danger")
         self.history_load_more = QPushButton("Carregar mais")
         self.history_load_more.setObjectName("Secondary")
         self.history_load_more.setVisible(False)
         for b in [
-            self.history_reload,
             self.history_load,
             self.history_delete,
             self.history_clear_month,
             self.history_load_more,
         ]:
-            b.setMinimumWidth(120)
-            b.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Fixed)
             hist_flow.addWidget(b)
         history.v.addWidget(hist_controls)
         self.history_status = QLabel()
@@ -232,45 +222,24 @@ class AIAssistantPage(BasePage):
         self.history_table.setMinimumHeight(220)
         self.history_table.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
         hh = self.history_table.horizontalHeader()
-        hh.setSectionResizeMode(0, QHeaderView.ResizeToContents)
-        hh.setSectionResizeMode(1, QHeaderView.ResizeToContents)
-        hh.setSectionResizeMode(2, QHeaderView.ResizeToContents)
-        hh.setSectionResizeMode(3, QHeaderView.ResizeToContents)
+        for column in range(4):
+            hh.setSectionResizeMode(column, QHeaderView.ResizeToContents)
         hh.setSectionResizeMode(4, QHeaderView.Stretch)
         history.v.addWidget(self.history_table, 1)
+        self.history_card.hide()
 
-        privacy = GlassCard("Privacidade")
-        txt = QLabel(
-            "A app aplica as escolhas de privacidade antes de preparar cada pedido. "
-            "O modo agregado exclui descrições e contas; operações que precisam de "
-            "movimentos detalhados mostram os campos e a quantidade antes do envio, "
-            "quando essa confirmação está ativa. Identificadores pessoais comuns são "
-            "ocultados e a IA nunca altera dados sem confirmação."
-        )
-        txt.setObjectName("Subtle")
-        txt.setWordWrap(True)
-        privacy.v.addWidget(txt)
-
-        self.body.addWidget(top)
-        self.body.addWidget(actions)
-        self.body.addWidget(question_card)
-        self.body.addWidget(output, 8)
-        self.body.addWidget(history, 4)
-        self.body.addWidget(privacy)
+        self.body.addWidget(self.connect_card)
+        self.body.addWidget(self.chat_card, 8)
+        self.body.addWidget(self.history_card, 4)
+        self._filler = QWidget()
+        self._filler.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Expanding)
+        self.body.addWidget(self._filler, 1)
 
         self.open_settings.clicked.connect(lambda: self.app.open_settings("ai"))
-        self.test.clicked.connect(self.test_gemini)
-        self.btn_month.clicked.connect(lambda: self.run_ai("month"))
-        self.btn_budget.clicked.connect(lambda: self.run_ai("budget"))
-        self.btn_audit.clicked.connect(lambda: self.run_ai("audit"))
-        self.btn_categories.clicked.connect(lambda: self.run_ai("categories"))
-        self.btn_sentiment.clicked.connect(lambda: self.run_ai("sentiment"))
-        self.btn_simulator.clicked.connect(lambda: self.run_ai("simulator"))
-        self.btn_vacation.clicked.connect(lambda: self.run_ai("vacation"))
-        self.btn_questions.clicked.connect(lambda: self.run_ai("question"))
+        self.history_btn.toggled.connect(self._show_history)
+        self.btn_questions.clicked.connect(self.send)
         self.cancel_ai.clicked.connect(self.cancel_ai_request)
         self.history_filter.currentIndexChanged.connect(self.refresh_history)
-        self.history_reload.clicked.connect(self.refresh_history_months)
         self.history_load_more.clicked.connect(self.load_more_history)
         self.history_load.clicked.connect(self.load_selected_history)
         self.history_delete.clicked.connect(self.delete_selected_history)
@@ -278,11 +247,56 @@ class AIAssistantPage(BasePage):
         self.history_table.doubleClicked.connect(
             lambda *_: self.load_selected_history()
         )
+        self.enable_with_selection(
+            self.history_table, self.history_load, self.history_delete
+        )
         self._history_page_size = 100
         self._history_loaded_limit = self._history_page_size
         self._history_total = 0
+        self.chat.add(
+            "Olá! Pergunta o que quiseres sobre o teu dinheiro, ou escolhe uma sugestão.",
+            "note",
+        )
         self.refresh()
         self.refresh_history_months()
+
+    def _choose_mode(self, mode: str) -> None:
+        """Some suggestions need one more detail, written in the same box."""
+        self._mode = mode if mode != self._mode or mode == "question" else "question"
+        for key in ASKS_FIRST:
+            self.mode_buttons[key].setChecked(key == self._mode)
+        self.question.setPlaceholderText(
+            SUGGESTIONS[self._mode][1]
+            if self._mode in SUGGESTIONS
+            else "Ex.: Porque poupei menos este mês?"
+        )
+        if self._mode in ASKS_FIRST:
+            self.question.setFocus()
+
+    def send(self) -> None:
+        if self.btn_questions.isEnabled():
+            self.run_ai(self._mode)
+
+    def _show_history(self, visible: bool) -> None:
+        self.history_card.setProperty("open", visible)
+        self.history_card.setVisible(visible)
+        if visible:
+            self.refresh_history_months()
+        self._sync_app_content_size()
+
+    def apply_card_preferences(self) -> None:
+        super().apply_card_preferences()
+        self.history_card.setVisible(self.history_btn.isChecked())
+        self._show_connection()
+
+    def _show_connection(self) -> None:
+        prefs = self.ai_service.preferences()
+        ready = bool(prefs.get("enabled") and prefs.get("has_api_key"))
+        self.connect_card.setVisible(not ready)
+        self.chat_card.setVisible(ready)
+        self._filler.setVisible(not ready)
+        if self._page_actions is not None:
+            self._page_actions.setVisible(ready or self._history_total > 0)
 
     def ym(self) -> str:
         return f"{int(self.year.currentData())}-{int(self.month.currentData()):02d}"
@@ -301,7 +315,10 @@ class AIAssistantPage(BasePage):
             "budget": "Orçamento",
             "audit": "Auditoria",
             "categories": "Categorias",
-            "question": "Pergunta livre",
+            "sentiment": "Hábitos",
+            "simulator": "E se?",
+            "vacation": "Viagem",
+            "question": "Pergunta",
         }.get(str(action or ""), str(action or "IA"))
 
     def refresh_history_months(self) -> None:
@@ -327,6 +344,7 @@ class AIAssistantPage(BasePage):
         if reset_limit:
             self._history_loaded_limit = self._history_page_size
         month = self.history_filter.currentData() or "Todos"
+        self.history_clear_month.setEnabled(month != "Todos")
         total = self.ai_service.history_count(str(month))
         rows = self.ai_service.history(str(month), self._history_loaded_limit)
         self._history_total = total
@@ -389,36 +407,23 @@ class AIAssistantPage(BasePage):
     def load_selected_history(self) -> None:
         entry_id = self.selected_history_id()
         if not entry_id:
-            self.output.setPlainText("Escolhe primeiro uma conversa no histórico.")
+            self._notify("Escolhe primeiro uma conversa.")
             return
         entry = self.ai_service.history_entry(entry_id)
         if not entry:
-            self.output.setPlainText(
-                "Não consegui encontrar essa entrada no histórico."
-            )
+            self._notify("Já não encontrei essa conversa.")
             return
         response = str(row_get(entry, "response", ""))
         question = str(row_get(entry, "question", ""))
         action = self._action_label(str(row_get(entry, "action", "")))
-        created = str(row_get(entry, "created_at", ""))[:19].replace("T", " ")
-        model = str(row_get(entry, "model", ""))
         month = self._month_label(str(row_get(entry, "month", "")))
-        header = (
-            f"Histórico IA · {action} · {month} · {created} · {model}\n"
-            + "─" * 72
-            + "\n\n"
-        )
-        if question:
-            self.question.setPlainText(question)
-            header += f"Pergunta:\n{question}\n\n" + "─" * 72 + "\n\n"
-        self.output.setPlainText(header + response)
+        self.chat.add(question or f"{action} · {month}", "question")
+        self.chat.add(response, "answer")
 
     def delete_selected_history(self) -> None:
         entry_id = self.selected_history_id()
         if not entry_id:
-            self.output.setPlainText(
-                "Escolhe primeiro uma conversa no histórico para eliminar."
-            )
+            self._notify("Escolhe primeiro uma conversa.")
             return
         if (
             QMessageBox.question(
@@ -433,9 +438,7 @@ class AIAssistantPage(BasePage):
     def clear_history_month(self) -> None:
         month = str(self.history_filter.currentData() or "Todos")
         if month == "Todos":
-            self.output.setPlainText(
-                "Escolhe um mês específico para limpar o histórico desse mês."
-            )
+            self._notify("Escolhe primeiro o mês na lista ao lado.")
             return
         if (
             QMessageBox.question(
@@ -450,24 +453,12 @@ class AIAssistantPage(BasePage):
         self.refresh_history_months()
 
     def refresh(self) -> None:
-        prefs = self.ai_service.preferences()
-        if prefs.get("enabled") and prefs.get("has_api_key"):
-            source = (
-                "variável GEMINI_API_KEY"
-                if prefs.get("use_env") and prefs.get("env_key_present")
-                else "chave guardada localmente"
-            )
-            self.status.setText(
-                f"Gemini ativo · modelo {prefs.get('model')} · chave: {source}"
-            )
-        elif prefs.get("enabled"):
-            self.status.setText(
-                "Gemini está ativo, mas falta configurar a chave API nas Definições."
-            )
-        else:
-            self.status.setText(
-                "Gemini está desligado. Ativa em Definições → IA Gemini."
-            )
+        self.chat.set_privacy(bool(self.app.theme.privacy))
+        self._show_connection()
+        self.status.setText("🔒 Só seguem totais; mostro-te antes se for preciso mais.")
+
+    def _notify(self, text: str) -> None:
+        self.chat.add(text, "note")
 
     def _base_instruction(self) -> str:
         return (
@@ -514,11 +505,7 @@ class AIAssistantPage(BasePage):
 
     def _set_ai_busy(self, busy: bool, message: str = "") -> None:
         controls = [
-            self.test,
-            self.btn_month,
-            self.btn_budget,
-            self.btn_audit,
-            self.btn_categories,
+            *self.mode_buttons.values(),
             self.btn_questions,
             self.open_settings,
             self.year,
@@ -528,10 +515,12 @@ class AIAssistantPage(BasePage):
         for control in controls:
             control.setEnabled(not busy)
         self.cancel_ai.setEnabled(busy)
+        self.cancel_ai.setVisible(busy)
+        self.btn_questions.setVisible(not busy)
         if busy:
             self._ai_busy_message = message
             self._ai_elapsed_seconds = 0
-            self.status.setText(f"{message} · 0 s")
+            self.chat.waiting(f"{message}…")
             self.ai_elapsed_timer.start()
         else:
             self.ai_elapsed_timer.stop()
@@ -540,7 +529,7 @@ class AIAssistantPage(BasePage):
         if not self.ai_task.is_running():
             return
         self._ai_elapsed_seconds += 1
-        self.status.setText(f"{self._ai_busy_message} · {self._ai_elapsed_seconds} s")
+        self.chat.waiting(f"{self._ai_busy_message} · {self._ai_elapsed_seconds} s")
 
     def _start_ai_task(
         self,
@@ -562,13 +551,13 @@ class AIAssistantPage(BasePage):
     def cancel_ai_request(self) -> None:
         if self.ai_task.cancel():
             self.cancel_ai.setEnabled(False)
-            self.status.setText("A cancelar o pedido Gemini…")
+            self.chat.waiting("A cancelar…")
 
     def _on_ai_result(self, value: Any) -> None:
         self.ai_elapsed_timer.stop()
         answer = str(value)
         operation = self._ai_operation
-        self.output.setPlainText(answer)
+        self.chat.settle(answer)
         if operation.get("kind") == "generation":
             try:
                 self.ai_service.save_history(
@@ -586,43 +575,16 @@ class AIAssistantPage(BasePage):
     def _on_ai_error(self, message: str) -> None:
         self.ai_elapsed_timer.stop()
         self._ai_had_error = True
-        if self._ai_operation.get("kind") == "test":
-            detail = (
-                f"Erro ao testar Gemini:\n{message}\n\n"
-                "Confirma a chave API, a ligação à Internet e as permissões da firewall."
-            )
-        else:
-            detail = (
-                f"Erro ao gerar resposta com Gemini:\n{message}\n\n"
-                "Verifica a chave, o modelo e a ligação à Internet."
-            )
-        self.output.setPlainText(detail)
-        self.status.setText(f"Erro Gemini: {message}")
+        self.chat.settle(
+            f"Não consegui responder: {message}\n\n"
+            "Confirma a chave nas Definições e a ligação à Internet.",
+            "error",
+        )
 
     def _on_ai_finished(self, cancelled: bool) -> None:
         self._set_ai_busy(False)
-
-    def test_gemini(self) -> None:
-
-        if self.ai_task.is_running():
-            return
-        self.output.setPlainText("A preparar teste ao Gemini…")
-        try:
-            callback = self.ai_service.prepare_generate(
-                "Responde apenas: ligação OK.",
-                system_instruction=self._base_instruction(),
-            )
-        except Exception as exc:
-            self._ai_operation = {"kind": "test"}
-            self._on_ai_error(str(exc))
-            self._ai_operation = {}
-            return
-        self.output.setPlainText("A testar ligação ao Gemini…")
-        self._start_ai_task(
-            callback,
-            message="A testar ligação ao Gemini",
-            operation={"kind": "test"},
-        )
+        if cancelled:
+            self.chat.settle("Pedido cancelado.", "note")
 
     def run_ai(self, mode: str) -> None:
         if self.ai_task.is_running():
@@ -717,9 +679,7 @@ class AIAssistantPage(BasePage):
         elif mode == "simulator":
             question = self.question.toPlainText().strip()
             if not question:
-                self.output.setPlainText(
-                    "Para o Simulador, escreve na caixa 'Pergunta livre' o que queres simular (ex: 'Comprar um carro de 5000€', 'Aumentar a prestação em 200€')."
-                )
+                self._notify("Escreve o que queres comprar ou mudar, e por quanto.")
                 return
             question_for_prompt = (
                 self.ai_service.sanitize_text(question)
@@ -735,9 +695,7 @@ class AIAssistantPage(BasePage):
         elif mode == "vacation":
             question = self.question.toPlainText().strip()
             if not question:
-                self.output.setPlainText(
-                    "Para o Planeador de Férias, escreve o destino e orçamento na caixa (ex: 'Férias no Japão, orçamento de 2000€')."
-                )
+                self._notify("Escreve o destino e quanto queres gastar.")
                 return
             question_for_prompt = (
                 self.ai_service.sanitize_text(question)
@@ -753,9 +711,7 @@ class AIAssistantPage(BasePage):
         elif mode == "question":
             question = self.question.toPlainText().strip()
             if not question:
-                self.output.setPlainText(
-                    "Escreve primeiro uma pergunta na caixa 'Pergunta livre'."
-                )
+                self.question.setFocus()
                 return
             question_for_prompt = (
                 self.ai_service.sanitize_text(question)
@@ -785,9 +741,7 @@ class AIAssistantPage(BasePage):
                 anonymized=effective_anonymize,
                 rule_count=rule_count,
             ):
-                self.output.setPlainText(
-                    "Envio cancelado. Nenhum dado detalhado foi enviado à IA."
-                )
+                self.chat.settle("Cancelado. Não enviei nada.", "note")
                 return
             history_summary = (
                 f"Pedido com {len(detailed_rows)} movimento(s) e os campos "
@@ -799,6 +753,8 @@ class AIAssistantPage(BasePage):
                 )
             )
 
+        asked = question or f"{SUGGESTIONS[mode][0]} · {self._month_label(self.ym())}"
+        self.chat.ask(asked, "A pensar…")
         try:
             callback = self.ai_service.prepare_generate(
                 prompt,
@@ -810,10 +766,11 @@ class AIAssistantPage(BasePage):
             self._ai_operation = {}
             return
 
-        self.output.setPlainText("A gerar resposta com Gemini…")
+        self.question.clear()
+        self._choose_mode("question")
         self._start_ai_task(
             callback,
-            message="A gerar resposta com Gemini",
+            message="A pensar",
             operation={
                 "kind": "generation",
                 "mode": mode,
@@ -993,7 +950,14 @@ class AssistantPage(BasePage):
         self.income_value.setText(eur(income, privacy))
         self.expenses_value.setText(eur(expenses, privacy))
         self.savings_value.setText(f"{eur(savings, privacy)} · {percent(rate)}")
-        if rate >= 20:
+        started = bool(income or expenses)
+        if not started:
+            self.summary_status.setText("Ainda não há movimentos este mês.")
+        elif not income:
+            self.summary_status.setText(
+                "Regista o que recebeste para veres quanto guardas."
+            )
+        elif rate >= 20:
             self.summary_status.setText(
                 f"🟢 Ritmo saudável: estás a guardar {percent(rate)} das receitas deste mês."
             )
@@ -1013,7 +977,9 @@ class AssistantPage(BasePage):
         self.categories_section.set_content(category_lines)
 
         alert_lines: list[str] = []
-        if rate < 10:
+        if not income:
+            pass  # Nothing to compare the spending with yet.
+        elif rate < 10:
             alert_lines.append(
                 "A taxa de poupança está baixa; revê gastos variáveis e subscrições."
             )

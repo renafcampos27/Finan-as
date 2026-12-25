@@ -154,7 +154,9 @@ def test_bug_r6_priv_02_investments_privacy_masking(qapp, repo):
     assert contrib_item is not None and contrib_item.text() == "••• p.p."
 
     # Check summary text: fee impact and gross/net returns must be masked
-    summary_text = page.holdings_summary.text()
+    assert "1 000" not in page.holdings_summary.text()
+    assert "•••" in page.holdings_summary.text()
+    summary_text = page.holdings_summary.toolTip()
     assert "••• p.p." in summary_text
     assert "•••%" in summary_text
     if hasattr(page, "_monte_carlo_timer"):

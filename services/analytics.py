@@ -1640,6 +1640,8 @@ class AnalyticsService:
         for payment in self.repo.scheduled_payments():
             if int(row_get(payment, "active", 1) or 0) != 1:
                 continue
+            if self.payments_service.is_income(payment):
+                continue
             explicit_terms.add(
                 normalized_subscription_text(row_get(payment, "name", ""))
             )

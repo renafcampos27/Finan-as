@@ -49,8 +49,12 @@ def test_workspace_switcher_hides_duplicate_title_and_keeps_tabs(qapp) -> None:
         assert switcher.title_label.objectName() == "WorkspaceTitle"
         assert switcher.title_label.isHidden()
         assert switcher.buttons["analises"].property("active") == "true"
-        switcher.buttons["historico"].click()
-        assert navigated == ["historico"]
+        switcher.buttons["panorama"].click()
+        assert navigated == ["panorama"]
+        # The month's other pages are tabs inside "Mês", not entries of their own.
+        assert not {"revisao", "historico"} & set(switcher.buttons)
+        switcher.set_active("historico")
+        assert switcher.buttons["panorama"].property("active") == "true"
     finally:
         switcher.close()
         switcher.deleteLater()

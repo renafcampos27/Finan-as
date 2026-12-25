@@ -66,7 +66,17 @@ from ui.core import (
     theme_for_widget,
 )
 from ui.core.smart_table import SmartTableWidgetItem as QTableWidgetItem
-from ui.core.widgets import ReleasedAfterExec, LiquidSheetDialog, OptionalDateEdit
+from ui.components.category_picker import (
+    fill_categories,
+    show_category_icons,
+    with_new_button,
+)
+from ui.core.widgets import (
+    LiquidSheetDialog,
+    OptionalDateEdit,
+    ReleasedAfterExec,
+    more_details_button,
+)
 from ui.core.form_accessibility import bind_field
 # BUG-DLG-04: parse_date estrito deixou de ser usado neste módulo (substituído
 # por parse_flexible_date, tolerante a timestamps ISO).
@@ -97,6 +107,27 @@ def _leave_category_open(combo: QComboBox) -> None:
     combo.setCurrentIndex(-1)
 
 
+def _optional_day(empty_text: str) -> OptionalDateEdit:
+    """A date field that may stay empty; its first day stands for "none"."""
+    field = OptionalDateEdit()
+    field.setCalendarPopup(True)
+    field.setDisplayFormat("dd/MM/yyyy")
+    field.setSpecialValueText(empty_text)
+    field.setMinimumDate(QDate(1970, 1, 1))
+    field.setDate(field.minimumDate())
+    return field
+
+
+def _optional_day_text(field: OptionalDateEdit) -> str:
+    day = field.date()
+    return day.toString("yyyy-MM-dd") if day > field.minimumDate() else ""
+
+
+def _set_optional_day(field: OptionalDateEdit, text: object) -> None:
+    day = QDate.fromString(str(text or "")[:10], "yyyy-MM-dd")
+    field.setDate(day if day.isValid() else field.minimumDate())
+
+
 def _category_was_chosen(dialog: QDialog, combo: QComboBox) -> bool:
     if str(combo.currentText() or "").strip():
         return True
@@ -123,7 +154,7 @@ class TransactionDialog(ReleasedAfterExec, QDialog):
         self.setWindowFlag(Qt.WindowContextHelpButtonHint, False)
         # A centred, ordinary dialog stays crisp.  The former full-window sheet
         # blurred the parent and then expanded back to the complete app bounds.
-        self.setMinimumSize(620, 520)
+        self.setMinimumSize(620, 340)
         self.setSizeGripEnabled(True)
         theme = theme_for_widget(parent)
         dialog_surface = "#111827" if theme.dark else "#F8FAFF"
@@ -185,14 +216,7 @@ class TransactionDialog(ReleasedAfterExec, QDialog):
         )
         self.heading_label.setObjectName("TransactionDialogTitle")
         self.heading_label.setWordWrap(True)
-        subtitle = QLabel(
-            "Revê os dados principais e guarda apenas quando tudo estiver correto.",
-            header,
-        )
-        subtitle.setObjectName("TransactionDialogSubtitle")
-        subtitle.setWordWrap(True)
         header_text.addWidget(self.heading_label)
-        header_text.addWidget(subtitle)
         header_layout.addLayout(header_text, 1)
         main.addWidget(header)
 
@@ -358,6 +382,13 @@ class TransactionDialog(ReleasedAfterExec, QDialog):
         else:
             self._reload_categories()
             self.account.setCurrentText("Conta principal")
+            # A value nobody sees must not be saved as if it had been chosen.
+            self.payment_method.setCurrentIndex(-1)
+            self.payment_method.clearEditText()
+            # One date is enough: the purchase follows it until it is changed.
+            self._purchase_follows = True
+            self.payment_date.dateChanged.connect(self._follow_payment_date)
+            self.purchase_date.dateChanged.connect(self._purchase_date_chosen)
 
         self.attach_btn = QPushButton("+ Adicionar faturas/anexos")
         self.attach_btn.setObjectName("Secondary")
@@ -375,34 +406,57 @@ class TransactionDialog(ReleasedAfterExec, QDialog):
         form.addWidget(self.amount, 0, 3)
         form.addWidget(field_label("Descrição", self.desc), 1, 0)
         form.addWidget(self.desc, 1, 1, 1, 3)
+        category_row, self.new_category_btn = with_new_button(self.category)
+        self.new_category_btn.clicked.connect(self._create_category)
         form.addWidget(field_label("Categoria", self.category), 2, 0)
-        form.addWidget(self.category, 2, 1)
-        form.addWidget(field_label("Subcategoria", self.subcategory), 2, 2)
-        form.addWidget(self.subcategory, 2, 3)
-        form.addWidget(self.category_warning, 3, 1, 1, 3)
-        form.addWidget(field_label("Data da compra", self.purchase_date), 4, 0)
-        form.addWidget(self.purchase_date, 4, 1)
-        form.addWidget(field_label("Pagamento", self.payment_date), 4, 2)
-        form.addWidget(self.payment_date, 4, 3)
-        form.addWidget(field_label("Conta", self.account), 5, 0)
-        form.addWidget(self.account, 5, 1)
+        form.addWidget(category_row, 2, 1)
         form.addWidget(
+            field_label("Data", self.payment_date, accessible_name="Data do movimento"),
+            2,
+            2,
+        )
+        form.addWidget(self.payment_date, 2, 3)
+        form.addWidget(self.category_warning, 3, 1, 1, 3)
+        account_label = field_label("Conta", self.account)
+        form.addWidget(account_label, 4, 0)
+        form.addWidget(self.account, 4, 1)
+        self.details_btn = more_details_button()
+        form.addWidget(self.details_btn, 5, 0, 1, 4, Qt.AlignLeft)
+        details: list[QWidget] = []
+
+        def detail(widget: QWidget, *place: Any) -> None:
+            form.addWidget(widget, *place)
+            details.append(widget)
+
+        detail(field_label("Subcategoria", self.subcategory), 6, 0)
+        detail(self.subcategory, 6, 1)
+        detail(field_label("Data da compra", self.purchase_date), 6, 2)
+        detail(self.purchase_date, 6, 3)
+        detail(
             field_label(
                 "Método", self.payment_method, accessible_name="Método de pagamento"
             ),
-            5,
-            2,
+            7,
+            0,
         )
-        form.addWidget(self.payment_method, 5, 3)
-        form.addWidget(field_label("Comerciante", self.merchant), 6, 0)
-        form.addWidget(self.merchant, 6, 1)
-        form.addWidget(field_label("Etiquetas", self.tags), 6, 2)
-        form.addWidget(self.tags, 6, 3)
-        form.addWidget(field_label("Notas", self.notes), 7, 0, Qt.AlignTop)
-        form.addWidget(self.notes, 7, 1, 1, 3)
-        form.addWidget(field_label("Anexos", self.attach_btn), 8, 0, Qt.AlignTop)
-        form.addWidget(self.attach_btn, 8, 1)
-        form.addWidget(self.attach_label, 8, 2, 1, 2)
+        detail(self.payment_method, 7, 1)
+        detail(field_label("Comerciante", self.merchant), 7, 2)
+        detail(self.merchant, 7, 3)
+        detail(field_label("Etiquetas", self.tags), 8, 0)
+        detail(self.tags, 8, 1, 1, 3)
+        detail(field_label("Notas", self.notes), 9, 0, Qt.AlignTop)
+        detail(self.notes, 9, 1, 1, 3)
+        detail(field_label("Anexos", self.attach_btn), 10, 0, Qt.AlignTop)
+        detail(self.attach_btn, 10, 1)
+        detail(self.attach_label, 10, 2, 1, 2)
+        form.setRowStretch(11, 1)
+        if len(transaction_account_names) < 2:
+            # With a single account there is nothing to choose.
+            details += [account_label, self.account]
+        self._detail_widgets = details
+        self.details_btn.toggled.connect(self._show_details)
+        self.details_btn.setChecked(row is not None and self._has_details())
+        self._show_details(self.details_btn.isChecked())
         buttons = QDialogButtonBox(QDialogButtonBox.Save | QDialogButtonBox.Cancel)
         buttons.accepted.connect(self.accept)
         buttons.rejected.connect(self.reject)
@@ -423,8 +477,9 @@ class TransactionDialog(ReleasedAfterExec, QDialog):
         button_layout.addWidget(buttons)
         main.addWidget(button_area, 0)
         tab_fields = [
-            self.kind, self.amount, self.desc, self.category, self.subcategory,
-            self.purchase_date, self.payment_date, self.account, self.payment_method,
+            self.kind, self.amount, self.desc, self.category, self.new_category_btn,
+            self.payment_date, self.account, self.details_btn, self.subcategory,
+            self.purchase_date, self.payment_method,
             self.merchant, self.tags, self.notes, self.attach_btn,
             save_button, cancel_button,
         ]
@@ -435,18 +490,59 @@ class TransactionDialog(ReleasedAfterExec, QDialog):
         # Apply after Qt calculates size hints, so the initial geometry fits the active screen.
         QTimer.singleShot(0, self, self._fit_initial_geometry)
 
+    def _has_details(self) -> bool:
+        return bool(
+            self.subcategory.currentText().strip()
+            or self.merchant.text().strip()
+            or self.tags.text().strip()
+            or self.notes.toPlainText().strip()
+            or self.payment_method.currentText().strip()
+            or self.purchase_date.date() != self.payment_date.date()
+        )
+
+    def _show_details(self, visible: bool) -> None:
+        for widget in self._detail_widgets:
+            widget.setVisible(visible)
+        if self.isVisible():
+            self._fit_initial_geometry()
+
+    def _follow_payment_date(self, day: QDate) -> None:
+        if self._purchase_follows:
+            self.purchase_date.blockSignals(True)
+            self.purchase_date.setDate(day)
+            self.purchase_date.blockSignals(False)
+
+    def _purchase_date_chosen(self, _day: QDate) -> None:
+        self._purchase_follows = False
+
+    def _create_category(self) -> None:
+        from ui.pages.catalog import new_category
+
+        income = self.kind.currentText() == "Receita"
+        name = new_category(self, self.repo, "income" if income else "expense")
+        if name:
+            self.kind.setCurrentText(
+                "Receita" if self.repo.category_kind(name) == "income" else "Despesa"
+            )
+            self._reload_categories(name)
+
     def _fit_initial_geometry(self) -> None:
         screen = self.screen() or QApplication.primaryScreen()
         if not screen:
             self.resize(760, 680)
             return
         available = screen.availableGeometry()
+        opened = self.details_btn.isChecked()
         self.setMinimumSize(
             min(620, max(1, available.width() - 24)),
-            min(520, max(1, available.height() - 48)),
+            min(520 if opened else 340, max(1, available.height() - 48)),
         )
         target_w = min(780, int(available.width() * 0.72))
-        target_h = min(720, int(available.height() * 0.78))
+        content = self._dialog_scroll.widget()
+        content.layout().activate()
+        chrome = self.sizeHint().height() - self._dialog_scroll.sizeHint().height()
+        wanted = content.sizeHint().height() + max(0, chrome) + 12
+        target_h = min(wanted, 720, int(available.height() * 0.78))
         target_w = min(max(self.minimumWidth(), target_w), available.width() - 24)
         target_h = min(max(self.minimumHeight(), target_h), available.height() - 48)
         self.resize(target_w, target_h)
@@ -508,6 +604,7 @@ class TransactionDialog(ReleasedAfterExec, QDialog):
             if current:
                 self.category.setCurrentIndex(self.category.findData(current))
             self.category_warning.hide()
+        show_category_icons(self.category)
         self.category.blockSignals(False)
         self._update_subcategories()
 
@@ -768,25 +865,43 @@ class TransactionDialog(ReleasedAfterExec, QDialog):
 
 
 class ScheduledPaymentDialog(LiquidSheetDialog):
+    """A bill to pay or money to receive, once or every month."""
+
     def __init__(
-        self, repo: Repo, parent: Optional[QWidget] = None, row: Optional[Any] = None
+        self,
+        repo: Repo,
+        parent: Optional[QWidget] = None,
+        row: Optional[Any] = None,
+        *,
+        income: bool = False,
     ):
         super().__init__(parent)
         self.repo = repo
-        self.setWindowTitle("Novo pagamento futuro / prestação")
+        self.income = (
+            income if row is None else row_get(row, "flow_kind", "expense") == "income"
+        )
+        self.setWindowTitle("Nova receita agendada" if income else "Novo pagamento")
         self.setMinimumWidth(560)
         form = QFormLayout()
         self.set_content_layout(form)
         form.setContentsMargins(22, 22, 22, 22)
         form.setSpacing(12)
         self.name = QLineEdit()
-        self.name.setPlaceholderText("Ex.: seguro, subscrição, compra em prestações")
+        self.name.setPlaceholderText(
+            "Ex.: salário, pensão, renda recebida"
+            if self.income
+            else "Ex.: renda, seguro, compra em prestações"
+        )
         self.amount = EuroSpinBox()
         self.amount.setRange(0, 1_000_000)
         self.amount.setDecimals(2)
         self.amount.setSuffix(" €")
         self.category = QComboBox()
-        self.category.addItems(repo.categories() or ["Outros"])
+        fill_categories(
+            self.category,
+            repo.categories("income" if self.income else "expense")
+            or (["Rendimentos"] if self.income else ["Outros"]),
+        )
         _leave_category_open(self.category)
         self.subcategory = QLineEdit()
         self.account = QLineEdit("Conta principal")
@@ -805,6 +920,10 @@ class ScheduledPaymentDialog(LiquidSheetDialog):
         self.start_date = QDateEdit()
         prepare_date_edit(self.start_date, theme_for_widget(parent))
         self.start_date.setDate(QDate.currentDate())
+        self.repeat = QComboBox()
+        self.repeat.addItem("Só uma vez", 1)
+        self.repeat.addItem("Todos os meses", 0)
+        self.repeat.addItem("Durante alguns meses", -1)
         self.debit_day = QSpinBox()
         self.debit_day.setRange(1, 31)
         self.debit_day.setValue(date.today().day)
@@ -822,27 +941,27 @@ class ScheduledPaymentDialog(LiquidSheetDialog):
         self.notes = QTextEdit()
         self.notes.setMaximumHeight(85)
         form.addRow("Nome", self.name)
-        form.addRow("Valor debitado", self.amount)
+        form.addRow("Valor", self.amount)
         form.addRow("Categoria", self.category)
-        form.addRow("Subcategoria", self.subcategory)
+        form.addRow("Quando" if self.income else "Primeiro débito", self.start_date)
+        form.addRow("Repete", self.repeat)
+        form.addRow("Quantos meses", self.months)
+        form.addRow("Dia do mês", self.debit_day)
         form.addRow("Conta", self.account)
         form.addRow("Forma de pagamento", self.payment_method)
-        form.addRow("Primeiro débito", self.start_date)
-        form.addRow("Dia do débito", self.debit_day)
-        form.addRow("Duração", self.months)
+        form.addRow("Subcategoria", self.subcategory)
         form.addRow("Notas", self.notes)
-        hint = QLabel(
-            "Usa 0 meses para pagamentos mensais sem fim definido. A app cria os movimentos apenas quando carregas em 'Lançar em falta'."
-        )
-        hint.setObjectName("Subtle")
-        hint.setWordWrap(True)
-        form.addRow("", hint)
+        self.repeat.currentIndexChanged.connect(self._repeat_changed)
+        self.months.valueChanged.connect(self._show_repeat)
+        self._form = form
         buttons = QDialogButtonBox(QDialogButtonBox.Save | QDialogButtonBox.Cancel)
         buttons.accepted.connect(self.accept)
         buttons.rejected.connect(self.reject)
         self.set_action_buttons(buttons)
         if row is not None:
-            self.setWindowTitle("Editar pagamento futuro / prestação")
+            self.setWindowTitle(
+                "Editar receita agendada" if self.income else "Editar pagamento"
+            )
             self.name.setText(str(row_get(row, "name", "") or ""))
             self.amount.setValue(abs(safe_float(row_get(row, "amount", 0))))
             category = str(row_get(row, "category", "") or "")
@@ -862,6 +981,36 @@ class ScheduledPaymentDialog(LiquidSheetDialog):
             )
             self.months.setValue(max(0, int(row_get(row, "months_total", 1) or 0)))
             self.notes.setPlainText(str(row_get(row, "notes", "") or ""))
+        elif self.income:
+            # A salary comes every month; the bank details do not matter for it.
+            self.months.setValue(0)
+            self.payment_method.setCurrentIndex(-1)
+            self.payment_method.clearEditText()
+            if self.category.count() == 1:
+                self.category.setCurrentIndex(0)
+        self._show_repeat()
+        folded = [self.debit_day, self.account, self.payment_method]
+        self.fold_rows(
+            form,
+            [*folded, self.subcategory, self.notes],
+            opened=row is not None
+            and bool(
+                self.subcategory.text().strip() or self.notes.toPlainText().strip()
+            ),
+        )
+
+    def _show_repeat(self) -> None:
+        months = self.months.value()
+        self.repeat.blockSignals(True)
+        self.repeat.setCurrentIndex(self.repeat.findData(months if months < 2 else -1))
+        self.repeat.blockSignals(False)
+        self._form.setRowVisible(self.months, months > 1)
+        QTimer.singleShot(0, self, self.refit_sheet)
+
+    def _repeat_changed(self) -> None:
+        chosen = int(self.repeat.currentData())
+        self.months.setValue(12 if chosen < 0 else chosen)
+        self._show_repeat()
 
     def accept(self) -> None:  # type: ignore[override]
         name = self.name.text().strip()
@@ -869,7 +1018,7 @@ class ScheduledPaymentDialog(LiquidSheetDialog):
             QMessageBox.warning(
                 self,
                 "Campo Obrigatório",
-                "O nome do pagamento futuro não pode estar em branco.",
+                "O nome não pode estar em branco.",
             )
             self.name.setFocus()
             return
@@ -877,7 +1026,7 @@ class ScheduledPaymentDialog(LiquidSheetDialog):
             QMessageBox.warning(
                 self,
                 "Montante Inválido",
-                "O valor debitado deve ser superior a 0,00 €.",
+                "O valor deve ser superior a 0,00 €.",
             )
             self.amount.setFocus()
             return
@@ -898,6 +1047,7 @@ class ScheduledPaymentDialog(LiquidSheetDialog):
             "debit_day": self.debit_day.value(),
             "months": self.months.value(),
             "notes": self.notes.toPlainText().strip(),
+            "kind": "income" if self.income else "expense",
         }
 
 
@@ -1136,7 +1286,7 @@ class SubscriptionDialog(LiquidSheetDialog):
         self.amount.setDecimals(2)
         self.amount.setSuffix(" €")
         self.category = QComboBox()
-        self.category.addItems(repo.categories("expense") or repo.categories())
+        fill_categories(self.category, repo.categories("expense") or repo.categories())
         _leave_category_open(self.category)
         if row is None:
             # The one category that fits every subscription, when it exists.
@@ -1230,14 +1380,26 @@ class SubscriptionDialog(LiquidSheetDialog):
         lay.addRow("Nome", self.name)
         lay.addRow("Valor", self.amount)
         lay.addRow("Categoria", self.category)
-        lay.addRow("Dia de renovação", self.renewal)
         lay.addRow("Próxima renovação", self.next_renewal)
         lay.addRow("Período", self.period)
+        lay.addRow("Dia de renovação", self.renewal)
         lay.addRow("Conta", self.account)
         lay.addRow("Forma de pagamento", self.payment_method)
         lay.addRow("Estado", self.active)
         lay.addRow("Nomes no extrato", self.aliases)
         lay.addRow("Notas", self.notes)
+        self.fold_rows(
+            lay,
+            [
+                self.renewal,
+                self.account,
+                self.payment_method,
+                self.active,
+                self.aliases,
+                self.notes,
+            ],
+            opened=row is not None,
+        )
         buttons = QDialogButtonBox(QDialogButtonBox.Save | QDialogButtonBox.Cancel)
         buttons.accepted.connect(self.accept)
         buttons.rejected.connect(self.reject)
@@ -1454,8 +1616,8 @@ class HoldingDialog(LiquidSheetDialog):
         self.valuation_source.addItem("Valor manual", "manual")
         self.valuation_source.addItem("Valor do extrato", "statement")
         self.valuation_source.setAccessibleName("Origem do valor atual")
-        self.valuation_date = QLineEdit()
-        self.valuation_date.setPlaceholderText("AAAA-MM-DD (opcional)")
+        self.valuation_date = _optional_day("Não indicada")
+        self.valuation_date.setMaximumDate(QDate.currentDate())
         self.valuation_date.setAccessibleName("Data do valor atual")
         self.valuation_date.setToolTip(
             "Indica a data a que o valor se refere, se conhecida."
@@ -1487,12 +1649,7 @@ class HoldingDialog(LiquidSheetDialog):
         self.eur_preview.setObjectName("Subtle")
 
         # BUG-DLG-06: acquisition date + jurisdiction for crypto >365d exemption (CIRS Art. 10.º/19)
-        self.acquisition_date = OptionalDateEdit()
-        self.acquisition_date.setCalendarPopup(True)
-        self.acquisition_date.setDisplayFormat("yyyy-MM-dd")
-        self.acquisition_date.setSpecialValueText("Não indicada")
-        self.acquisition_date.setMinimumDate(QDate(2000, 1, 1))
-        self.acquisition_date.setDate(self.acquisition_date.minimumDate())
+        self.acquisition_date = _optional_day("Não indicada")
         self.acquisition_date.setAccessibleName("Data de aquisição do ativo")
         self.acquisition_date.setToolTip(
             "Necessária para a isenção de mais-valias de criptoativos detidos há mais de 365 dias."
@@ -1512,16 +1669,11 @@ class HoldingDialog(LiquidSheetDialog):
         self.exchange_rate.valueChanged.connect(self._update_preview)
         self.value.valueChanged.connect(self._update_preview)
 
-        fee_hint = QLabel(
-            "Regista aqui comissões de compra, venda, custódia ou outros "
-            "custos já pagos. O capital investido fica separado."
-        )
-        fee_hint.setObjectName("Subtle")
-        fee_hint.setWordWrap(True)
+        self.fees.setToolTip("Compra, venda, custódia ou outros custos já pagos.")
         self.notes = QTextEdit()
         self.notes.setFixedHeight(70)
         self.linked_account = QComboBox()
-        self.linked_account.addItem("Não associar a um saldo bancário", "")
+        self.linked_account.addItem("Nenhuma conta", "")
         repo = getattr(parent, "repo", None)
         load_identities = getattr(repo, "holding_company_identities", None)
         if row is not None and callable(load_identities):
@@ -1537,7 +1689,7 @@ class HoldingDialog(LiquidSheetDialog):
         self.valuation_source.setCurrentIndex(
             self.valuation_source.findData(self._loaded_valuation[0])
         )
-        self.valuation_date.setText(self._loaded_valuation[1])
+        _set_optional_day(self.valuation_date, self._loaded_valuation[1])
         if repo is not None:
             try:
                 for account_row in repo.financial_accounts():
@@ -1550,12 +1702,10 @@ class HoldingDialog(LiquidSheetDialog):
                     exc,
                 )
 
-        link_hint = QLabel(
-            "Associa apenas quando este valor já está incluído no saldo dessa "
-            "conta. Assim o património não conta o mesmo dinheiro duas vezes."
+        self.linked_account.setToolTip(
+            "Escolhe a conta só se o saldo dela já inclui este valor, "
+            "para o dinheiro não contar duas vezes."
         )
-        link_hint.setObjectName("Subtle")
-        link_hint.setWordWrap(True)
 
         if row is not None:
             self.name.setText(str(row["name"] or ""))
@@ -1631,25 +1781,40 @@ class HoldingDialog(LiquidSheetDialog):
         self.asset_class.currentTextChanged.connect(
             lambda asset_class: lay.setRowVisible(identity_fields, is_stock_asset_class(asset_class))
         )
-        lay.addRow("Conta/plataforma", self.account)
+        lay.addRow("Valor hoje", self.value)
+        lay.addRow("Quanto investiste", self.cost)
+        lay.addRow("", self.cost_known)
+        lay.addRow("Data de compra", self.acquisition_date)
+        lay.addRow("Conta ou corretora", self.account)
         lay.addRow("Moeda", self.currency)
-        lay.addRow("Câmbio para EUR", self.exchange_rate)
-        lay.addRow("Valor atual (nativo)", self.value)
-        provenance_fields = QVBoxLayout()
-        provenance_fields.setContentsMargins(0, 0, 0, 0)
-        provenance_fields.addWidget(self.valuation_source)
-        provenance_fields.addWidget(self.valuation_date)
-        lay.addRow("Origem e data do valor", provenance_fields)
-        lay.addRow("Estimativa em EUR", self.eur_preview)
-        lay.addRow("Capital investido", self.cost)
-        lay.addRow("Disponibilidade do custo", self.cost_known)
-        lay.addRow("Comissões acumuladas", self.fees)
-        lay.addRow("Data de aquisição", self.acquisition_date)
-        lay.addRow("Jurisdição", self.jurisdiction)
-        lay.addRow(fee_hint)
-        lay.addRow("Saldo bancário associado", self.linked_account)
-        lay.addRow(link_hint)
+        lay.addRow("Câmbio para euros", self.exchange_rate)
+        lay.addRow("Valor em euros", self.eur_preview)
+        lay.addRow("Origem do valor", self.valuation_source)
+        lay.addRow("Valor à data de", self.valuation_date)
+        lay.addRow("Comissões pagas", self.fees)
+        lay.addRow("País do emissor", self.jurisdiction)
+        lay.addRow("Já está no saldo de", self.linked_account)
         lay.addRow("Notas", self.notes)
+        self.fold_rows(
+            lay,
+            [
+                self.account,
+                self.currency,
+                self.exchange_rate,
+                self.eur_preview,
+                self.valuation_source,
+                self.valuation_date,
+                self.fees,
+                self.jurisdiction,
+                self.linked_account,
+                self.notes,
+            ],
+            opened=row is not None,
+        )
+        self.details_btn.toggled.connect(self._show_exchange)
+        self.currency.currentTextChanged.connect(self._show_exchange)
+        self._form = lay
+        self._show_exchange()
         buttons = QDialogButtonBox(QDialogButtonBox.Save | QDialogButtonBox.Cancel)
         buttons.button(QDialogButtonBox.Save).setText("Guardar investimento")
         buttons.button(QDialogButtonBox.Cancel).setText("Cancelar")
@@ -1657,11 +1822,21 @@ class HoldingDialog(LiquidSheetDialog):
         buttons.rejected.connect(self.reject)
         self.set_action_buttons(buttons)
 
+    def _show_exchange(self) -> None:
+        """The rate only matters in another currency."""
+        foreign = self.currency.currentText().strip().upper() != "EUR"
+        for field in (self.exchange_rate, self.eur_preview):
+            self._form.setRowVisible(field, foreign and self.details_btn.isChecked())
+        QTimer.singleShot(0, self, self.refit_sheet)
+
     def _clear_loaded_valuation(self) -> None:
-        selected = (self.valuation_source.currentData(), self.valuation_date.text().strip())
+        selected = (
+            self.valuation_source.currentData(),
+            _optional_day_text(self.valuation_date),
+        )
         if selected == self._loaded_valuation:
             self.valuation_source.setCurrentIndex(0)
-            self.valuation_date.clear()
+            _set_optional_day(self.valuation_date, "")
 
     def _on_currency_changed(self, text: str) -> None:
         curr = str(text or "EUR").strip().upper()
@@ -1719,7 +1894,7 @@ class HoldingDialog(LiquidSheetDialog):
             QMessageBox.warning(self, "Ticker e bolsa", str(exc))
             self.company_ticker.setFocus()
             return
-        valuation_date = self.valuation_date.text().strip()
+        valuation_date = _optional_day_text(self.valuation_date)
         if valuation_date:
             try:
                 as_of = require_iso_date(valuation_date, field_name="data da avaliação")
@@ -1749,12 +1924,6 @@ class HoldingDialog(LiquidSheetDialog):
 
     def get_data(self) -> dict[str, Any]:
         ticker, exchange = self._company_identity() or ("", "")
-        acq_date = self.acquisition_date.date()
-        acq_str = (
-            acq_date.toString("yyyy-MM-dd")
-            if self.acquisition_date.date() > self.acquisition_date.minimumDate()
-            else ""
-        )
         return {
             "name": self.name.text().strip(),
             "asset_class": self.asset_class.currentText().strip(),
@@ -1763,7 +1932,7 @@ class HoldingDialog(LiquidSheetDialog):
             "account": self.account.text().strip(),
             "value": self.value.value(),
             "valuation_source": self.valuation_source.currentData(),
-            "valuation_date": self.valuation_date.text().strip(),
+            "valuation_date": _optional_day_text(self.valuation_date),
             "cost": self.cost.value(),
             "notes": self.notes.toPlainText().strip(),
             "fees": self.fees.value(),
@@ -1771,7 +1940,7 @@ class HoldingDialog(LiquidSheetDialog):
             "linked_account": str(self.linked_account.currentData() or "").strip(),
             "currency": self.currency.currentText().strip().upper() or "EUR",
             "exchange_rate": self.exchange_rate.value(),
-            "acquisition_date": acq_str,
+            "acquisition_date": _optional_day_text(self.acquisition_date),
             "jurisdiction": self.jurisdiction.currentText().strip().upper() or "PT",
         }
 
@@ -1978,77 +2147,6 @@ class ClosePositionDialog(LiquidSheetDialog):
             "account": self.dest_account.currentText().strip() or "Conta principal",
             "create_transaction": self.create_transaction.isChecked(),
             "archive_holding": self.archive_holding.isChecked(),
-        }
-
-
-class AccountBalanceDialog(LiquidSheetDialog):
-    """Configure one trustworthy account balance without rewriting movements."""
-
-    def __init__(self, repo, parent: Optional[QWidget] = None):
-        super().__init__(parent)
-        self.repo = repo
-        self.setWindowTitle("Saldos de referência das contas")
-        self.setMinimumWidth(520)
-        layout = QFormLayout()
-        self.set_content_layout(layout)
-        self.account = QComboBox()
-        self._accounts = {
-            str(row_get(row, "name") or "Conta principal"): row
-            for row in repo.financial_accounts()
-        }
-        self.account.addItems(list(self._accounts) or ["Conta principal"])
-        self.known = QCheckBox("Conheço o saldo real desta conta numa data")
-        self.balance = EuroSpinBox()
-        self.balance.setRange(-100_000_000, 100_000_000)
-        self.balance.setDecimals(2)
-        self.balance.setSuffix(" €")
-        self.reference_date = QDateEdit()
-        prepare_date_edit(self.reference_date)
-        self.reference_date.setDate(QDate.currentDate())
-        hint = QLabel(
-            "A aplicação parte deste saldo confirmado e soma apenas os movimentos "
-            "posteriores à data. Sem esta referência, usa todo o histórico disponível "
-            "e marca o património como parcial."
-        )
-        hint.setObjectName("Subtle")
-        hint.setWordWrap(True)
-        layout.addRow("Conta", self.account)
-        layout.addRow("Qualidade", self.known)
-        layout.addRow("Saldo confirmado", self.balance)
-        layout.addRow("Saldo confirmado em", self.reference_date)
-        layout.addRow(hint)
-        buttons = QDialogButtonBox(QDialogButtonBox.Save | QDialogButtonBox.Cancel)
-        buttons.button(QDialogButtonBox.Save).setText("Guardar saldo de referência")
-        buttons.button(QDialogButtonBox.Cancel).setText("Cancelar")
-        buttons.accepted.connect(self.accept)
-        buttons.rejected.connect(self.reject)
-        self.set_action_buttons(buttons)
-        self.account.currentTextChanged.connect(self._load_account)
-        self.known.toggled.connect(self._sync_enabled)
-        self._load_account(self.account.currentText())
-
-    def _sync_enabled(self, checked: bool) -> None:
-        self.balance.setEnabled(bool(checked))
-        self.reference_date.setEnabled(bool(checked))
-
-    def _load_account(self, name: str) -> None:
-        row = self._accounts.get(str(name), {})
-        known = bool(int(row_get(row, "balance_known", 0) or 0))
-        self.known.setChecked(known)
-        self.balance.setValue(safe_float(row_get(row, "reference_balance")))
-        parsed = QDate.fromString(
-            str(row_get(row, "reference_date", "") or ""),
-            "yyyy-MM-dd",
-        )
-        self.reference_date.setDate(parsed if parsed.isValid() else QDate.currentDate())
-        self._sync_enabled(known)
-
-    def values(self) -> dict[str, Any]:
-        return {
-            "name": self.account.currentText().strip() or "Conta principal",
-            "known": self.known.isChecked(),
-            "balance": self.balance.value(),
-            "date": self.reference_date.date().toPython().isoformat(),
         }
 
 

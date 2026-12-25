@@ -194,8 +194,8 @@ def test_sim_03_crisis_backtester_trailing_peak_drawdown():
         monthly_savings=500.0,
     )
 
-    edca_result = next(r for r in results if "Enhanced DCA" in r.strategy_name)
-    ladder_result = next(r for r in results if "Crisis Alpha Ladder" in r.strategy_name)
+    edca_result = next(r for r in results if "Mais quando cai" in r.strategy_name)
+    ladder_result = next(r for r in results if "Reserva para as quedas" in r.strategy_name)
 
     assert edca_result.total_invested > 12000.0
     assert ladder_result.shares_accumulated > 0.0
@@ -216,8 +216,8 @@ def test_sim_03_crisis_backtester_non_100_starting_price():
         monthly_savings=200.0,
     )
 
-    edca_result = next(r for r in results if "Enhanced DCA" in r.strategy_name)
-    ladder_result = next(r for r in results if "Crisis Alpha Ladder" in r.strategy_name)
+    edca_result = next(r for r in results if "Mais quando cai" in r.strategy_name)
+    ladder_result = next(r for r in results if "Reserva para as quedas" in r.strategy_name)
 
     assert edca_result.total_invested > 5600.0
     assert ladder_result.shares_accumulated > 0.0

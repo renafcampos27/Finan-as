@@ -47,7 +47,7 @@ _PT = QLocale(QLocale.Language.Portuguese, QLocale.Country.Portugal)
 
 def _format_pct(value: float | None, *, signed: bool = False) -> str:
     if value is None:
-        return "N/D"
+        return "—"
     prefix = "+" if signed and value > 0 else ""
     return f"{prefix}{_PT.toString(value, 'f', 1)}%"
 

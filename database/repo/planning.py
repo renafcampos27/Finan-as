@@ -43,6 +43,13 @@ def _valuation_provenance(source: str, as_of: str) -> tuple[str, str]:
     return source, as_of
 
 
+# What a scheduled entry is follows its category: "income" is money to receive.
+_FLOW_KIND_SQL = (
+    "COALESCE((SELECT c.kind FROM categories c WHERE c.stable_id=p.category_id),'expense')"
+    " AS flow_kind"
+)
+
+
 class PlanningRepoMixin:
     def _capture_planning_state(
         self,
@@ -291,6 +298,36 @@ class PlanningRepoMixin:
             "ORDER BY name COLLATE NOCASE"
         )
 
+    def balance_is_known(self) -> bool:
+        """Whether the cash balance means something yet.
+
+        It does once a balance was confirmed or money was recorded coming in;
+        until then, expenses alone would only add up to a false overdraft.
+        """
+        return bool(
+            self.q(
+                "SELECT 1 FROM financial_accounts "
+                "WHERE is_active=1 AND balance_known=1 LIMIT 1"
+            )
+            or self.q("SELECT 1 FROM transactions WHERE amount>0 LIMIT 1")
+        )
+
+    def start_steps(self) -> dict[str, bool]:
+        """Which of the first three steps of a new profile are done."""
+        return {
+            "balance": bool(
+                self.q(
+                    "SELECT 1 FROM financial_accounts "
+                    "WHERE is_active=1 AND balance_known=1 LIMIT 1"
+                )
+            ),
+            "movements": bool(self.q("SELECT 1 FROM transactions LIMIT 1")),
+            "budget": bool(
+                self.q("SELECT 1 FROM categories WHERE budget>0 LIMIT 1")
+                or self.q("SELECT 1 FROM monthly_category_budgets WHERE budget>0 LIMIT 1")
+            ),
+        }
+
     def ensure_financial_account(
         self,
         name: str,
@@ -309,7 +346,6 @@ class PlanningRepoMixin:
         *,
         balance_known: bool,
     ) -> None:
-        account = self.canonical_account_name(name)
         day = (
             require_iso_date(reference_date, field_name="data do saldo")
             if balance_known
@@ -321,6 +357,8 @@ class PlanningRepoMixin:
             allow_zero=True,
         )
         with self._planning_write("set_account_reference") as connection:
+            # Inside the block: a new account opens a transaction of its own.
+            account = self.canonical_account_name(name)
             connection.execute(
                 """
                 UPDATE financial_accounts
@@ -1250,11 +1288,15 @@ class PlanningRepoMixin:
 
     def scheduled_payments(self) -> list[Any]:
         return self.q(
-            "SELECT * FROM scheduled_payments ORDER BY active DESC, start_date DESC, id DESC"
+            f"SELECT p.*, {_FLOW_KIND_SQL} FROM scheduled_payments p "
+            "ORDER BY p.active DESC, p.start_date DESC, p.id DESC"
         )
 
     def scheduled_payment_by_id(self, payment_id: int) -> Optional[Any]:
-        rows = self.q("SELECT * FROM scheduled_payments WHERE id=?", (int(payment_id),))
+        rows = self.q(
+            f"SELECT p.*, {_FLOW_KIND_SQL} FROM scheduled_payments p WHERE p.id=?",
+            (int(payment_id),),
+        )
         return rows[0] if rows else None
 
     def _scheduled_months_total(self, months_total: int) -> int:
@@ -1280,12 +1322,14 @@ class PlanningRepoMixin:
         debit_day: int,
         months_total: int,
         notes: str = "",
+        *,
+        kind: str = "expense",
     ) -> int:
         amount = abs(require_nonzero_eur(amount, field_name="valor do pagamento"))
         category_id, category = self.category_identity(
             category or "Outros",
             create=True,
-            kind="expense",
+            kind=kind,
         )
         account_id, account = self.account_identity(account)
         try:
@@ -1331,6 +1375,7 @@ class PlanningRepoMixin:
         *,
         months_paid: Optional[int] = None,
         active: Optional[int] = None,
+        kind: Optional[str] = None,
     ) -> None:
         existing = self.scheduled_payment_by_id(payment_id)
         if not existing:
@@ -1343,7 +1388,7 @@ class PlanningRepoMixin:
         category_id, category = self.category_identity(
             category or "Outros",
             create=True,
-            kind="expense",
+            kind=kind or str(row_get(existing, "flow_kind", "expense") or "expense"),
         )
         account_id, account = self.account_identity(account)
         try:
@@ -1473,6 +1518,7 @@ class PlanningRepoMixin:
         subcategory: str = "",
         purchase_date: str = "",
         merchant: str = "",
+        income: bool = False,
     ) -> Optional[int]:
         """Create one scheduled movement inside an existing transaction."""
 
@@ -1503,7 +1549,7 @@ class PlanningRepoMixin:
             transaction_id = self._insert_transaction(
                 due_date,
                 description,
-                -normalized_amount,
+                normalized_amount if income else -normalized_amount,
                 category or "Outros",
                 account or "Conta principal",
                 notes,

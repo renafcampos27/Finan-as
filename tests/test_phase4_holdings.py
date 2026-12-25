@@ -36,6 +36,7 @@ def visible(table):
 def test_asset_pinned_with_scroll_and_saved_layout():
     app = QApplication.instance() or QApplication([])
     repo = Settings()
+    repo.set_setting(HoldingsTable.SETTING, "0")
     manager = TableColumnWidthManager(repo)
     host = SimpleNamespace(theme=Theme(), repo=repo, table_column_manager=manager)
     table = HoldingsTable(host)
@@ -129,6 +130,9 @@ def test_holdings_weight_reconciles_with_positive_eur_chart_and_privacy(empty_pr
     try:
         repo = win.repo
         repo.set_setting("backup_on_close", "0")
+        # A new profile starts with the few columns that fit; this test wants all.
+        assert win.pages["carteira"].table.compact
+        win.pages["carteira"].compact_holdings.click()
         win.auto_backup_timer.stop()
         win.subscription_reminder_timer.stop()
         one = repo.add_holding(
@@ -163,7 +167,7 @@ def test_holdings_weight_reconciles_with_positive_eur_chart_and_privacy(empty_pr
         assert cell(one, 7).text() == "+20,00 €"
         assert cell(two, 7).text().startswith("-")
         assert cell(one, 9).text().endswith(" p.p.")
-        assert cell(zero, 8).text() == "N/D"
+        assert cell(zero, 8).text() == "—"
         assert "First synthetic position" in cell(one, 1).toolTip()
         page._select_id(one)
         page.compact_holdings.click()

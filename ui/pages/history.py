@@ -6,7 +6,7 @@ import html
 import sys
 from datetime import date, datetime, timedelta
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from utils.qt_runtime import configure_qt_runtime
 
@@ -33,6 +33,7 @@ except Exception as exc:  # pragma: no cover - PySide6 missing on the user's PC.
     sys.exit(1)
 
 from ui.components import BarChart, GlassCard, MetricCard
+from ui.components.month_tabs import MonthTabs
 from ui.chart_detail_support import movement_detail_payload, open_movements_view
 from ui.core import BasePage
 from ui.core.smart_table import SmartTableWidgetItem as QTableWidgetItem
@@ -60,23 +61,22 @@ class HistoryPage(BasePage):
     def __init__(self, app: "LiquidFinanceApp"):
         super().__init__(
             app,
-            "Histórico mensal",
+            "Mês",
             "Compara meses, categorias, notas, poupança e evolução face a meses anteriores",
         )
-        top = GlassCard(strong=True)
         row = QHBoxLayout()
-        top.v.addLayout(row)
         self.month = QComboBox()
         self.reload_months()
         self.close_btn = QPushButton("Fechar mês")
         self.close_btn.setObjectName("Primary")
-        self.export_btn = QPushButton("Exportar relatório HTML")
+        self.export_btn = QPushButton("Exportar")
+        self.export_btn.setToolTip("Guardar o relatório do mês em HTML")
+        row.addStretch()
         row.addWidget(QLabel("Mês"))
         row.addWidget(self.month)
-        row.addWidget(self.close_btn)
         row.addWidget(self.export_btn)
-        row.addStretch()
-        self.register_filter_panel(top)
+        row.addWidget(self.close_btn)
+        self.add_page_actions(row)
 
         self.summary = QGridLayout()
         self.summary.setSpacing(14)
@@ -165,7 +165,7 @@ class HistoryPage(BasePage):
         details.setSpacing(12)
         details.addWidget(notes_card, 1)
         details.addWidget(self.comparison_card, 1)
-        self.body.addWidget(top)
+        self.body.addWidget(MonthTabs(self, "historico"))
         self.body.addLayout(self.summary)
         self.body.addLayout(details)
         self.body.addLayout(history_blocks)
@@ -220,6 +220,15 @@ class HistoryPage(BasePage):
         index = self.month.findData(ym)
         if index >= 0:
             self.month.setCurrentIndex(index)
+
+    def shown_month(self) -> str:
+        return self.selected_month()
+
+    def show_month(self, month: str) -> None:
+        """Called when the month was chosen in another of the month's pages."""
+        if self.month.findData(month) < 0:
+            self.reload_months()
+        self.select_month(month)
 
     def period(self) -> tuple[str, str]:
         month = self.selected_month() or date.today().strftime("%Y-%m")
@@ -358,62 +367,87 @@ class HistoryPage(BasePage):
                 )
             )
 
-        def average(key: str) -> float:
-            values = [safe_float(item.get(key)) for item in previous_totals]
-            return sum(values) / len(values) if values else 0.0
+        def has_movements(item: dict[str, Any]) -> bool:
+            return any(safe_float(item.get(key)) for key in ("income", "expenses"))
 
-        def difference_line(
-            label: str,
-            key: str,
-            positive_when_higher: bool = True,
-        ) -> str:
-            current_value = safe_float(current.get(key))
-            previous_value = safe_float(previous.get(key))
-            difference = current_value - previous_value
-            colour = GREEN if (difference >= 0) == positive_when_higher else RED
-            sign = "+" if difference >= 0 and not self.app.theme.privacy else ""
+        # An empty month is missing data, not a month with nothing spent.
+        known_months = [item for item in previous_totals if has_movements(item)]
+        comparable = has_movements(previous)
+        privacy = self.app.theme.privacy
+
+        def compared(difference: float, against: str, good_when_higher: bool) -> str:
+            colour = GREEN if (difference >= 0) == good_when_higher else RED
+            sign = "+" if difference >= 0 and not privacy else ""
             return (
-                f"<b>{label}:</b> "
-                f"{eur(current_value, self.app.theme.privacy)} "
-                f"<span style='color:{self.ink(colour).name()}'>"
-                f"({sign}{eur(difference, self.app.theme.privacy)} "
-                f"vs {month_label(previous_month)})</span>"
+                f" <span style='color:{self.ink(colour).name()}'>"
+                f"({sign}{eur(difference, privacy)} vs {against})</span>"
             )
 
-        income = safe_float(current.get("income"))
-        savings = safe_float(current.get("savings"))
-        previous_income = safe_float(previous.get("income"))
-        previous_savings = safe_float(previous.get("savings"))
-        savings_rate = savings / income * 100 if income else 0
-        previous_rate = (
-            previous_savings / previous_income * 100 if previous_income else 0
-        )
-        average_expenses = average("expenses")
-        average_savings = average("savings")
-        expenses_difference = safe_float(current.get("expenses")) - average_expenses
-        savings_difference = savings - average_savings
-        expenses_colour = RED if expenses_difference > 0 else GREEN
-        savings_colour = GREEN if savings_difference >= 0 else RED
-        return (
-            f"{difference_line('Receitas', 'income', True)}<br>"
-            f"{difference_line('Gastos', 'expenses', False)}<br>"
-            f"{difference_line('Poupança', 'savings', True)}<br>"
-            f"<b>Taxa de poupança:</b> {percent(savings_rate, self.app.theme.privacy)} "
-            f"<span style='color:{self.ink(GREEN if savings_rate >= previous_rate else RED).name()}'>"
-            f"({percent(savings_rate - previous_rate, self.app.theme.privacy)} vs {month_label(previous_month)})"
-            f"</span><br><br>"
-            "<b>Média dos 3 meses anteriores</b><br>"
-            f"Gastos: {eur(average_expenses, self.app.theme.privacy)} "
-            f"<span style='color:{self.ink(expenses_colour).name()}'>"
-            f"({('+' if expenses_difference >= 0 and not self.app.theme.privacy else '')}"
-            f"{eur(expenses_difference, self.app.theme.privacy)} vs média)"
-            f"</span><br>"
-            f"Poupança: {eur(average_savings, self.app.theme.privacy)} "
-            f"<span style='color:{self.ink(savings_colour).name()}'>"
-            f"({('+' if savings_difference >= 0 and not self.app.theme.privacy else '')}"
-            f"{eur(savings_difference, self.app.theme.privacy)} vs média)"
-            "</span>"
-        )
+        def line(label: str, key: str, good_when_higher: bool) -> str:
+            value = safe_float(current.get(key))
+            text = f"<b>{label}:</b> {eur(value, privacy)}"
+            if comparable:
+                text += compared(
+                    value - safe_float(previous.get(key)),
+                    month_label(previous_month),
+                    good_when_higher,
+                )
+            return text
+
+        def average_line(label: str, key: str, good_when_higher: bool) -> str:
+            average = sum(safe_float(item.get(key)) for item in known_months) / len(
+                known_months
+            )
+            return f"{label}: {eur(average, privacy)}" + compared(
+                safe_float(current.get(key)) - average, "média", good_when_higher
+            )
+
+        def saved_rate(item: dict[str, Any]) -> float:
+            income = safe_float(item.get("income"))
+            return safe_float(item.get("savings")) / income * 100 if income else 0.0
+
+        rate = saved_rate(current)
+        rate_text = f"<b>Taxa de poupança:</b> {percent(rate, privacy)}"
+        if comparable:
+            change = rate - saved_rate(previous)
+            colour = self.ink(GREEN if change >= 0 else RED).name()
+            rate_text += (
+                f" <span style='color:{colour}'>({percent(change, privacy)} "
+                f"vs {month_label(previous_month)})</span>"
+            )
+        blocks = [
+            "<br>".join(
+                (
+                    line("Receitas", "income", True),
+                    line("Gastos", "expenses", False),
+                    line("Poupança", "savings", True),
+                    rate_text,
+                )
+            )
+        ]
+        if not comparable:
+            blocks.append(
+                f"{month_label(previous_month)} não tem movimentos para comparar."
+            )
+        if known_months:
+            count = len(known_months)
+            title = (
+                f"Média dos {count} meses anteriores"
+                if count == len(previous_totals)
+                else f"Média de {count} mês com movimentos"
+                if count == 1
+                else f"Média de {count} meses com movimentos"
+            )
+            blocks.append(
+                f"<b>{title}</b><br>"
+                + "<br>".join(
+                    (
+                        average_line("Gastos", "expenses", False),
+                        average_line("Poupança", "savings", True),
+                    )
+                )
+            )
+        return "<br><br>".join(blocks)
 
     def refresh(self) -> None:
         privacy = self.app.theme.privacy

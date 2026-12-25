@@ -370,7 +370,7 @@ class BenchmarkDrawdownChart(StableChart):
         self._drag_start_pan = 0.0
         self.setMinimumHeight(370)
         self.setMouseTracking(True)
-        self.setAccessibleName("Carteira Base 100 face ao benchmark e drawdown submerso")
+        self.setAccessibleName("Evolução da carteira face à referência e quedas")
 
     def set_data(self, quant_data: dict[str, Any]) -> None:
         self.meta = dict(quant_data or {})
@@ -383,8 +383,8 @@ class BenchmarkDrawdownChart(StableChart):
         mdd = safe_float(self.meta.get("max_drawdown_pct"))
         self.setAccessibleDescription(
             f"Comparação Base 100 com {len(self.series)} pontos. "
-            f"TWR {_fmt_pct(safe_float(twr), privacy=theme.privacy) if twr is not None else 'N/D'}, "
-            f"drawdown máximo {_fmt_pct(-abs(mdd), signed=False, privacy=theme.privacy)}."
+            f"Rendimento {_fmt_pct(safe_float(twr), privacy=theme.privacy) if twr is not None else '—'}, "
+            f"maior queda {_fmt_pct(-abs(mdd), signed=False, privacy=theme.privacy)}."
         )
         self.invalidate_cache()
 
@@ -493,7 +493,7 @@ class BenchmarkDrawdownChart(StableChart):
         if not self.series:
             self.draw_empty(
                 painter,
-                "Regista pelo menos 2 snapshots da carteira para comparar Base 100 e Drawdown",
+                "Precisa de 2 registos da carteira em dias diferentes",
             )
             return
 
@@ -576,7 +576,7 @@ class BenchmarkDrawdownChart(StableChart):
         painter.drawText(
             QRectF(lower.left(), lower.top() - 17.0, 220.0, 16.0),
             Qt.AlignLeft | Qt.AlignVCenter,
-            "Drawdown submerso (queda face ao pico)",
+            "Queda desde o máximo",
         )
 
         pts_port = [u_pt(i, safe_float(r.get("portfolio_index"), 100.0)) for i, r in enumerate(visible)]
@@ -656,7 +656,7 @@ class BenchmarkDrawdownChart(StableChart):
         # Header Legend
         painter.setFont(chart_font(10, bold=True))
         bench_name = str(self.meta.get("benchmark_label") or "Benchmark")
-        legend_items = [("Carteira TWR (Base 100)", port_col, Qt.SolidLine)]
+        legend_items = [("A tua carteira (início = 100)", port_col, Qt.SolidLine)]
         if any(benchmark_segments):
             legend_items.append((bench_name, bench_col, Qt.DashLine))
         legend_items.append(("Inflação", infl_col, Qt.DotLine))
@@ -678,7 +678,7 @@ class BenchmarkDrawdownChart(StableChart):
 
         # Max DD callout badge on lower right
         mdd_pct = safe_float(self.meta.get("max_drawdown_pct"))
-        mdd_text = f"Max DD: {_fmt_pct(-abs(mdd_pct), signed=False, privacy=theme.privacy)}"
+        mdd_text = f"Maior queda: {_fmt_pct(-abs(mdd_pct), signed=False, privacy=theme.privacy)}"
         mdd_w = fm.horizontalAdvance(mdd_text) + 18.0
         mdd_rect = QRectF(lower.right() - mdd_w, lower.top() - 19.0, mdd_w, 18.0)
         dd_bg = QColor(dd_col if mdd_pct > 0 else _chart_positive(theme))
@@ -696,7 +696,7 @@ class BenchmarkDrawdownChart(StableChart):
             painter.drawText(
                 QRectF(upper.left() + 6.0, upper.bottom() - 22.0, upper.width() - 12.0, 18.0),
                 Qt.AlignLeft | Qt.AlignVCenter,
-                "Snapshots com valorização constante · atualiza os preços dos ativos para medir volatilidade e drawdown reais",
+                "O valor não mudou entre registos: atualiza os preços para veres as oscilações",
             )
 
         # X-axis dates

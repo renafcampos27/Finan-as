@@ -148,6 +148,7 @@ class CashflowTimelineChart(StableChart):
             "recurring_income": "Receita prevista",
             "subscription": "Subscrição",
             "scheduled": "Pagamento agendado",
+            "scheduled_income": "Receita agendada",
             "recorded": "Já registado",
         }.get(source, "Evento")
 

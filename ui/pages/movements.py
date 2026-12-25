@@ -79,6 +79,7 @@ from ui.core import (
 from ui.core.smart_table import SmartTableWidgetItem as QTableWidgetItem
 from ui.dialogs import TransactionDialog
 from ui.models import MovementCategoryDelegate, MovementsTableModel
+from ui.components.cards import EmptyStateWidget
 from ui.components.movement_editor import MovementEditor
 from ui.movement_expansion import MovementExpansion
 from services.export_documents import (
@@ -294,7 +295,7 @@ class MovementsPage(BasePage):
                 action.setToolTip(sec_btn.toolTip())
             more_pairs.append((action, sec_btn))
         more_menu.addSeparator()
-        self.rule_manager_btn = QPushButton("⚙️ Gerir regras (Dry-Run)…", filters)
+        self.rule_manager_btn = QPushButton("⚙️ Regras de categorias…", filters)
         self.rule_manager_btn.setVisible(False)
         self.rule_manager_btn.clicked.connect(self.open_rule_manager)
         rule_mgr_action = more_menu.addAction(
@@ -365,6 +366,15 @@ class MovementsPage(BasePage):
         # Relax to a smaller floor that grows with available space instead.
         table_card.setMinimumHeight(480)
         table_card.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
+        self.empty_state = EmptyStateWidget(
+            "🧾",
+            "Ainda não há movimentos",
+            "Importa o extrato do teu banco ou regista o primeiro à mão.",
+            "Importar extrato",
+            lambda: self.app.goto("importacao"),
+        )
+        self.empty_state.hide()
+        table_card.v.addWidget(self.empty_state)
         table_area = QHBoxLayout()
         table_area.setSpacing(14)
         table_area.addWidget(self.table, 3)
@@ -955,6 +965,11 @@ class MovementsPage(BasePage):
     def _update_table_status(self, loaded: int, summary: dict[str, Any]) -> None:
         total = int(summary.get("movement_count", loaded) or 0)
         self._total_filtered = total
+        # Nothing at all is a beginning; nothing for a filter is a search result.
+        nothing = not total and not self.repo.q("SELECT 1 FROM transactions LIMIT 1")
+        self.empty_state.setVisible(nothing)
+        self.table.setVisible(not nothing)
+        self.table_status.setVisible(not nothing)
         self._update_load_more_state(loaded, total)
         now = datetime.now().strftime("%H:%M:%S")
         if total:

@@ -137,7 +137,7 @@ def run_timing_backtest_with_series(
     mdd = _safe_mdd(portfolio_values)
     results.append(
         BacktestResult(
-            "1. Pure Lump Sum",
+            "1. Tudo no início",
             scenario.name,
             final_val,
             total_invested,
@@ -146,7 +146,7 @@ def run_timing_backtest_with_series(
             shares,
         )
     )
-    series_by_strategy["1. Pure Lump Sum"] = portfolio_values
+    series_by_strategy["1. Tudo no início"] = portfolio_values
 
     # 2. STATIC DCA (Capital inicial dividido por 24 meses + Aporte mensal fixo)
     dca_tranche = capital / 24.0
@@ -175,7 +175,7 @@ def run_timing_backtest_with_series(
     mdd = _safe_mdd(dca_portfolio_values)
     results.append(
         BacktestResult(
-            "2. Static DCA (24m)",
+            "2. Aos poucos, em 24 meses",
             scenario.name,
             final_val,
             total_invested,
@@ -184,7 +184,7 @@ def run_timing_backtest_with_series(
             shares,
         )
     )
-    series_by_strategy["2. Static DCA (24m)"] = dca_portfolio_values
+    series_by_strategy["2. Aos poucos, em 24 meses"] = dca_portfolio_values
 
     # 3. ENHANCED DCA (Aporte mensal multiplicado por M = 1 + 2*|DD|)
     shares = capital / prices[0] if (prices and prices[0] > 1e-12) else 0.0
@@ -205,7 +205,7 @@ def run_timing_backtest_with_series(
     mdd = _safe_mdd(edca_values)
     results.append(
         BacktestResult(
-            "3. Enhanced DCA",
+            "3. Mais quando cai",
             scenario.name,
             final_val,
             total_invested,
@@ -214,7 +214,7 @@ def run_timing_backtest_with_series(
             shares,
         )
     )
-    series_by_strategy["3. Enhanced DCA"] = edca_values
+    series_by_strategy["3. Mais quando cai"] = edca_values
 
     # 4. CRISIS ALPHA LADDER (75% Inicial + 25% Dry Powder escalonado a -10%, -20%, -30%, -40%, -50%)
     dry_powder = capital * 0.25
@@ -258,7 +258,7 @@ def run_timing_backtest_with_series(
     mdd = _safe_mdd(ladder_values)
     results.append(
         BacktestResult(
-            "4. Crisis Alpha Ladder",
+            "4. Reserva para as quedas",
             scenario.name,
             final_val,
             total_invested,
@@ -267,7 +267,7 @@ def run_timing_backtest_with_series(
             shares,
         )
     )
-    series_by_strategy["4. Crisis Alpha Ladder"] = ladder_values
+    series_by_strategy["4. Reserva para as quedas"] = ladder_values
 
     return {
         "scenario": scenario,

@@ -470,7 +470,7 @@ def test_unknown_fee_return_gap_stays_unavailable_in_chart(qapp):
         )
         assert "não disponível" in chart.accessibleDescription()
         visible = _paint_contribution_text(chart)
-        assert "diferença de retornos (bases distintas) N/D" in visible
+        assert "diferença de retornos (bases distintas) —" in visible
         assert "0,0 p.p." not in visible
     finally:
         _delete_chart(chart)

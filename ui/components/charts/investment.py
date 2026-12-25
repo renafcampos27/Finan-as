@@ -449,7 +449,7 @@ class PortfolioContributionChart(StableChart):
         total_fees = safe_float(self.metrics.get("total_fees"))
         gap = self.metrics.get("return_gap_pp", self.metrics.get("fee_impact_pp")) if net_return_value is not None else None
         gap_text = (
-            "N/D" if gap is None else
+            "—" if gap is None else
             "••• p.p." if theme.privacy else _percentage_points(safe_float(gap), signed=True)
         )
         return_color = (
@@ -531,7 +531,7 @@ class PortfolioContributionChart(StableChart):
                 painter.drawText(
                     QRectF(plot_left + 8, y, plot_width + info_width - 4, 30),
                     Qt.AlignLeft | Qt.AlignVCenter,
-                    "Custo de aquisição desconhecido · rentabilidade N/D",
+                    "Custo de aquisição desconhecido · rentabilidade —",
                 )
                 continue
 
@@ -589,7 +589,7 @@ class PortfolioContributionChart(StableChart):
             tooltip_text = (
                 f"{identity}\n"
                 f"Valor atual: {eur(row.get('current_value', 0), theme.privacy)}\n"
-                "Capital: N/D · rentabilidade não disponível\n"
+                "Capital: — · rentabilidade não disponível\n"
                 "Confirma o custo de aquisição para calcular ganhos."
                 if not row.get("performance_available")
                 else f"{identity}\n"

@@ -78,10 +78,11 @@ def build_monthly_bill_events(
         due_day = max(1, min(days_in_month, raw_day))
         if start_d is not None and date(year, month, due_day) < start_d:
             continue
+        income = str(row_get(row, "flow_kind", "expense") or "expense") == "income"
         by_day.setdefault(due_day, []).append(
             {
-                "kind": "scheduled",
-                "badge": "Pagamento",
+                "kind": "income" if income else "scheduled",
+                "badge": "A receber" if income else "Pagamento",
                 "name": str(row_get(row, "name") or "Pagamento agendado"),
                 "amount": round(amount, 2),
                 "category": str(row_get(row, "category") or "Compromissos"),
@@ -121,6 +122,14 @@ def build_monthly_bill_events(
     for day_events in by_day.values():
         day_events.sort(key=lambda item: (-item["amount"], item["name"].casefold()))
     return by_day
+
+
+def _total(events: Iterable[dict[str, Any]], *, income: bool) -> float:
+    return sum(
+        safe_float(event.get("amount"))
+        for event in events
+        if (event.get("kind") == "income") == income
+    )
 
 
 class _CalendarDayCell(QFrame):
@@ -223,10 +232,16 @@ class _CalendarDayCell(QFrame):
         )
 
         if events:
-            day_total = sum(safe_float(e.get("amount")) for e in events)
-            self.total_lbl.setText(eur(day_total, privacy))
+            to_pay = _total(events, income=False)
+            to_receive = _total(events, income=True)
+            red = "#F87171" if dark else "#DC2626"
+            green = "#4ADE80" if dark else "#15803D"
+            self.total_lbl.setText(
+                eur(to_pay, privacy) if to_pay else f"+{eur(to_receive, privacy)}"
+            )
             self.total_lbl.setStyleSheet(
-                f"font-size: 10px; font-weight: 700; color: {'#F87171' if dark else '#DC2626'}; background: transparent;"
+                f"font-size: 10px; font-weight: 700; color: {red if to_pay else green}; "
+                "background: transparent;"
             )
             for ev in events[:2]:
                 is_sub = ev.get("kind") == "subscription"
@@ -240,6 +255,9 @@ class _CalendarDayCell(QFrame):
                     if is_sub
                     else ("#BFDBFE" if dark else "#1D4ED8")
                 )
+                if ev.get("kind") == "income":
+                    pill_bg = "rgba(34, 197, 94, 0.24)" if dark else "rgba(34, 197, 94, 0.16)"
+                    pill_fg = "#BBF7D0" if dark else "#166534"
                 label_txt = "Débito" if privacy else str(ev.get("name") or "")[:15]
                 pill = QLabel(f"{'↻ ' if is_sub else '• '}{label_txt}")
                 pill.setStyleSheet(
@@ -313,7 +331,7 @@ class BillCalendarWidget(QFrame):
         legend_row = QHBoxLayout()
         legend_row.setSpacing(14)
         self.legend_label = QLabel(
-            "🔵 Pagamento agendado    🟣 Subscrição recorrente    🟢 Hoje"
+            "🔵 Pagamento    🟣 Subscrição    🟢 A receber"
         )
         self.legend_label.setObjectName("Subtle")
         legend_row.addWidget(self.legend_label)
@@ -417,15 +435,12 @@ class BillCalendarWidget(QFrame):
             f"font-size: 16px; font-weight: 800; color: {text_col};"
         )
 
-        total_amount = sum(
-            safe_float(ev.get("amount"))
-            for day_list in self._events_by_day.values()
-            for ev in day_list
-        )
-        total_count = sum(len(v) for v in self._events_by_day.values())
+        month_events = [ev for day in self._events_by_day.values() for ev in day]
+        to_receive = _total(month_events, income=True)
         badge_bg = "rgba(37, 99, 235, 0.22)" if dark else "rgba(219, 234, 254, 0.85)"
         self.month_total_badge.setText(
-            f"Total mês: {eur(total_amount, privacy)} · {total_count} débito(s)"
+            f"A pagar {eur(_total(month_events, income=False), privacy)}"
+            + (f"  ·  A receber {eur(to_receive, privacy)}" if to_receive else "")
         )
         self.month_total_badge.setStyleSheet(
             f"background: {badge_bg}; color: {'#93C5FD' if dark else '#1D4ED8'}; "
@@ -477,10 +492,9 @@ class BillCalendarWidget(QFrame):
         sel = self.selected_day or 1
         sel = max(1, min(days_in_month, sel))
         day_events = self._events_by_day.get(sel, [])
-        day_sum = sum(safe_float(e.get("amount")) for e in day_events)
         self.detail_title.setText(
             f"📅 Dia {sel:02d} de {month_name} {self.current_year}  ·  "
-            f"{len(day_events)} débito(s) ({eur(day_sum, privacy)})"
+            f"{len(day_events)} {'evento' if len(day_events) == 1 else 'eventos'}"
         )
         self.detail_title.setStyleSheet(
             f"font-size: 13px; font-weight: 800; color: {primary_col}; background: transparent;"
@@ -492,7 +506,7 @@ class BillCalendarWidget(QFrame):
             for ev in day_events:
                 name_txt = "Dados ocultos" if privacy else str(ev["name"])
                 cat_txt = "—" if privacy else str(ev["category"])
-                icon = "🟣" if ev["kind"] == "subscription" else "🔵"
+                icon = {"subscription": "🟣", "income": "🟢"}.get(ev["kind"], "🔵")
                 parts.append(
                     f"{icon} <b>{name_txt}</b> ({ev['badge']} · {cat_txt}) — <b>{eur(ev['amount'], privacy)}</b>"
                 )

@@ -296,7 +296,7 @@ def test_phase2_ui_pages_integration(qapp, tmp_path, monkeypatch):
         assert not sims.crisis_card.isHidden()
         assert sims.crisis_table.rowCount() == 4
         assert len(sims.crisis_backtest_chart.series) == 4
-        assert "Dry Powder" in sims.crisis_ladder_label.text()
+        assert "Reserva (25% do capital)" in sims.crisis_ladder_label.text()
 
         # 3. CompoundInterestPage 2.0: effective rate + IRS 28% + real purchasing power + chart
         win.goto("juros")

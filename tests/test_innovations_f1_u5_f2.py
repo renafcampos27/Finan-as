@@ -177,6 +177,7 @@ def test_transaction_dialog_apply_pt_invoice_preserves_13_labels_and_tab_order(
         assert "NIF Emitente: 503504564" in dialog.notes.toPlainText()
 
         # Verify keyboard accessibility Tab chain (notes -> attach_btn -> Save)
+        dialog.details_btn.setChecked(True)
         dialog.show()
         qapp.processEvents()
         dialog.notes.setFocus()

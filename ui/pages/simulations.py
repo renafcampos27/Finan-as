@@ -54,8 +54,10 @@ from ui.components import (
     SubtleSectionPanel,
     SwrSensitivityHeatmapChart,
 )
+from ui.components.buttons import ChipButton
 from ui.components.habit_audit import HabitAuditDialog
 from ui.components.habit_plans import HabitPlanDialog, HabitPlansCard
+from ui.components.section_bar import SectionBar
 from ui.core import (
     BasePage,
     EuroSpinBox,
@@ -162,29 +164,13 @@ class HabitSimulationsPage(BasePage):
         view_layout.addStretch(1)
 
         self.main_card = GlassCard(
-            "🧪 Laboratório de impacto financeiro · hábitos e escolhas",
+            "🧪 Quanto custa este hábito?",
             strong=True,
             accent="#BF5AF2",
         )
         self.main_card.setProperty("pageCardKey", "habit_simulation_lab")
         self.main_card.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Maximum)
         self.main_card.set_compact_header(word_wrap=True)
-
-        self.intro_wrap = QWidget()
-        intro_row = QHBoxLayout(self.intro_wrap)
-        intro_row.setContentsMargins(0, 0, 0, 0)
-        intro_row.addStretch(1)
-        self.impact_badge = QLabel("Cenário em tempo real")
-        self.impact_badge.setObjectName("MetricStatus")
-        self.impact_badge.setProperty("tone", "neutral")
-        intro_row.addWidget(self.impact_badge, 0, Qt.AlignTop)
-        self.main_card.fit_widget_height(self.intro_wrap)
-        self.main_card.v.addWidget(self.intro_wrap)
-
-        self.choose_title = QLabel("1 · O que queres simular?")
-        self.choose_title.setObjectName("SimulationSectionTitle")
-        self.main_card.fit_label_height(self.choose_title)
-        self.main_card.v.addWidget(self.choose_title)
 
         self.habit_group = QButtonGroup(self)
         self.habit_group.setExclusive(True)
@@ -203,41 +189,13 @@ class HabitSimulationsPage(BasePage):
             button.setAccessibleName(f"Simular {preset.name}")
             self.habit_group.addButton(button)
             self.habit_buttons[preset.key] = button
-            self.habit_grid.addWidget(button, index // 4, index % 4)
+            self.habit_grid.addWidget(button, index // 6, index % 6)
         self.main_card.v.addLayout(self.habit_grid)
-        self.register_responsive_grid(
-            self.habit_grid, max_columns=4, min_column_width=155
-        )
 
-        self.preset_description = QLabel()
-        self.preset_description.setObjectName("Subtle")
-        self.preset_description.setWordWrap(True)
-        self.main_card.fit_label_height(
-            self.preset_description,
-            word_wrap=True,
-        )
-        self.main_card.v.addWidget(self.preset_description)
-
-        self.calibration_panel = QFrame()
-        self.calibration_panel.setObjectName("StatusBanner")
-        self.calibration_panel.setProperty("tone", "neutral")
-        calibration_layout = QGridLayout(self.calibration_panel)
-        calibration_layout.setContentsMargins(13, 10, 13, 10)
-        calibration_layout.setHorizontalSpacing(10)
-        calibration_layout.setVerticalSpacing(3)
-        self.calibration_icon = QLabel("📚")
-        self.calibration_icon.setObjectName("StatusBannerIcon")
-        self.calibration_icon.setAlignment(Qt.AlignCenter)
-        self.calibration_icon.setFixedSize(42, 42)
         self.calibration_title = QLabel("A procurar padrões nos teus movimentos…")
-        self.calibration_title.setObjectName("StatusBannerTitle")
-        self.calibration_confidence = QLabel("A analisar")
-        self.calibration_confidence.setObjectName("MetricStatus")
-        self.calibration_confidence.setProperty("tone", "neutral")
-        self.calibration_detail = QLabel()
-        self.calibration_detail.setObjectName("StatusBannerDescription")
-        self.calibration_detail.setWordWrap(True)
-        self.real_data_preview_btn = QPushButton("Comparar média real")
+        self.calibration_title.setObjectName("Subtle")
+        self.calibration_title.setWordWrap(True)
+        self.real_data_preview_btn = QPushButton("Usar a minha média")
         self.real_data_preview_btn.setObjectName("CardAction")
         self.real_data_preview_btn.setCheckable(True)
         self.real_data_preview_btn.setAccessibleName(
@@ -248,28 +206,6 @@ class HabitSimulationsPage(BasePage):
         self.audit_movements_btn.setToolTip(
             "Escolher os movimentos usados para calcular a média real deste hábito"
         )
-        calibration_actions = QWidget()
-        calibration_actions_layout = FlowLayout(
-            calibration_actions,
-            margin=0,
-            hspacing=6,
-            vspacing=5,
-        )
-        calibration_actions_layout.addWidget(self.real_data_preview_btn)
-        calibration_actions_layout.addWidget(self.audit_movements_btn)
-        calibration_layout.addWidget(self.calibration_icon, 0, 0, 2, 1)
-        calibration_layout.addWidget(self.calibration_title, 0, 1)
-        calibration_layout.addWidget(self.calibration_confidence, 0, 2)
-        calibration_layout.addWidget(calibration_actions, 0, 3)
-        calibration_layout.addWidget(self.calibration_detail, 1, 1, 1, 3)
-        calibration_layout.setColumnStretch(1, 1)
-        self.main_card.v.addWidget(self.calibration_panel)
-        self.main_card.v.addWidget(self._divider())
-
-        self.controls_title = QLabel("2 · Define o teu cenário")
-        self.controls_title.setObjectName("SimulationSectionTitle")
-        self.main_card.fit_label_height(self.controls_title)
-        self.main_card.v.addWidget(self.controls_title)
 
         self.amount_slider = ScrollPassthroughSlider(Qt.Horizontal)
         self.amount_slider.setRange(0, 100_000)
@@ -286,10 +222,7 @@ class HabitSimulationsPage(BasePage):
         self.amount_spin.setKeyboardTracking(False)
         self.amount_spin.setAccessibleName("Valor exato de cada ocorrência")
 
-        self.amount_title = QLabel("Valor por ocorrência")
-        self.amount_value_label = QLabel()
-        self.amount_value_label.setObjectName("SimulationControlValue")
-        self.amount_value_label.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
+        self.amount_title = QLabel("Valor de cada vez")
 
         self.frequency_slider = ScrollPassthroughSlider(Qt.Horizontal)
         self.frequency_slider.setRange(0, 60)
@@ -305,7 +238,7 @@ class HabitSimulationsPage(BasePage):
         self.frequency_unit.addItem("por semana", "week")
         self.frequency_unit.addItem("por mês", "month")
         self.frequency_unit.setAccessibleName("Unidade da frequência")
-        self.frequency_title = QLabel("Frequência")
+        self.frequency_title = QLabel("Quantas vezes")
         self.frequency_value_label = QLabel()
         self.frequency_value_label.setObjectName("SimulationControlValue")
         self.frequency_value_label.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
@@ -322,69 +255,14 @@ class HabitSimulationsPage(BasePage):
         self.alternative_spin.setAccessibleName(
             "Custo por ocorrência da alternativa mais económica"
         )
-        self.alternative_hint = QLabel()
-        self.alternative_hint.setObjectName("Subtle")
-        self.alternative_hint.setWordWrap(True)
 
-        self.price_basis_value = QLabel("Preço atual constante")
-        self.price_basis_value.setObjectName("SimulationControlValue")
-        self.price_basis_value.setAccessibleName(
-            "O preço definido é mantido constante em todos os prazos"
-        )
-        self.salary_share_value = QLabel("A calcular…")
-        self.salary_share_value.setObjectName("SimulationControlValue")
-        self.salary_share_value.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
-        self.salary_share_value.setAccessibleName(
-            "Percentagem automática do salário usada por este hábito"
-        )
-        self.salary_share_formula = QLabel()
-        self.salary_share_formula.setObjectName("Subtle")
-        self.salary_share_formula.setWordWrap(True)
-
-        controls = QGridLayout()
-        controls.setContentsMargins(0, 0, 0, 0)
-        controls.setHorizontalSpacing(12)
-        controls.setVerticalSpacing(7)
-        controls.addWidget(self.amount_title, 0, 0)
-        controls.addWidget(self.amount_value_label, 0, 1)
-        controls.addWidget(QLabel("Valor exato"), 0, 2)
-        controls.addWidget(self.amount_spin, 0, 3)
-        controls.addWidget(self.amount_slider, 1, 0, 1, 4)
-        controls.addWidget(self.frequency_title, 2, 0)
-        controls.addWidget(self.frequency_value_label, 2, 1)
-        controls.addWidget(QLabel("Unidade"), 2, 2)
-        controls.addWidget(self.frequency_unit, 2, 3)
-        controls.addWidget(self.frequency_slider, 3, 0, 1, 4)
-        controls.addWidget(QLabel("Alternativa realista"), 4, 0)
-        controls.addWidget(self.alternative_name_label, 4, 1)
-        controls.addWidget(QLabel("Custo por ocorrência"), 4, 2)
-        controls.addWidget(self.alternative_spin, 4, 3)
-        controls.addWidget(self.alternative_hint, 5, 0, 1, 4)
-        controls.addWidget(QLabel("Base do custo"), 6, 0)
-        controls.addWidget(self.price_basis_value, 6, 1)
-        controls.addWidget(QLabel("Peso no salário"), 6, 2)
-        controls.addWidget(self.salary_share_value, 6, 3)
-        controls.addWidget(self.salary_share_formula, 7, 0, 1, 4)
-        controls.setColumnStretch(0, 1)
-        controls.setColumnStretch(1, 1)
-        controls.setColumnStretch(2, 1)
-        controls.setColumnStretch(3, 1)
-        self.main_card.v.addLayout(controls)
-
-        self.quick_actions_wrap = QWidget()
-        quick_actions = FlowLayout(
-            self.quick_actions_wrap,
-            margin=0,
-            hspacing=8,
-            vspacing=8,
-        )
         self.preview_group = QButtonGroup(self)
         self.preview_group.setExclusive(True)
-        self.current_preview_btn = QPushButton("Cenário atual")
+        self.current_preview_btn = ChipButton("Como está")
         self.current_preview_btn.setCheckable(True)
         self.current_preview_btn.setChecked(True)
         self.current_preview_btn.setProperty("previewKind", "current")
-        self.reduce_25_btn = QPushButton("Comparar −25%")
+        self.reduce_25_btn = ChipButton("−25%")
         self.reduce_25_btn.setToolTip(
             "Mostra o resultado com menos 25% de ocorrências sem alterar o cenário."
         )
@@ -393,20 +271,20 @@ class HabitSimulationsPage(BasePage):
         )
         self.reduce_25_btn.setCheckable(True)
         self.reduce_25_btn.setProperty("previewKind", "reduce_25")
-        self.reduce_50_btn = QPushButton("Comparar metade")
+        self.reduce_50_btn = ChipButton("Metade")
         self.reduce_50_btn.setToolTip(
             "Mostra o resultado com metade das ocorrências sem alterar o cenário."
         )
         self.reduce_50_btn.setAccessibleName("Comparar metade das ocorrências")
         self.reduce_50_btn.setCheckable(True)
         self.reduce_50_btn.setProperty("previewKind", "half")
-        self.alternative_preview_btn = QPushButton("Comparar alternativa")
+        self.alternative_preview_btn = ChipButton("Alternativa")
         self.alternative_preview_btn.setToolTip(
             "Mostra o custo da alternativa indicada sem alterar os valores atuais."
         )
         self.alternative_preview_btn.setCheckable(True)
         self.alternative_preview_btn.setProperty("previewKind", "alternative")
-        self.eliminate_btn = QPushButton("Comparar eliminar")
+        self.eliminate_btn = ChipButton("Eliminar")
         self.eliminate_btn.setCheckable(True)
         self.eliminate_btn.setProperty("previewKind", "eliminate")
         self.apply_preview_btn = QPushButton("Aplicar ao cenário")
@@ -418,7 +296,8 @@ class HabitSimulationsPage(BasePage):
             "Guardar este cenário e acompanhar o custo planeado face ao custo real"
         )
         self.save_plan_btn.hide()
-        self.reset_preset_btn = QPushButton("↺ Repor hábito")
+        self.reset_preset_btn = QPushButton("↺ Repor")
+        self.reset_preset_btn.setToolTip("Voltar aos valores iniciais deste hábito")
         self.reset_preset_btn.setObjectName("CardAction")
         for button in (
             self.current_preview_btn,
@@ -428,32 +307,11 @@ class HabitSimulationsPage(BasePage):
             self.eliminate_btn,
         ):
             self.preview_group.addButton(button)
-        for button in (
-            self.current_preview_btn,
-            self.reduce_25_btn,
-            self.reduce_50_btn,
-            self.alternative_preview_btn,
-            self.eliminate_btn,
-            self.apply_preview_btn,
-            self.save_plan_btn,
-            self.reset_preset_btn,
-        ):
-            quick_actions.addWidget(button)
-        self.main_card.fit_widget_height(self.quick_actions_wrap)
-        self.main_card.v.addWidget(self.quick_actions_wrap)
-
         self.preview_detail = QLabel()
         self.preview_detail.setObjectName("SimulationChartDetail")
         self.preview_detail.setWordWrap(True)
         self.preview_detail.hide()
-        self.main_card.v.addWidget(self.preview_detail)
 
-        self.gambling_panel = QFrame()
-        self.gambling_panel.setObjectName("GamblingPanel")
-        gambling_layout = QGridLayout(self.gambling_panel)
-        gambling_layout.setContentsMargins(12, 10, 12, 10)
-        gambling_layout.setHorizontalSpacing(12)
-        gambling_layout.setVerticalSpacing(6)
         self.win_probability = ScrollPassthroughSlider(Qt.Horizontal)
         self.win_probability.setRange(1, 49)
         self.win_probability.setSingleStep(1)
@@ -469,61 +327,31 @@ class HabitSimulationsPage(BasePage):
         self.payout_multiplier.setSuffix(" ×")
         self.payout_multiplier.setKeyboardTracking(False)
         self.payout_multiplier.setAccessibleName("Multiplicador médio quando ganha")
-        gambling_layout.addWidget(QLabel("🎲 Hipótese de vitória"), 0, 0)
-        gambling_layout.addWidget(self.win_probability_label, 0, 1)
-        gambling_layout.addWidget(QLabel("Retorno quando ganha"), 0, 2)
-        gambling_layout.addWidget(self.payout_multiplier, 0, 3)
-        gambling_layout.addWidget(self.win_probability, 1, 0, 1, 4)
-        self.gambling_formula = QLabel()
-        self.gambling_formula.setObjectName("Subtle")
-        self.gambling_formula.setWordWrap(True)
-        gambling_layout.addWidget(self.gambling_formula, 2, 0, 1, 4)
-        self.main_card.v.addWidget(self.gambling_panel)
-
         self.gambling_warning = QLabel(
-            "⚠️ A probabilidade e o retorno são hipóteses editáveis. O valor esperado "
-            "não prevê uma sessão individual e não transforma jogo em rendimento seguro."
+            "⚠️ São hipóteses tuas: não preveem uma sessão nem tornam o jogo "
+            "num rendimento seguro."
         )
-        self.gambling_warning.setObjectName("SimulationWarning")
+        self.gambling_warning.setObjectName("Subtle")
         self.gambling_warning.setWordWrap(True)
-        self.main_card.v.addWidget(self.gambling_warning)
-        self.main_card.v.addWidget(self._divider())
-
-        self.result_title = QLabel("3 · Resultado vivo")
-        self.result_title.setObjectName("SimulationSectionTitle")
-        self.main_card.fit_label_height(self.result_title)
-        self.main_card.v.addWidget(self.result_title)
 
         self.stats_grid = QGridLayout()
         self.stats_grid.setContentsMargins(0, 0, 0, 0)
         self.stats_grid.setHorizontalSpacing(8)
         self.stats_grid.setVerticalSpacing(8)
-        self.stat_widgets: dict[str, tuple[QFrame, QLabel, QLabel]] = {}
+        self.stat_widgets: dict[str, tuple[QFrame, QLabel]] = {}
         for index, (key, title, tone) in enumerate(
             (
                 ("month", "Custo por mês", "neutral"),
-                ("year", "Custo por ano", "warning"),
-                ("ten", "Custo em 10 anos", "negative"),
-                ("thirty", "Potencial em 30 anos", "positive"),
+                ("year", "Custo por ano", "neutral"),
+                ("ten", "Custo em 10 anos", "neutral"),
+                ("thirty", "Investido, em 30 anos", "positive"),
             )
         ):
-            frame, value, detail = self._stat_widget(title, tone)
-            self.stat_widgets[key] = (frame, value, detail)
-            self.stats_grid.addWidget(frame, index // 4, index % 4)
-        self.main_card.v.addLayout(self.stats_grid)
-        self.register_responsive_grid(
-            self.stats_grid, max_columns=4, min_column_width=160
-        )
+            self.stat_widgets[key] = self._stat_widget(title, tone)
+            self.stats_grid.addWidget(self.stat_widgets[key][0], index // 2, index % 2)
 
-        self.income_effort_label = QLabel()
-        self.income_effort_label.setWordWrap(True)
-        self.income_effort_label.setAccessibleName(
-            "Peso do hábito no rendimento mensal"
-        )
-        self.main_card.fit_label_height(
-            self.income_effort_label,
-            word_wrap=True,
-        )
+        self.salary_share_value = QLabel("—")
+        self.salary_share_value.setObjectName("SimulationControlValue")
         self.income_effort = QProgressBar()
         self.income_effort.setObjectName("MetricProgress")
         self.income_effort.setRange(0, 100)
@@ -531,10 +359,10 @@ class HabitSimulationsPage(BasePage):
         self.income_effort.setAccessibleName(
             "Percentagem do rendimento usada pelo hábito"
         )
-        self.main_card.v.addWidget(self.income_effort_label)
-        self.main_card.v.addWidget(self.income_effort)
+        self.main_card.v.addLayout(self._build_lab())
 
         self.chart = HabitImpactChart(lambda: self.app.theme)
+        self.chart.setMinimumHeight(340)  # Seen together with the scenario.
         self.chart.configure_details(
             lambda _item: {
                 "title": "Impacto acumulado do hábito",
@@ -546,12 +374,15 @@ class HabitSimulationsPage(BasePage):
             action_label="Selecionar horizonte",
         )
         self.chart.horizon_selected.connect(self.select_horizon)
-        self.main_card.v.addWidget(self.chart)
         self.chart_detail = QLabel()
         self.chart_detail.setObjectName("SimulationChartDetail")
         self.chart_detail.setWordWrap(True)
-        self.main_card.fit_label_height(self.chart_detail, word_wrap=True)
-        self.main_card.v.addWidget(self.chart_detail)
+        self.chart_panel = QWidget()
+        chart_layout = QVBoxLayout(self.chart_panel)
+        chart_layout.setContentsMargins(0, 0, 0, 0)
+        chart_layout.setSpacing(6)
+        chart_layout.addWidget(self.chart, 1)
+        chart_layout.addWidget(self.chart_detail)
 
         self.goal_panel = QFrame()
         self.goal_panel.setObjectName("StatusBanner")
@@ -581,7 +412,6 @@ class HabitSimulationsPage(BasePage):
         goal_layout.addWidget(self.open_goals_btn, 0, 3)
         goal_layout.addWidget(self.goal_detail, 1, 1, 1, 3)
         goal_layout.setColumnStretch(1, 1)
-        self.main_card.v.addWidget(self.goal_panel)
 
         self.results_table = QTableWidget(0, 7)
         self.results_table.setProperty("columnPersistenceId", "simulations.results")
@@ -620,30 +450,15 @@ class HabitSimulationsPage(BasePage):
         self.results_table.setColumnWidth(6, 205)
         self.results_table.setMinimumHeight(365)
         self.results_table.setMaximumHeight(365)
-        self.main_card.v.addWidget(self.results_table)
-
-        self.insight_banner = QFrame()
-        self.insight_banner.setObjectName("StatusBanner")
-        insight_layout = QHBoxLayout(self.insight_banner)
-        insight_layout.setContentsMargins(13, 10, 13, 10)
-        insight_layout.setSpacing(10)
-        self.insight_icon = QLabel("💡")
-        self.insight_icon.setObjectName("StatusBannerIcon")
-        self.insight_icon.setAlignment(Qt.AlignCenter)
-        self.insight_icon.setFixedSize(42, 42)
-        insight_layout.addWidget(self.insight_icon)
-        insight_text = QVBoxLayout()
-        insight_text.setContentsMargins(0, 0, 0, 0)
-        insight_text.setSpacing(2)
-        self.insight_title = QLabel("Ajuste inteligente")
-        self.insight_title.setObjectName("StatusBannerTitle")
-        self.insight_description = QLabel()
-        self.insight_description.setObjectName("StatusBannerDescription")
-        self.insight_description.setWordWrap(True)
-        insight_text.addWidget(self.insight_title)
-        insight_text.addWidget(self.insight_description)
-        insight_layout.addLayout(insight_text, 1)
-        self.main_card.v.addWidget(self.insight_banner)
+        # The same scenarios as a chart, as numbers and against a goal: one at a time.
+        self.detail_bar = self._add_tabs(
+            self.main_card,
+            (
+                ("chart", "📈 Ao longo do tempo", self.chart_panel),
+                ("table", "📋 Por prazo", self.results_table),
+                ("goal", "🎯 Num objetivo", self.goal_panel),
+            ),
+        )
 
         self.main_card.set_note(
             "method",
@@ -666,7 +481,7 @@ class HabitSimulationsPage(BasePage):
         # FIRE Planning Card (Visual Lab 2.0)
         # -------------------------------------------------------------
         self.fire_card = GlassCard(
-            "🔥 Laboratório FIRE · 5 Marcos, Guardrails Guyton-Klinger & Stress SRR",
+            "🔥 Quando podes viver do que tens",
             strong=True,
             accent="#FF9500",
         )
@@ -725,7 +540,7 @@ class HabitSimulationsPage(BasePage):
             ("Despesa anual", self.fire_expenses_spin),
             ("Poupança anual", self.fire_savings_spin),
             ("Retorno real", self.fire_growth_spin),
-            ("Taxa SWR", self.fire_swr_spin),
+            ("Levantar por ano", self.fire_swr_spin),
             ("Cenário em foco", self.fire_scenario_combo),
         ]
         for idx, (caption_text, control) in enumerate(fire_inputs):
@@ -743,18 +558,22 @@ class HabitSimulationsPage(BasePage):
         self.register_responsive_grid(fire_form, max_columns=3, min_column_width=230)
         self.fire_card.v.addLayout(fire_form)
 
+        for spin in (
+            self.fire_capital_spin,
+            self.fire_expenses_spin,
+            self.fire_savings_spin,
+        ):
+            spin.setSuffix(" €")
+
         # Milestones grid (5 milestones: Coast, Barista, Lean, Standard, Fat)
         self.fire_milestones_grid = QGridLayout()
         self.fire_milestones_grid.setContentsMargins(0, 0, 0, 0)
         self.fire_milestones_grid.setSpacing(8)
         self.fire_card.v.addLayout(self.fire_milestones_grid)
-        self.register_responsive_grid(
-            self.fire_milestones_grid, max_columns=5, min_column_width=165
-        )
 
         # SRR Stress Test & 30-Year Trajectory Panel (SubtleSectionPanel preserved)
         self.fire_srr_card = SubtleSectionPanel(
-            "💥 Trajetórias FIRE a 30 anos · Guyton-Klinger vs. Crises SRR",
+            "O teu dinheiro ao longo de 30 anos",
             tone="warning",
             parent=self.fire_card,
         )
@@ -763,11 +582,10 @@ class HabitSimulationsPage(BasePage):
         self.fire_srr_label.setWordWrap(True)
         self.fire_srr_card.v.addWidget(self.fire_trajectory_chart)
         self.fire_srr_card.v.addWidget(self.fire_srr_label)
-        self.fire_card.v.addWidget(self.fire_srr_card)
 
         # GK Guardrails & SWR Sensitivity Matrix Panel (SubtleSectionPanel preserved)
         self.fire_gk_card = SubtleSectionPanel(
-            "🛡️ Matriz de Sensibilidade SWR & Guardrails Dinâmicos de Guyton-Klinger",
+            "Quanto sobra, conforme o que levantas",
             tone="accent",
             parent=self.fire_card,
         )
@@ -776,7 +594,13 @@ class HabitSimulationsPage(BasePage):
         self.fire_gk_label.setWordWrap(True)
         self.fire_gk_card.v.addWidget(self.swr_heatmap_chart)
         self.fire_gk_card.v.addWidget(self.fire_gk_label)
-        self.fire_card.v.addWidget(self.fire_gk_card)
+        self.fire_tabs = self._add_tabs(
+            self.fire_card,
+            (
+                ("path", "📉 Ao longo de 30 anos", self.fire_srr_card),
+                ("rate", "🧮 Quanto levantar", self.fire_gk_card),
+            ),
+        )
 
         self.body.addWidget(self.fire_card)
 
@@ -791,8 +615,9 @@ class HabitSimulationsPage(BasePage):
         self.crisis_card.setProperty("pageCardKey", "crisis_backtester")
         self.crisis_card.set_note(
             "method",
-            "Compara 4 estratégias reais de entrada em mercado em queda (Lump Sum, Static DCA 24m, "
-            "Enhanced DCA e Crisis Alpha Ladder com 25% de reserva escalonada de −10% a −50%).",
+            "Compara quatro formas de investir durante uma queda: tudo no início, aos poucos "
+            "em 24 meses, reforçar mais quando cai, e guardar 25% para gastar por degraus "
+            "entre −10% e −50%.",
         )
 
         self.crisis_scenario_combo = QComboBox(self)
@@ -837,6 +662,8 @@ class HabitSimulationsPage(BasePage):
             gl.addWidget(lbl)
             gl.addWidget(ctrl)
             crisis_form.addWidget(grp, 0, idx)
+        for spin in (self.crisis_capital_spin, self.crisis_monthly_spin):
+            spin.setSuffix(" €")
         self.register_responsive_grid(crisis_form, max_columns=3, min_column_width=240)
         self.crisis_card.v.addLayout(crisis_form)
 
@@ -851,7 +678,7 @@ class HabitSimulationsPage(BasePage):
                 "Total investido",
                 "Valor final",
                 "Lucro líquido %",
-                "Max Drawdown",
+                "Maior queda",
             ]
         )
         self.crisis_table.setEditTriggers(QAbstractItemView.NoEditTriggers)
@@ -866,17 +693,22 @@ class HabitSimulationsPage(BasePage):
             self.crisis_table.setColumnWidth(col, width)
         self.crisis_table.setMinimumHeight(192)
         self.crisis_table.setMaximumHeight(215)
-        self.crisis_card.v.addWidget(self.crisis_table)
 
         self.crisis_ladder_panel = SubtleSectionPanel(
-            "🪜 Escada de Implantação de Reserva (25% Dry Powder · −10% a −50%)",
+            "Usar uma reserva de 25% à medida que cai",
             tone="accent",
             parent=self.crisis_card,
         )
         self.crisis_ladder_label = QLabel()
         self.crisis_ladder_label.setWordWrap(True)
         self.crisis_ladder_panel.v.addWidget(self.crisis_ladder_label)
-        self.crisis_card.v.addWidget(self.crisis_ladder_panel)
+        self.crisis_tabs = self._add_tabs(
+            self.crisis_card,
+            (
+                ("results", "📋 Resultados", self.crisis_table),
+                ("reserve", "🪜 Usar a reserva", self.crisis_ladder_panel),
+            ),
+        )
 
         self.body.addWidget(self.crisis_card)
 
@@ -937,38 +769,183 @@ class HabitSimulationsPage(BasePage):
         )
         self.plans_card.plans_changed.connect(self._plan_count_changed)
 
+        self.gambling_controls = (
+            self.win_title,
+            self.win_probability,
+            self.win_probability_label,
+            self.payout_title,
+            self.payout_multiplier,
+            self.gambling_warning,
+        )
         self._updating_controls = False
         self._select_habit(self._selected_key, capture_current=False, persist=False)
         self.refresh()
         self._sync_internal_view()
 
     @staticmethod
-    def _divider() -> QFrame:
-        divider = QFrame()
-        divider.setObjectName("SimulationDivider")
-        divider.setFixedHeight(1)
-        return divider
+    def _explain(widget: QWidget, text: str) -> None:
+        """Say how a figure was reached on hover and to screen readers."""
+        widget.setToolTip(text)
+        widget.setAccessibleDescription(text)
+
+    def _build_lab(self) -> QGridLayout:
+        """The scenario on the left and what it costs on the right."""
+        scenario = QWidget()
+        form = QGridLayout(scenario)
+        form.setContentsMargins(0, 0, 0, 0)
+        form.setHorizontalSpacing(8)
+        form.setVerticalSpacing(8)
+        form.setColumnStretch(1, 1)
+        for field in (self.amount_spin, self.alternative_spin, self.payout_multiplier):
+            field.setMaximumWidth(150)
+        self.frequency_unit.setMaximumWidth(150)
+        self.frequency_unit.setStyleSheet("QComboBox { min-width: 78px; padding-right: 4px; }")
+        for slider in (self.amount_slider, self.frequency_slider, self.win_probability):
+            slider.setMinimumWidth(72)  # Always enough to drag.
+        title = QLabel("O teu cenário")
+        title.setObjectName("SimulationSectionTitle")
+        form.addWidget(title, 0, 0, 1, 4)
+        form.addWidget(self.amount_title, 1, 0)
+        form.addWidget(self.amount_slider, 1, 1)
+        form.addWidget(self.amount_spin, 1, 2, 1, 2)
+        form.addWidget(self.frequency_title, 2, 0)
+        form.addWidget(self.frequency_slider, 2, 1)
+        form.addWidget(self.frequency_value_label, 2, 2)
+        form.addWidget(self.frequency_unit, 2, 3)
+        self.alternative_title = QLabel("Em vez disso")
+        form.addWidget(self.alternative_title, 3, 0)
+        form.addWidget(self.alternative_name_label, 3, 1)
+        form.addWidget(self.alternative_spin, 3, 2, 1, 2)
+        self.win_title = QLabel("Ganhas em")
+        form.addWidget(self.win_title, 4, 0)
+        form.addWidget(self.win_probability, 4, 1)
+        form.addWidget(self.win_probability_label, 4, 2)
+        self.payout_title = QLabel("Se ganhares, recebes")
+        form.addWidget(self.payout_title, 5, 0, 1, 2)
+        form.addWidget(self.payout_multiplier, 5, 2, 1, 2)
+        form.addWidget(self.gambling_warning, 6, 0, 1, 4)
+        real = QHBoxLayout()
+        real.setSpacing(8)
+        real.addWidget(self.calibration_title, 1)
+        real.addWidget(self.real_data_preview_btn)
+        real.addWidget(self.audit_movements_btn)
+        real.addWidget(self.reset_preset_btn)
+        form.addLayout(real, 7, 0, 1, 4)
+
+        result = QWidget()
+        outcome = QVBoxLayout(result)
+        outcome.setContentsMargins(0, 0, 0, 0)
+        outcome.setSpacing(8)
+        head = QHBoxLayout()
+        result_title = QLabel("O que custa")
+        result_title.setObjectName("SimulationSectionTitle")
+        self.impact_badge = QLabel()
+        self.impact_badge.setObjectName("MetricStatus")
+        self.impact_badge.setProperty("tone", "neutral")
+        head.addWidget(result_title, 1)
+        head.addWidget(self.impact_badge)
+        outcome.addLayout(head)
+        outcome.addLayout(self.stats_grid)
+        effort = QHBoxLayout()
+        effort.setSpacing(10)
+        self.effort_title = QLabel("Peso no salário")
+        effort.addWidget(self.effort_title)
+        effort.addWidget(self.income_effort, 1)
+        effort.addWidget(self.salary_share_value)
+        outcome.addLayout(effort)
+        compare = QWidget()
+        chips = FlowLayout(compare, margin=0, hspacing=6, vspacing=6)
+        compare_title = QLabel("E se fosse")
+        compare_title.setFixedHeight(36)
+        chips.addWidget(compare_title)
+        for button in (*self.preview_group.buttons(), self.apply_preview_btn, self.save_plan_btn):
+            chips.addWidget(button)
+        outcome.addWidget(compare)
+        outcome.addWidget(self.preview_detail)
+
+        self.lab_grid = lab = QGridLayout()
+        lab.setHorizontalSpacing(28)
+        lab.setVerticalSpacing(14)
+        lab.addWidget(scenario, 0, 0, Qt.AlignTop)
+        lab.addWidget(result, 0, 1, Qt.AlignTop)
+        self.lab_halves = (scenario, result)
+        return lab
+
+    def _layout_content_cards(self) -> None:
+        """Use the width when the two halves are stacked, and low windows well."""
+        # Side by side only when no field of the scenario would be cut.
+        half = (self.width() - 60) // 2
+        stacked = any(part.minimumSizeHint().width() > half for part in self.lab_halves)
+        for index, part in enumerate(self.lab_halves):
+            row, column = (index, 0) if stacked else (0, index)
+            self.lab_grid.addWidget(part, row, column, Qt.AlignTop)
+        self.lab_grid.setColumnStretch(0, 1)
+        self.lab_grid.setColumnStretch(1, 0 if stacked else 1)
+        columns = 4 if stacked and self.width() >= 600 else 2
+        for index, (frame, _value) in enumerate(self.stat_widgets.values()):
+            self.stats_grid.addWidget(frame, index // columns, index % columns)
+        for column in range(4):
+            self.stats_grid.setColumnStretch(column, int(column < columns))
+        columns = 6 if self.width() >= 690 else 4 if self.width() >= 520 else 3
+        for index, button in enumerate(self.habit_buttons.values()):
+            self.habit_grid.addWidget(button, index // columns, index % columns)
+        for column in range(6):
+            self.habit_grid.setColumnStretch(column, int(column < columns))
+        milestones = [
+            self.fire_milestones_grid.itemAt(index).widget()
+            for index in range(self.fire_milestones_grid.count())
+        ]
+        columns = 5 if self.width() >= 660 else 3 if self.width() >= 480 else 2
+        for index, card in enumerate(milestones):
+            self.fire_milestones_grid.addWidget(card, index // columns, index % columns)
+        for column in range(5):
+            self.fire_milestones_grid.setColumnStretch(column, int(column < columns))
+        scroll = getattr(self.app, "content_scroll", None)
+        room = scroll.viewport().height() if scroll is not None else 0
+        low = isinstance(room, int) and 0 < room < 640
+        height = 290 if low else 340
+        if self.chart.minimumHeight() != height:
+            self.chart.setMinimumHeight(height)
+            self.fire_trajectory_chart.setMinimumHeight(height - 30)
+            # Now, and again once the shorter chart has settled in its card.
+            QTimer.singleShot(0, self, self._sync_content_height)
+            QTimer.singleShot(80, self, self._sync_content_height)
+
+    def _add_tabs(
+        self, card: GlassCard, views: tuple[tuple[str, str, QWidget], ...]
+    ) -> SectionBar:
+        """Stack views that say the same in other ways behind one row of tabs."""
+        bar = SectionBar((key, label) for key, label, _view in views)
+        card.v.addWidget(bar)
+        for _key, _label, view in views:
+            card.v.addWidget(view)
+
+        def show(active: str) -> None:
+            for key, _label, view in views:
+                view.setVisible(key == active)
+            QTimer.singleShot(0, self, self._sync_content_height)
+
+        card.v.addStretch(1)  # A short view leaves its spare room at the end.
+        bar.changed.connect(show)
+        for key, _label, view in views:
+            view.setVisible(key == bar.active)
+        return bar
 
     @staticmethod
-    def _stat_widget(title: str, tone: str) -> tuple[QFrame, QLabel, QLabel]:
+    def _stat_widget(title: str, tone: str) -> tuple[QFrame, QLabel]:
         frame = QFrame()
         frame.setObjectName("SimulationStat")
         frame.setProperty("tone", tone)
         layout = QVBoxLayout(frame)
-        layout.setContentsMargins(12, 10, 12, 10)
-        layout.setSpacing(3)
+        layout.setContentsMargins(12, 8, 12, 8)
+        layout.setSpacing(1)
         title_label = QLabel(title)
         title_label.setObjectName("SimulationStatTitle")
         value = QLabel("—")
         value.setObjectName("SimulationStatValue")
-        value.setWordWrap(True)
-        detail = QLabel()
-        detail.setObjectName("SimulationStatDetail")
-        detail.setWordWrap(True)
         layout.addWidget(title_label)
         layout.addWidget(value)
-        layout.addWidget(detail)
-        return frame, value, detail
+        return frame, value
 
     def _saved_state(self) -> dict[str, Any]:
         try:
@@ -1136,23 +1113,23 @@ class HabitSimulationsPage(BasePage):
                         if m.years_to_goal == 0:
                             years_text = "✅ Atingido!"
                         else:
-                            years_text = f"{round(m.years_to_goal, 1)} anos"
+                            years_text = f"{decimal_comma(m.years_to_goal)} anos"
                     else:
                         years_text = (
                             "✅ Atingido!"
                             if invested >= m.target_capital and m.target_capital > 0
                             else "Inatingível (sem poupança)"
                         )
-                    sub = f"{m.progress_pct}% · {years_text}"
+                    sub = f"{decimal_comma(m.progress_pct)}% · {years_text}"
                 card = MetricCard(
                     m.name,
-                    eur(m.target_capital, self.app.theme.privacy),
+                    eur(round(m.target_capital), self.app.theme.privacy),
                     sub,
                     color,
                     icon,
                 )
                 self.fire_milestones_grid.addWidget(card, 0, idx)
-        self.reflow_responsive_grid(self.fire_milestones_grid)
+        self._layout_content_cards()
 
         initial_withdrawal = expenses
         upper_limit = round(initial_withdrawal * 1.10, 2)
@@ -1196,15 +1173,18 @@ class HabitSimulationsPage(BasePage):
             for row in gk_history
             if row["rule_triggered"].startswith(("Preservação", "Prosperidade"))
         )
-        anchor_text = percent(guardrail_anchor, fire_privacy) if guardrail_anchor is not None else "N/D"
-        upper_text = percent(swr_upper_trigger, fire_privacy) if swr_upper_trigger is not None else "N/D"
-        lower_text = percent(swr_lower_trigger, fire_privacy) if swr_lower_trigger is not None else "N/D"
+        anchor_text = percent(guardrail_anchor, fire_privacy) if guardrail_anchor is not None else "—"
+        upper_text = percent(swr_upper_trigger, fire_privacy) if swr_upper_trigger is not None else "—"
+        lower_text = percent(swr_lower_trigger, fire_privacy) if swr_lower_trigger is not None else "—"
         activation_text = "•••" if fire_privacy else str(gk_activations)
         self.fire_gk_label.setText(
             f"<b>Simulação Guyton-Klinger (30 anos, retorno real {growth:g}%/ano · inflação {assumed_inflation_pct:g}%):</b> "
             f"{gk_status} · Saldo nominal final: <b>{eur(gk_final, fire_privacy)}</b> · "
-            f"Guardrails acionados em {activation_text} ano(s).<br>"
-            f"<b>Regras:</b> Taxa efetiva inicial {anchor_text} · Preservação (−10% → {eur(lower_limit, fire_privacy)}/ano) "
+            f"Levantamento ajustado em {activation_text} ano(s)."
+        )
+        self._explain(
+            self.fire_gk_label,
+            f"Regras: Taxa efetiva inicial {anchor_text} · Preservação (−10% → {eur(lower_limit, fire_privacy)}/ano) "
             f"acima de {upper_text} (expira nos últimos 15 anos) · Prosperidade (+10% → {eur(upper_limit, fire_privacy)}/ano) "
             f"abaixo de {lower_text}. Piso real de 80%."
         )
@@ -1237,11 +1217,12 @@ class HabitSimulationsPage(BasePage):
                 else f"⚠️ Esgotou ano {res.depletion_year}"
             )
             summary_parts.append(f"<b>{s_title}:</b> {status_txt}")
-        self.fire_srr_label.setText(
-            " · ".join(summary_parts)
-            + "<br><span style='opacity: 0.85;'>Saldos SRR em euros de hoje (poder de compra constante); "
-            "a curva Guyton-Klinger mostra saldo nominal com losangos nos anos de disparo de guardrails "
-            "(↑ Prosperidade +10% / ↓ Preservação −10%).</span>"
+        self.fire_srr_label.setText(" · ".join(summary_parts))
+        self._explain(
+            self.fire_srr_label,
+            "Saldos em euros de hoje (poder de compra constante). A curva Guyton-Klinger "
+            "mostra saldo nominal, com losangos nos anos em que o levantamento muda "
+            "(↑ Prosperidade +10% / ↓ Preservação −10%).",
         )
 
     def _update_crisis_backtest(self) -> None:
@@ -1301,20 +1282,20 @@ class HabitSimulationsPage(BasePage):
         if orders:
             order_lines = [
                 f"<b>{int(round(o.drawdown_threshold * 100))}%:</b> "
-                f"implantar <b>{eur(o.deployed_amount, privacy)}</b> "
-                f"({int(round(o.tranche_pct * 100))}% reserva · EDCA {decimal_comma(o.enhanced_dca_multiplier)}× → "
-                f"{eur(monthly * o.enhanced_dca_multiplier, privacy)}/mês) — {o.action_note}"
+                f"investir <b>{eur(o.deployed_amount, privacy)}</b> "
+                f"({int(round(o.tranche_pct * 100))}% da reserva) e reforçar "
+                f"{eur(monthly * o.enhanced_dca_multiplier, privacy)}/mês · {o.action_note}"
                 for o in orders
             ]
             self.crisis_ladder_label.setText(
-                f"Reserva Dry Powder (25% do capital): <b>{eur(reserve, privacy)}</b> · "
-                f"Tranches disparadas neste crash ({len(orders)}/5):<br>"
+                f"Reserva (25% do capital): <b>{eur(reserve, privacy)}</b> · "
+                f"{len(orders)} de 5 degraus usados nesta queda:<br>"
                 + "<br>".join(order_lines)
             )
         else:
             self.crisis_ladder_label.setText(
-                f"Reserva Dry Powder (25%): <b>{eur(reserve, privacy)}</b> · "
-                "Nenhuma tranche disparada para a queda selecionada."
+                f"Reserva (25% do capital): <b>{eur(reserve, privacy)}</b> · "
+                "A queda escolhida não chega ao primeiro degrau."
             )
 
     def _plan_count_changed(self, count: int) -> None:
@@ -1379,12 +1360,14 @@ class HabitSimulationsPage(BasePage):
             self.frequency_unit.setCurrentIndex(max(0, unit_index))
             self.win_probability.setValue(max(1, min(49, win_probability)))
             self.payout_multiplier.setValue(max(1.0, min(2.0, payout)))
-            self.gambling_panel.setVisible(preset.gambling)
-            self.gambling_warning.setVisible(preset.gambling)
-            self.preset_description.setText(
-                f"{preset.display_name} · {preset.description} · Alternativa: "
-                f"{preset.alternative_name}."
-            )
+            for widget in self.gambling_controls:
+                widget.setVisible(preset.gambling)
+            for widget in (
+                self.alternative_title,
+                self.alternative_name_label,
+                self.alternative_spin,
+            ):
+                widget.setVisible(not preset.gambling)
         finally:
             self._updating_controls = False
         self._sync_preview_controls()
@@ -1627,8 +1610,8 @@ class HabitSimulationsPage(BasePage):
     def _refresh_calibration_panel(self) -> None:
         data = self._habit_calibration
         available = bool(data.get("available"))
-        tone = str(data.get("tone") or "neutral")
         self.real_data_preview_btn.setEnabled(available)
+        self.real_data_preview_btn.setVisible(available)
         if available:
             count = int(data.get("transaction_count", 0) or 0)
             self.audit_movements_btn.setText(f"🔍 Rever {count} usados")
@@ -1646,12 +1629,13 @@ class HabitSimulationsPage(BasePage):
                 else ""
             )
             self.calibration_title.setText(
-                f"A tua média real para {self._current_preset().name}"
+                "📚 Nos teus movimentos: "
+                f"{eur(data.get('average_unit_cost', 0), self.app.theme.privacy)} de cada vez, "
+                f"{self._frequency_text(frequency, unit)}"
             )
-            self.calibration_confidence.setText(
-                str(data.get("confidence_label") or "Confiança inicial")
-            )
-            self.calibration_detail.setText(
+            self._explain(
+                self.calibration_title,
+                f"{data.get('confidence_label') or 'Confiança inicial'} · "
                 f"{count} movimento(s) compatível(is) em {active} de {coverage} mês(es) "
                 f"com dados · preço médio {eur(data.get('average_unit_cost', 0), self.app.theme.privacy)} "
                 f"· gasto observado {eur(data.get('average_monthly_spend', 0), self.app.theme.privacy)}/mês "
@@ -1662,19 +1646,15 @@ class HabitSimulationsPage(BasePage):
         else:
             self.audit_movements_btn.setText("🔍 Rever movimentos")
             coverage = int(data.get("coverage_months", 0) or 0)
-            self.calibration_title.setText("Ainda não encontrei um padrão fiável")
-            self.calibration_confidence.setText("Sem correspondências")
-            self.calibration_detail.setText(
+            self.calibration_title.setText(
+                "📚 Ainda não há movimentos teus deste hábito"
+            )
+            self._explain(
+                self.calibration_title,
                 f"Analisei {coverage} mês(es) com despesas. Quando existirem movimentos "
                 f"identificáveis de {self._current_preset().name.lower()}, a app calcula "
                 "o preço e a frequência sem substituir os teus valores manuais."
             )
-        for widget in (
-            self.calibration_panel,
-            self.calibration_icon,
-            self.calibration_confidence,
-        ):
-            self._set_tone(widget, tone)
 
     def reset_current_preset(self) -> None:
         self._preview_kind = "current"
@@ -1749,7 +1729,8 @@ class HabitSimulationsPage(BasePage):
         if bool(scenario.get("creates_plan")):
             return f"{completion} · cria plano de {int(months)} meses"
         if gained is not None and int(gained) > 0:
-            return f"{completion} · {int(gained)} meses antes"
+            unit = "mês" if int(gained) == 1 else "meses"
+            return f"{completion} · {int(gained)} {unit} antes"
         return completion
 
     def _goal_impact(self) -> dict[str, Any]:
@@ -1866,6 +1847,10 @@ class HabitSimulationsPage(BasePage):
 
     def _sync_content_height(self) -> None:
         """Keep the large laboratory card tall enough for every visible section."""
+        for label in (self.fire_srr_label, self.fire_gk_label, self.crisis_ladder_label):
+            # A wrapped text only reserves one line unless it is told its width.
+            if label.isVisible():
+                label.setMinimumHeight(label.heightForWidth(label.width()))
         layout = self.main_card.v
         margins = layout.contentsMargins()
         required_height = margins.top() + margins.bottom()
@@ -1879,17 +1864,18 @@ class HabitSimulationsPage(BasePage):
             widget = item.widget() if item is not None else None
             if widget is not None and widget.isHidden():
                 continue
-            item_height = max(
-                0,
-                item.minimumSize().height(),
-                item.sizeHint().height(),
+            if item.isEmpty():
+                continue
+            # The hint of a wrapped text assumes a narrow column; its real
+            # height is the one for the width it has.
+            item_height = (
+                item.heightForWidth(available_width)
+                if item.hasHeightForWidth()
+                else max(item.minimumSize().height(), item.sizeHint().height())
             )
-            if item.hasHeightForWidth():
-                item_height = max(item_height, item.heightForWidth(available_width))
             required_height += item_height
             visible_items += 1
         required_height += max(0, visible_items - 1) * layout.spacing()
-        required_height = max(1_200, required_height + 24)
         self.main_card.setMinimumHeight(required_height)
         self.main_card.updateGeometry()
         self.updateGeometry()
@@ -1915,52 +1901,46 @@ class HabitSimulationsPage(BasePage):
         self._current_data = data
         privacy = self.app.theme.privacy
         occurrences = occurrences_per_month(inputs.frequency, inputs.frequency_unit)
-        self.amount_value_label.setText(eur(inputs.unit_cost, privacy))
-        self.frequency_value_label.setText(
-            self._frequency_text(inputs.frequency, inputs.frequency_unit)
-        )
+        self.frequency_value_label.setText(f"{self._integer_frequency(inputs.frequency)} ×")
         self.amount_slider.setAccessibleDescription(
             f"Valor atual {eur(inputs.unit_cost, privacy)} por ocorrência."
         )
         self.frequency_slider.setAccessibleDescription(
-            f"Frequência atual {self.frequency_value_label.text()}."
+            f"Frequência atual {self._frequency_text(inputs.frequency, inputs.frequency_unit)}."
         )
 
         expected_return_pct = safe_float(data.get("expected_return_ratio")) * 100.0
         expected_loss_pct = safe_float(data.get("expected_loss_ratio")) * 100.0
         self.win_probability_label.setText(f"{self.win_probability.value()}%")
-        self.gambling_formula.setText(
+        odds = (
             f"Hipótese: {self.win_probability.value()}% × "
             f"{self._decimal(self.payout_multiplier.value(), 2)} = retorno médio de "
             f"{self._decimal(expected_return_pct)}% do valor apostado; perda esperada "
             f"{self._decimal(expected_loss_pct)}%."
         )
+        for widget in (self.win_title, self.win_probability, self.payout_multiplier):
+            self._explain(widget, odds)
 
         monthly = safe_float(data.get("monthly_cost"))
-        monthly_alternative = safe_float(data.get("monthly_alternative_cost"))
-        monthly_savings = safe_float(data.get("monthly_savings_potential"))
         annual = safe_float(data.get("annual_cost"))
         annual_savings = safe_float(data.get("annual_savings_potential"))
         ten_year = safe_float(data.get("ten_year_cost"))
         thirty = safe_float(data.get("thirty_year_opportunity"))
-        if preset.gambling:
-            self.alternative_hint.setText(
-                f"{preset.alternative_name}: custo alternativo {eur(0, privacy)}. "
-                "A poupança usa a perda esperada, não o valor total apostado."
-            )
-        else:
-            self.alternative_hint.setText(
-                f"{preset.alternative_name}: {eur(inputs.alternative_unit_cost, privacy)} "
-                f"por ocorrência. A poupança real é apenas a diferença para "
-                f"{eur(inputs.unit_cost, privacy)}."
-            )
+        if not preset.gambling:
+            for widget in (self.alternative_title, self.alternative_spin):
+                self._explain(
+                    widget,
+                    f"{preset.alternative_name}: "
+                    f"{eur(inputs.alternative_unit_cost, privacy)} de cada vez. A poupança "
+                    f"é só a diferença para {eur(inputs.unit_cost, privacy)}.",
+                )
         share = safe_float(data.get("income_share_pct"))
         annual_share = safe_float(data.get("annual_income_share_pct"))
         occurrence_share = safe_float(data.get("occurrence_income_share_pct"))
         if self._average_income > 0:
-            self.salary_share_value.setText(f"{self._decimal(share, 2)}% / mês")
+            self.salary_share_value.setText(f"{self._decimal(share, 2)}%")
             cost_label = "perda mensal esperada" if preset.gambling else "custo mensal"
-            self.salary_share_formula.setText(
+            effort = (
                 f"Cálculo automático: {cost_label} {eur(monthly, privacy)} ÷ "
                 f"{self._income_reference_name} mensal médio "
                 f"{eur(self._average_income, privacy)} = "
@@ -1968,18 +1948,11 @@ class HabitSimulationsPage(BasePage):
                 f"{self._decimal(occurrence_share, 2)}% do rendimento; no ano, "
                 f"o hábito representa {self._decimal(annual_share, 2)}% do rendimento anual."
             )
-            self.salary_share_value.setAccessibleDescription(
-                f"Este hábito usa {self._decimal(share, 2)} por cento do "
-                f"{self._income_reference_name} mensal médio."
-            )
         else:
             self.salary_share_value.setText("Sem rendimento registado")
-            self.salary_share_formula.setText(
+            effort = (
                 "Regista o salário nos movimentos para esta percentagem ser calculada "
                 "automaticamente."
-            )
-            self.salary_share_value.setAccessibleDescription(
-                "Não há rendimento mensal registado para calcular a percentagem."
             )
         stat_values = {
             "month": (
@@ -2000,9 +1973,9 @@ class HabitSimulationsPage(BasePage):
             ),
         }
         for key, (value_text, detail_text) in stat_values.items():
-            _frame, value, detail = self.stat_widgets[key]
+            frame, value = self.stat_widgets[key]
             value.setText(value_text)
-            detail.setText(detail_text)
+            self._explain(frame, detail_text)
 
         tone = str(data.get("impact_tone") or "neutral")
         label = str(data.get("impact_label") or "Impacto moderado")
@@ -2016,30 +1989,23 @@ class HabitSimulationsPage(BasePage):
         self.impact_badge.setText(preview_labels.get(self._preview_kind, label))
         self._set_tone(self.impact_badge, tone)
         self._set_tone(self.income_effort, tone)
-        self._set_tone(self.insight_banner, tone)
-        self._set_tone(self.insight_icon, tone)
         if self._average_income > 0:
             self.income_effort.setValue(max(0, min(100, round(share))))
-            savings_context = (
-                f" Representa também "
-                f"{self._decimal(monthly / self._average_savings * 100.0)}% "
-                "da poupança mensal média."
-                if self._average_savings > 0
-                else ""
-            )
-            self.income_effort_label.setText(
-                f"💼 Este hábito representa {self._decimal(share)}% do "
-                f"{self._income_reference_name} mensal médio."
-                f"{savings_context} Equivale a cerca de "
+            if self._average_savings > 0:
+                effort += (
+                    f" Representa também "
+                    f"{self._decimal(monthly / self._average_savings * 100.0)}% "
+                    "da poupança mensal média."
+                )
+            effort += (
+                f" Equivale a cerca de "
                 f"{self._decimal(safe_float(data.get('income_days')))} dia(s) de rendimento. "
                 f"Referência calculada com {self._context_months} mês(es) da app."
             )
         else:
             self.income_effort.setValue(0)
-            self.income_effort_label.setText(
-                "💼 Regista o salário ou outros rendimentos mensais para comparar "
-                "este hábito com o teu esforço financeiro real."
-            )
+        for widget in (self.effort_title, self.income_effort, self.salary_share_value):
+            self._explain(widget, effort)
 
         self.chart.set_data(data)
         self.chart.set_active_scenario(
@@ -2052,34 +2018,6 @@ class HabitSimulationsPage(BasePage):
         self._update_goal_panel()
         self._update_preview_detail()
 
-        quarter_monthly = safe_float(data.get("quarter_reduction_monthly"))
-        quarter_five = safe_float(data.get("quarter_reduction_five_year_value"))
-        reduced_frequency = safe_float(
-            (data.get("scenario_frequencies") or {}).get("reduce_25")
-        )
-        if preset.gambling:
-            opening = (
-                f"Neste cenário, o retorno médio estimado é "
-                f"{self._decimal(expected_return_pct)}% e a perda esperada é "
-                f"{self._decimal(expected_loss_pct)}% do valor jogado. Não jogar "
-                f"libertaria cerca de {eur(monthly_savings, privacy)}/mês. "
-            )
-        else:
-            opening = (
-                f"Trocar todas as ocorrências por «{preset.alternative_name}» reduz "
-                f"o custo de {eur(monthly, privacy)} para "
-                f"{eur(monthly_alternative, privacy)}/mês e liberta "
-                f"{eur(monthly_savings, privacy)}. "
-            )
-        self.insight_description.setText(
-            opening
-            + f"O cenário −25% fica em {self._frequency_text(reduced_frequency, inputs.frequency_unit)}: "
-            f"poupa {eur(quarter_monthly, privacy)}/mês e poderia acumular "
-            f"{eur(quarter_five, privacy)} em cinco anos."
-        )
-        self.insight_description.setAccessibleDescription(
-            self.insight_description.text()
-        )
         if persist:
             self._capture_current_state()
             self._schedule_persist()

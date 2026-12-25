@@ -80,6 +80,7 @@ from ui.pages.dashboard_layout import (
     primary_metric_columns,
     uses_balanced_feature_columns,
 )
+from ui.components.start_guide import StartGuideCard
 from ui.components.today import SpendTodayCard, UpcomingBillsCard
 from services.dashboard_metrics import DEFAULT_WEEKLY_WORK_HOURS
 from ui.dashboard_worker import DashboardWorker
@@ -349,6 +350,12 @@ class DashboardPage(BasePage):
         self.retry_btn.clicked.connect(self.refresh)
         self.retry_btn.hide()
         self.header.addWidget(self.retry_btn)
+        self.start_guide = StartGuideCard(self)
+        self.start_guide.step_requested.connect(self._start_step)
+        self.start_guide.dismissed.connect(self._dismiss_guide)
+        self._guide_needed = False
+        self._empty_profile = False
+        self.body.addWidget(self.start_guide)
         self.today_card = SpendTodayCard(self)
         self._today_data: tuple[dict[str, Any], list[dict[str, Any]]] | None = None
         self.metrics_host = QWidget()
@@ -773,7 +780,7 @@ class DashboardPage(BasePage):
         self._dashboard_layout_signature: tuple[Any, ...] | None = None
         self._dashboard_row_count = 0
         cards = {key: card for key, _setting, card, _span in self.dashboard_cards}
-        extras = {"today": (self.today_card, self.metrics_host)}
+        extras = {"today": (self.start_guide, self.today_card, self.metrics_host)}
         self.body.insertWidget(
             0,
             self.add_sections(
@@ -1762,7 +1769,7 @@ class DashboardPage(BasePage):
                 if source_id and hasattr(page, "_select_id"):
                     page._select_id(source_id)
             return
-        if source == "scheduled":
+        if source in ("scheduled", "scheduled_income"):
             page = self.app.pages.get("pagamentos")
             if page:
                 page.refresh()
@@ -2123,6 +2130,60 @@ class DashboardPage(BasePage):
         self.rebuild_layout(force=True)
         self.refresh()
 
+    #: By then the profile has a life of its own, steps or no steps.
+    GUIDE_MAX_MOVEMENTS = 40
+
+    def _refresh_guide(self) -> None:
+        steps = self.repo.start_steps()
+        self._empty_profile = not steps["movements"]
+        hidden = str(self.repo.setting("start_guide_hidden", "0") or "0") == "1"
+        self._guide_needed = (
+            self.start_guide.set_done(steps)
+            and not hidden
+            and (
+                self._empty_profile
+                or int(self.repo.scalar("SELECT COUNT(*) FROM transactions") or 0)
+                < self.GUIDE_MAX_MOVEMENTS
+            )
+        )
+        self._apply_sections()
+
+    def _apply_sections(self) -> None:
+        super()._apply_sections()
+        if not self._guide_needed:
+            self.start_guide.hide()
+        elif self._empty_profile:
+            # Zeros and empty charts say nothing: the first steps come alone.
+            for widget in (
+                self.today_card,
+                self.metrics_host,
+                self.insights,
+                self.upcoming_card,
+                self.chart_card,
+            ):
+                widget.hide()
+        self.filters_card.setVisible(
+            not (self._guide_needed and self._empty_profile)
+            and self.card_should_show(self.filters_card)
+        )
+
+    def _start_step(self, step: str) -> None:
+        if step == "balance":
+            self.app.goto("contas")
+            self.app.pages["contas"].give_first_balance()
+        elif step == "manual":
+            self.app.quick_add()
+        elif step == "movements":
+            self.app.goto("importacao")
+        else:
+            self.app.goto("orcamentos")
+            self.app.pages["orcamentos"].open_assistant()
+
+    def _dismiss_guide(self) -> None:
+        self.repo.set_setting("start_guide_hidden", "1")
+        self._refresh_guide()
+        self.rebuild_layout(force=True)
+
     def show_section(self, key: str, *, persist: bool = True) -> None:
         super().show_section(key, persist=persist)
         self.section_bar.setVisible(self._active_section != "all")
@@ -2148,6 +2209,11 @@ class DashboardPage(BasePage):
             (key, widget, preferred_span)
             for key, setting_key, widget, preferred_span in self.dashboard_cards
             if self.section_shows(widget)
+            and not (
+                self._guide_needed
+                and self._empty_profile
+                and self._active_section == "today"
+            )
             and self.card_should_show(widget)
             and (self._active_section != "all" or self._density_allows_card(key))
         ]
@@ -2155,6 +2221,7 @@ class DashboardPage(BasePage):
         balanced_feature_columns = uses_balanced_feature_columns(visible, cols)
         signature = (
             self._active_section,
+            self._guide_needed and self._empty_profile,
             cols,
             self.dashboard_density,
             tuple(key for key, _widget, _span in visible),
@@ -3093,7 +3160,13 @@ class DashboardPage(BasePage):
             totals["savings"], totals_prev.get("savings"), True
         )
 
-        if balance < 0:
+        if not self.repo.balance_is_known():
+            balance_status, balance_tone, balance_progress = (
+                "Falta o saldo da conta",
+                "neutral",
+                0.0,
+            )
+        elif balance < 0:
             balance_status, balance_tone, balance_progress = (
                 "🚨 Saldo negativo",
                 "negative",
@@ -3642,6 +3715,7 @@ class DashboardPage(BasePage):
                 self.heatmap.set_data(data.get("heatmap", []))
 
         self.layout_metric_cards()
+        self._refresh_guide()
         self.rebuild_layout()
 
         if self.should_compute_card(self.goals_card):

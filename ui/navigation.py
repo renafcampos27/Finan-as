@@ -10,6 +10,8 @@ class NavigationItem:
     key: str
     label: str
     compact_label: str = ""
+    #: Shown inside this other page's tab instead of having a tab of its own.
+    inside: str = ""
 
 
 @dataclass(frozen=True, slots=True)
@@ -44,9 +46,19 @@ MOVEMENTS_WORKSPACE = WorkspaceSpec(
     ),
 )
 
+ACCOUNTS_WORKSPACE = WorkspaceSpec(
+    key="accounts",
+    title="🏦 Contas e categorias",
+    primary_key="contas",
+    items=(
+        NavigationItem("contas", "🏦  Contas", "Contas"),
+        NavigationItem("categorias", "🏷️  Categorias", "Categorias"),
+    ),
+)
+
 BILLS_WORKSPACE = WorkspaceSpec(
     key="bills",
-    title="📅 Contas a pagar",
+    title="📅 A pagar e receber",
     primary_key="pagamentos",
     items=(
         NavigationItem("pagamentos", "📅  Calendário", "Calendário"),
@@ -73,10 +85,10 @@ ANALYSIS_WORKSPACE = WorkspaceSpec(
     primary_key="analises",
     items=(
         NavigationItem("analises", "📊  Visão geral", "Geral"),
-        NavigationItem("panorama", "🧭  Resumo do mês", "Mês"),
+        NavigationItem("panorama", "🧭  Mês", "Mês"),
         NavigationItem("dinamica", "🧩  Análise dinâmica", "Dinâmica"),
-        NavigationItem("revisao", "✅  Revisão mensal", "Revisão"),
-        NavigationItem("historico", "🕘  Histórico mensal", "Histórico"),
+        NavigationItem("revisao", "✅  Revisão do mês", "Revisão", inside="panorama"),
+        NavigationItem("historico", "📝  Notas e fecho do mês", "Notas", inside="panorama"),
         NavigationItem("relatorios_pdf", "📄  Relatórios", "PDF"),
     ),
 )
@@ -109,12 +121,13 @@ ASSISTANT_WORKSPACE = WorkspaceSpec(
     primary_key="assistente",
     items=(
         NavigationItem("assistente", "💡  Assistente local", "Local"),
-        NavigationItem("ia", "✨  IA Gemini", "Gemini"),
+        NavigationItem("ia", "✨  Conversar com a IA", "IA"),
     ),
 )
 
 WORKSPACES = (
     MOVEMENTS_WORKSPACE,
+    ACCOUNTS_WORKSPACE,
     BILLS_WORKSPACE,
     BUDGETS_WORKSPACE,
     ANALYSIS_WORKSPACE,
@@ -136,7 +149,8 @@ NAVIGATION_GROUPS = (
         (
             NavigationItem("dashboard", "🏠  Dashboard", "Dashboard"),
             NavigationItem("movimentos", "🔄  Movimentos", "Movimentos"),
-            NavigationItem("pagamentos", "📅  Contas a pagar", "A pagar"),
+            NavigationItem("contas", "🏦  Contas e categorias", "Contas"),
+            NavigationItem("pagamentos", "📅  A pagar e receber", "A pagar"),
             NavigationItem("orcamentos", "🎯  Orçamentos e planos", "Orçamentos"),
             NavigationItem("carteira", "💼  Investimentos", "Carteira"),
         ),

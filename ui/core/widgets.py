@@ -21,6 +21,7 @@ configure_qt_runtime()
 
 try:
     from PySide6.QtCore import (
+        QDate,
         QEasingCurve,
         QLocale,
         QPoint,
@@ -28,6 +29,7 @@ try:
         QRect,
         QSize,
         Qt,
+        QTimer,
     )
     from PySide6.QtGui import QKeyEvent, QValidator
     from PySide6.QtWidgets import (
@@ -40,11 +42,13 @@ try:
         QDialog,
         QDialogButtonBox,
         QDoubleSpinBox,
+        QFormLayout,
         QFrame,
         QLabel,
         QLayout,
         QLineEdit,
         QMessageBox,
+        QPushButton,
         QScrollArea,
         QSizePolicy,
         QStyledItemDelegate,
@@ -186,7 +190,39 @@ class EuroSpinBox(QDoubleSpinBox):
         )
 
     def textFromValue(self, value: float) -> str:  # type: ignore[override]
-        return format_eur_number(value, grouping=False)
+        # Read as 100 000, type as 100000: no separators under the cursor.
+        return format_eur_number(value, grouping=not self.hasFocus())
+
+    def valueFromText(self, text: str) -> float:  # type: ignore[override]
+        return super().valueFromText(self._without_groups(text))
+
+    def validate(self, text: str, position: int):  # type: ignore[override]
+        plain = self._without_groups(text)
+        if plain == text:
+            return super().validate(text, position)
+        return super().validate(plain, min(position, len(plain)))[0], text, position
+
+    def focusInEvent(self, event) -> None:  # type: ignore[override]
+        super().focusInEvent(event)
+        selected = self.lineEdit().hasSelectedText()
+        self._show_value()
+        if selected:
+            self.selectAll()
+
+    def focusOutEvent(self, event) -> None:  # type: ignore[override]
+        super().focusOutEvent(event)
+        self._show_value()
+
+    def _show_value(self) -> None:
+        if self.specialValueText() and self.value() == self.minimum():
+            return
+        text = f"{self.prefix()}{self.textFromValue(self.value())}{self.suffix()}"
+        if self.lineEdit().text() != text:
+            self.lineEdit().setText(text)
+
+    @staticmethod
+    def _without_groups(text: str) -> str:
+        return re.sub(r"(?<=\d)[ \u00a0\u202f](?=\d{3}(?!\d))", "", str(text or ""))
 
 
 class PortugueseMoneyDelegate(QStyledItemDelegate):
@@ -245,6 +281,14 @@ class OptionalDateEdit(QDateEdit):
             event.accept()
             return
         super().keyPressEvent(event)
+
+    def mousePressEvent(self, event) -> None:  # type: ignore[override]
+        super().mousePressEvent(event)
+        calendar = self.calendarWidget() if self.calendarPopup() else None
+        if calendar is not None and self.date() == self.minimumDate():
+            # An empty date opens on this month, not on the first possible one.
+            today = QDate.currentDate()
+            calendar.setCurrentPage(today.year(), today.month())
 
 
 @contextmanager
@@ -316,6 +360,19 @@ class ReleasedAfterExec:
         super().keyPressEvent(event)
 
 
+def more_details_button() -> QPushButton:
+    button = QPushButton("Mais detalhes  ▾")
+    button.setObjectName("DecisionAction")
+    button.setCheckable(True)
+    button.setAutoDefault(False)
+    button.setCursor(Qt.PointingHandCursor)
+    button.setSizePolicy(QSizePolicy.Maximum, QSizePolicy.Fixed)
+    button.toggled.connect(
+        lambda opened: button.setText("Menos detalhes  ▴" if opened else "Mais detalhes  ▾")
+    )
+    return button
+
+
 class LiquidSheetDialog(ReleasedAfterExec, QDialog):
     # The sheet is frameless, so the window title is repeated inside it. Forms
     # that build their own heading turn this off.
@@ -372,6 +429,23 @@ class LiquidSheetDialog(ReleasedAfterExec, QDialog):
             if buttons.buttonRole(button) == QDialogButtonBox.AcceptRole:
                 button.setObjectName("Primary")
         self.sheet_layout.addWidget(buttons)
+
+    def fold_rows(self, form: QFormLayout, fields: list, *, opened: bool) -> QPushButton:
+        """Keep the rows that are rarely needed behind "Mais detalhes"."""
+        button = more_details_button()
+        first = min(form.getWidgetPosition(field)[0] for field in fields)
+        form.insertRow(first, "", button)
+
+        def show(visible: bool) -> None:
+            for field in fields:
+                form.setRowVisible(field, visible)
+            QTimer.singleShot(0, self, self.refit_sheet)
+
+        button.toggled.connect(show)
+        button.setChecked(opened)
+        show(opened)
+        self.details_btn = button
+        return button
 
     def set_content_layout(self, layout):
         if self.SHOW_SHEET_TITLE:
@@ -465,7 +539,43 @@ class LiquidSheetDialog(ReleasedAfterExec, QDialog):
             )
             self.setGeometry(area)
 
-        # Position sheet
+        w, h = self._fit_sheet()
+        end_y = max(0, (self.height() - h) // 2)
+        end_x = max(0, (self.width() - w) // 2)
+        # Keep the complete sheet inside the dialog from the first frame.  A
+        # fully off-screen starting point could remain visible under heavy UI
+        # load if the animation timer was temporarily starved.
+        lowest_visible_y = max(0, self.height() - h)
+        start_y = min(lowest_visible_y, end_y + 48)
+
+        self.sheet.setGeometry(end_x, start_y, w, h)
+
+        self.anim = QPropertyAnimation(self.sheet, b"pos")
+        self.anim.setDuration(450)
+        self.anim.setStartValue(QPoint(end_x, start_y))
+        self.anim.setEndValue(QPoint(end_x, end_y))
+        self.anim.setEasingCurve(QEasingCurve.OutBack)
+        self.anim.start()
+
+    def refit_sheet(self) -> None:
+        """Follow rows that were shown or hidden while the form is open."""
+        if not self.isVisible():
+            return
+        anim = getattr(self, "anim", None)
+        if anim is not None:
+            anim.stop()
+        w, h = self._fit_sheet()
+        self.sheet.setGeometry(
+            max(0, (self.width() - w) // 2), max(0, (self.height() - h) // 2), w, h
+        )
+
+    def _fit_sheet(self) -> tuple[int, int]:
+        """Size the sheet to its content, inside the window."""
+        self.sheet.setMinimumSize(0, 0)
+        self.sheet.setMaximumHeight(16_777_215)
+        body = getattr(self, "_content_scroll", None)
+        if body is not None and body.widget().layout() is not None:
+            body.widget().layout().activate()
         # BUG-AUD-C133: cap the sheet height so tall scrollable forms never
         # push the action buttons off-screen on 768p/HiDPI displays.
         self.sheet.adjustSize()
@@ -510,23 +620,7 @@ class LiquidSheetDialog(ReleasedAfterExec, QDialog):
         max_h = max(1, self.height() - 60)
         h = min(preferred_h, max_h)
         self.sheet.setFixedHeight(h)
-
-        end_y = max(0, (self.height() - h) // 2)
-        end_x = max(0, (self.width() - w) // 2)
-        # Keep the complete sheet inside the dialog from the first frame.  A
-        # fully off-screen starting point could remain visible under heavy UI
-        # load if the animation timer was temporarily starved.
-        lowest_visible_y = max(0, self.height() - h)
-        start_y = min(lowest_visible_y, end_y + 48)
-
-        self.sheet.setGeometry(end_x, start_y, w, h)
-
-        self.anim = QPropertyAnimation(self.sheet, b"pos")
-        self.anim.setDuration(450)
-        self.anim.setStartValue(QPoint(end_x, start_y))
-        self.anim.setEndValue(QPoint(end_x, end_y))
-        self.anim.setEasingCurve(QEasingCurve.OutBack)
-        self.anim.start()
+        return w, h
 
     def hideEvent(self, event):
         if self.parent() and self.parent().graphicsEffect() is not None:

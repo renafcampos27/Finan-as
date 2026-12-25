@@ -1,4 +1,5 @@
 import pytest
+from PySide6.QtCore import QDate
 from PySide6.QtWidgets import QApplication, QWidget
 
 from database.engine import FinanceDB
@@ -81,7 +82,7 @@ def test_holding_editor_does_not_carry_old_evidence_to_a_new_value(repo):
         assert dialog.get_data()["valuation_date"] == ""
 
         dialog.valuation_source.setCurrentIndex(dialog.valuation_source.findData("statement"))
-        dialog.valuation_date.setText("2024-12-01")
+        dialog.valuation_date.setDate(QDate(2024, 12, 1))
         dialog.accept()
         assert dialog.get_data()["valuation_source"] == "statement"
         assert dialog.get_data()["valuation_date"] == "2024-12-01"

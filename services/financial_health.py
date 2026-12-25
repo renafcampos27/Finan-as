@@ -757,6 +757,9 @@ class FinancialHealthService:
                 )
                 for row in dimensions
             ],
+            # Without income, nor a finished month, any grade would be invented.
+            "available": bool(baseline_rows)
+            or any(safe_float(row.get("income")) > 0 for row in active_rows),
             "baseline_available": bool(baseline_rows),
             "baseline_months": len(baseline_rows),
             "baseline_month_keys": [str(row["month"]) for row in baseline_rows],
@@ -818,11 +821,16 @@ class FinancialHealthService:
                 previous_by_key.get(row["key"], {}).get("score")
             )
 
-        current["delta_1m"] = current["score"] - previous["score"]
+        current["previous_available"] = bool(previous["available"])
+        current["delta_1m"] = (
+            current["score"] - previous["score"] if previous["available"] else 0
+        )
         current["previous_score"] = previous["score"]
         current["trend"] = []
         for trend_key in trend_keys:
             snapshot = self._score_snapshot(trend_key)
+            if not snapshot["available"] and trend_key != key:
+                continue
             current["trend"].append(
                 {
                     "month": trend_key,
@@ -847,10 +855,11 @@ class FinancialHealthService:
                 "message": (
                     f"{row['marker']} {row['name']} "
                     f"{'melhorou' if row['delta'] > 0 else 'recuou' if row['delta'] < 0 else 'manteve-se'} "
-                    f"{abs(safe_float(row['delta'])):.1f} pontos na dimensão."
-                ).replace(".", ","),
+                    f"{decimal_comma(abs(safe_float(row['delta'])))} pontos."
+                ),
             }
             for row in changes[:3]
+            if previous["available"]
         ]
         weakest = sorted(
             current["dimensions"], key=lambda row: safe_float(row["score"])

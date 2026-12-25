@@ -14,6 +14,7 @@ from PySide6.QtWidgets import (
 )
 
 import ui.dialogs as dialogs
+import ui.pages.catalog as catalog
 from database.engine import FinanceDB
 from database.repo import Repo
 from ui.core.standard_text import install_portuguese_standard_text
@@ -52,14 +53,15 @@ HOLDING = {
     "cost_basis_known": 1, "currency": "EUR", "account": "Manual", "fees": 0,
 }
 FORMS = {
-    "Novo pagamento futuro / prestação": lambda r, w: dialogs.ScheduledPaymentDialog(r, w),
+    "Novo pagamento": lambda r, w: dialogs.ScheduledPaymentDialog(r, w),
     "Nova meta mensal": lambda r, w: dialogs.MonthlyGoalDialog(r, "2026-12", w),
     "Novo objetivo": lambda r, w: dialogs.GoalDialog(r, w),
     "Orçamento · Lazer": lambda r, w: dialogs.BudgetEditDialog("Lazer", 100.0, w),
     "Nova subscrição": lambda r, w: dialogs.SubscriptionDialog(r, w),
     "Novo investimento": lambda r, w: dialogs.HoldingDialog(w),
     "Vender ou fechar posição": lambda r, w: dialogs.ClosePositionDialog(w, HOLDING),
-    "Saldos de referência das contas": lambda r, w: dialogs.AccountBalanceDialog(r, w),
+    "Nova conta": lambda r, w: catalog.AccountDialog(w),
+    "Nova categoria": lambda r, w: catalog.CategoryDialog(w),
     "Nova dívida": lambda r, w: dialogs.LiabilityDialog(w),
     "Nova compra planeada": lambda r, w: dialogs.PlannedPurchaseDialog(w),
     "Assistente de Orçamento - 2026-12": lambda r, w: dialogs.BudgetAssistantDialog(r, "2026-12", w),

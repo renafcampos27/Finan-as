@@ -209,6 +209,11 @@ def test_transaction_editor_is_compact_crisp_and_scroll_safe(repo: Repo) -> None
     assert parent.graphicsEffect() is None
     assert not hasattr(dialog, "sheet")
     assert 620 <= dialog.width() <= 780
+    # Only what every movement needs; the rest waits behind "Mais detalhes".
+    assert 340 <= dialog.height() < 520
+    assert not dialog.notes.isVisibleTo(dialog)
+    dialog.details_btn.setChecked(True)
+    app.processEvents()
     assert 520 <= dialog.height() <= 720
     assert dialog._dialog_scroll.horizontalScrollBar().maximum() == 0
     assert dialog.heading_label.text() == "Editar movimento"

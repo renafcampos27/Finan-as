@@ -49,7 +49,10 @@ class WorkspaceSwitcher(QWidget):
         layout.addWidget(self.title_label)
 
         tabs = FlowLayout(hspacing=7, vspacing=7)
+        self._homes = {item.key: item.inside or item.key for item in workspace.items}
         for item in workspace.items:
+            if item.inside:
+                continue
             button = QPushButton(item.label.replace("&", "&&"))
             button.setObjectName("WorkspaceTab")
             button.setCursor(Qt.PointingHandCursor)
@@ -92,6 +95,7 @@ class WorkspaceSwitcher(QWidget):
         self.set_active(active_key)
 
     def set_active(self, active_key: str) -> None:
+        active_key = self._homes.get(active_key, active_key)
         for key, button in self.buttons.items():
             button.setProperty("active", "true" if key == active_key else "false")
             button.style().unpolish(button)

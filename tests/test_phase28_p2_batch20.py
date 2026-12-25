@@ -135,20 +135,23 @@ def _create_mock_dashboard_data(*, balance=0.0, monthly_expense=0.0, income=0.0,
 
 
 def test_dash_01_cold_start_zero_balance_and_expenses(qapp, mock_app):
-    """Verify that a newly created database with 0 balance and 0 expenses reports 'Sem saldo registado'."""
+    """Verify that a newly created database with 0 balance and 0 expenses asks for the balance."""
     page = DashboardPage(mock_app)
     data = _create_mock_dashboard_data(balance=0.0, monthly_expense=0.0)
 
     page._on_data_loaded(page._dashboard_request_id, data)
 
     balance_card = next(c for c in page.metric_widgets if c.title_label.text() == "Saldo atual")
-    assert "Sem saldo registado" in balance_card.status_label.text()
+    assert "Falta o saldo da conta" in balance_card.status_label.text()
     assert balance_card.tone == "neutral"
     assert balance_card.progress_bar.value() == 0
 
 
 def test_dash_01_positive_and_negative_balance_states(qapp, mock_app):
     """Verify that positive balance without expenses and negative balance report correctly."""
+    mock_app.repo.set_financial_account_reference(
+        "Conta principal", 0.0, "2026-01-01", balance_known=True
+    )
     page = DashboardPage(mock_app)
 
     # Negative balance

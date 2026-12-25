@@ -235,7 +235,7 @@ def _exercise_full_app_state(tmp_path, monkeypatch, visual_state):
             assert all(not card.isHidden() for card in visible_revenue_cards)
             assert set(all_pages) == set(window.page_factories)
             # One destination per task; related pages are tabs inside it
-            assert len(window.nav_buttons) == 11
+            assert len(window.nav_buttons) == 12
             assert window.version_badge.text() == f"v{APP_VERSION}"
             assert window._sidebar_contextual is True
             assert any(
@@ -332,9 +332,8 @@ def _exercise_full_app_state(tmp_path, monkeypatch, visual_state):
                 simulations.results_table.verticalScrollBarPolicy()
                 == Qt.ScrollBarAlwaysOff
             )
-            assert simulations.gambling_panel.isVisibleTo(simulations)
-            assert "Casino" in simulations.preset_description.text()
-            assert simulations.price_basis_value.text() == "Preço atual constante"
+            assert simulations.win_probability.isVisibleTo(simulations)
+            assert "mantém-se constante" in simulations.main_card.toolTip()
             assert not hasattr(simulations, "inflation")
             assert not hasattr(simulations, "investment_rate")
             assert simulations._income_reference_name == "salário"
@@ -345,7 +344,7 @@ def _exercise_full_app_state(tmp_path, monkeypatch, visual_state):
             ] == ["1 mês", "1 ano", "2 anos", "3 anos", "5 anos", "10 anos", "30 anos"]
             simulations.habit_buttons["coffee"].click()
             assert simulations._selected_key == "coffee"
-            assert not simulations.gambling_panel.isVisibleTo(simulations)
+            assert not simulations.win_probability.isVisibleTo(simulations)
             assert simulations.alternative_name_label.text() == "Café em casa"
             assert simulations.alternative_spin.isEnabled()
             assert simulations.alternative_spin.value() == 0.25
@@ -361,10 +360,10 @@ def _exercise_full_app_state(tmp_path, monkeypatch, visual_state):
             simulations.alternative_spin.setValue(0.50)
             assert simulations._inputs().alternative_unit_cost == 0.50
             assert simulations._inputs().frequency == 14
-            assert simulations.frequency_value_label.text() == "14 por semana"
+            assert simulations.frequency_value_label.text() == "14 ×"
             assert simulations._current_data["monthly_cost"] > 0
-            assert simulations.reduce_25_btn.text() == "Comparar −25%"
-            assert simulations.reduce_50_btn.text() == "Comparar metade"
+            assert simulations.reduce_25_btn.text() == "−25%"
+            assert simulations.reduce_50_btn.text() == "Metade"
             assert simulations.goal_combo.count() == 1
             assert "Comprar casa" in simulations.goal_title.text()
             assert "Atual:" in simulations.goal_detail.text()
@@ -410,11 +409,11 @@ def _exercise_full_app_state(tmp_path, monkeypatch, visual_state):
             simulations.habit_buttons["coffee"].click()
             simulations.frequency_slider.setValue(14)
             if simulations._average_income > 0:
-                assert "% / mês" in simulations.salary_share_value.text()
-                assert "Cálculo automático" in simulations.salary_share_formula.text()
+                assert "%" in simulations.salary_share_value.text()
+                assert "Cálculo automático" in simulations.income_effort.toolTip()
                 assert simulations._current_data["income_share_pct"] > 0
             simulations.habit_buttons["casino"].click()
-            assert simulations.gambling_panel.isVisibleTo(simulations)
+            assert simulations.win_probability.isVisibleTo(simulations)
             assert simulations.win_probability.maximum() == 49
             assert not simulations.alternative_spin.isEnabled()
             assert simulations.alternative_spin.value() == 0
@@ -806,7 +805,7 @@ def _exercise_full_app_state(tmp_path, monkeypatch, visual_state):
             pdf_reports.month.setCurrentIndex(0)
             simulations.habit_buttons["coffee"].click()
             assert simulations._selected_key == "coffee"
-            assert not simulations.gambling_panel.isVisibleTo(simulations)
+            assert not simulations.win_probability.isVisibleTo(simulations)
             assert simulations.alternative_name_label.text() == "Café em casa"
             assert simulations.alternative_spin.isEnabled()
             assert simulations.alternative_spin.value() == 0.25
@@ -822,10 +821,10 @@ def _exercise_full_app_state(tmp_path, monkeypatch, visual_state):
             simulations.alternative_spin.setValue(0.50)
             assert simulations._inputs().alternative_unit_cost == 0.50
             assert simulations._inputs().frequency == 14
-            assert simulations.frequency_value_label.text() == "14 por semana"
+            assert simulations.frequency_value_label.text() == "14 ×"
             assert simulations._current_data["monthly_cost"] > 0
-            assert simulations.reduce_25_btn.text() == "Comparar −25%"
-            assert simulations.reduce_50_btn.text() == "Comparar metade"
+            assert simulations.reduce_25_btn.text() == "−25%"
+            assert simulations.reduce_50_btn.text() == "Metade"
             assert simulations.goal_combo.count() == 1
             assert "Comprar casa" in simulations.goal_title.text()
             assert "Atual:" in simulations.goal_detail.text()
@@ -871,11 +870,11 @@ def _exercise_full_app_state(tmp_path, monkeypatch, visual_state):
             simulations.habit_buttons["coffee"].click()
             simulations.frequency_slider.setValue(14)
             if simulations._average_income > 0:
-                assert "% / mês" in simulations.salary_share_value.text()
-                assert "Cálculo automático" in simulations.salary_share_formula.text()
+                assert "%" in simulations.salary_share_value.text()
+                assert "Cálculo automático" in simulations.income_effort.toolTip()
                 assert simulations._current_data["income_share_pct"] > 0
             simulations.habit_buttons["casino"].click()
-            assert simulations.gambling_panel.isVisibleTo(simulations)
+            assert simulations.win_probability.isVisibleTo(simulations)
             assert simulations.win_probability.maximum() == 49
             assert not simulations.alternative_spin.isEnabled()
             assert simulations.alternative_spin.value() == 0
@@ -1023,14 +1022,9 @@ def _exercise_full_app_state(tmp_path, monkeypatch, visual_state):
                 simulations.chart.geometry().bottom()
                 < simulations.chart_detail.geometry().top()
             )
-            assert (
-                simulations.chart_detail.geometry().bottom()
-                < simulations.results_table.geometry().top()
-            )
-            assert (
-                simulations.results_table.geometry().bottom()
-                < simulations.insight_banner.geometry().top()
-            )
+            simulations.detail_bar.select("table")
+            assert simulations.chart_panel.isHidden()
+            assert not simulations.results_table.isHidden()
             assert all(
                 button.geometry().right() <= button.parentWidget().width()
                 for button in simulations.habit_buttons.values()

@@ -36,7 +36,7 @@ def test_portfolio_reference_and_received_dividends(tmp_path, empty_profile, mon
         page.refresh()
         assert page.table.item(0, 4).toolTip() == f"Valor do extrato · {previous:%d/%m/%Y}"
         assert "125 € brutos" in page.received_dividends.text()
-        assert page.quant_reference_label.text() == "Taxa de referência simulada"
+        assert page.quant_reference_label.text() == "Comparar com"
 
         def tax_dialog_exec(dialog):
             assert "Dividendos" in dialog.tax_tabs.tabText(dialog.tax_tabs.currentIndex())

@@ -619,7 +619,7 @@ def build_portfolio_quant_metrics(
     if not has_history:
         status_note = (
             "São necessários pelo menos 2 registos históricos da carteira para calcular "
-            "TWR, Drawdown e rácios ajustados ao risco."
+            "o rendimento e o risco."
         )
     elif not has_price_variation:
         status_note = (

@@ -247,8 +247,8 @@ def test_fire_ui_converts_real_to_nominal_once_and_uses_actual_anchor(
         assert plan["annual_returns"][0] == pytest.approx(7.1)
         assert "nominal" in page.fire_gk_label.text()
         # Historical sequences are real, the Guyton-Klinger curve is nominal.
-        assert "poder de compra constante" in page.fire_srr_label.text()
-        assert "saldo nominal" in page.fire_srr_label.text()
+        assert "poder de compra constante" in page.fire_srr_label.toolTip()
+        assert "saldo nominal" in page.fire_srr_label.toolTip()
     finally:
         page._fire_recalc_timer.stop()
         page.close()

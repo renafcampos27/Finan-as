@@ -42,7 +42,7 @@ class HoldingsTable(QTableWidget):
             "Consulta a origem e a data da avaliação na ajuda de cada valor."
         )
         self.horizontalHeaderItem(7).setToolTip(
-            "Ganho positivo ou perda negativa, após comissões. N/D indica dados insuficientes."
+            "Ganho positivo ou perda negativa, após comissões. — indica dados insuficientes."
         )
         self.horizontalHeaderItem(8).setToolTip("Rentabilidade líquida em percentagem.")
         self.horizontalHeaderItem(9).setToolTip(
@@ -67,7 +67,7 @@ class HoldingsTable(QTableWidget):
         numeric = self.font()
         numeric.setFeature(QFont.Tag.fromString("tnum"), 1)
         self.setFont(numeric)
-        self._use_layout(app.repo.setting(self.SETTING, "0") == "1")
+        self._use_layout(app.repo.setting(self.SETTING, "1") == "1")
         self._init_frozen_column()
 
     def _use_layout(self, compact: bool) -> None:

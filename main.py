@@ -163,6 +163,7 @@ from ui.startup import (
     prepare_foreground_dialog,
 )
 from ui.workers import AsyncTask, BackgroundTaskRegistry
+from utils.category_style import SETTING_KEY, use_styles
 from utils.helpers import APP_TITLE
 from utils.config import instance_lock_path, paths_for_database
 from utils.output_security import private_change_label
@@ -475,6 +476,7 @@ class LiquidFinanceApp(QMainWindow):
             analytics_service=self.analytics_service,
             payments_service=self.payments_service,
         )
+        use_styles(self.repo.setting(SETTING_KEY, "{}"))
         self.theme = Theme(
             dark=self.repo.setting("liquid_dark", "0") == "1",
             privacy=self.repo.setting("liquid_privacy", "0") == "1",
@@ -627,6 +629,8 @@ class LiquidFinanceApp(QMainWindow):
             "centro": "ui.pages.core_pages:FinanceCenterPage",
             "assistente": "ui.pages.ai:AssistantPage",
             "ia": "ui.pages.ai:AIAssistantPage",
+            "contas": "ui.pages.catalog:AccountsPage",
+            "categorias": "ui.pages.catalog:CategoriesPage",
             "definicoes": "ui.pages.settings:SettingsPage",
             "gestao_dados": "ui.pages.data_management:DataManagementPage",
         }
@@ -676,6 +680,9 @@ class LiquidFinanceApp(QMainWindow):
             self.check_subscription_reminders
         )
         self.subscription_reminder_timer.start(2500)
+        from ui.desktop_notices import DesktopNotices
+
+        self.desktop_notices = DesktopNotices(self)
 
         self._prewarm_queue: list[str] = [
             "movimentos",
@@ -760,11 +767,11 @@ class LiquidFinanceApp(QMainWindow):
         self._continue_shutdown_when_ready()
 
     def check_subscription_reminders(self) -> None:
-        """Show renewals due in the next three real calendar days."""
+        """Show what is due in the next three real calendar days."""
         if self._closing:
             return
         try:
-            due_subs = self.payments_service.upcoming_subscriptions(within_days=3)
+            due_subs = self.payments_service.due_soon(within_days=3)
             if due_subs:
 
                 def due_label(item: dict) -> str:
@@ -776,14 +783,16 @@ class LiquidFinanceApp(QMainWindow):
                         if days == 1
                         else f"em {days} dias"
                     )
-                    return f"{item.get('name', 'Subscrição')} ({when})"
+                    if self.theme.privacy:
+                        return f"Data marcada ({when})"
+                    return f"{item['name']} ({when})"
 
                 names = ", ".join(due_label(item) for item in due_subs[:2])
                 if len(due_subs) > 2:
                     names += f" e +{len(due_subs) - 2}"
                 self.show_dashboard_notice(
-                    "Renovações próximas",
-                    f"{names}. Confirma os valores e as datas na área de Subscrições.",
+                    "Nos próximos dias",
+                    names,
                     "📅",
                     tone="warning",
                     duration_ms=10000,
@@ -1372,6 +1381,9 @@ class LiquidFinanceApp(QMainWindow):
             timer = getattr(self, timer_name, None)
             if timer is not None and timer.isActive():
                 timer.stop()
+        notices = getattr(self, "desktop_notices", None)
+        if notices is not None:
+            notices.stop()
 
         if not self._shutdown_started:
             self._shutdown_started = True

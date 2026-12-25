@@ -481,10 +481,10 @@ class CrisisBacktestChart(StableChart):
     """Comparative monthly wealth trajectory of 4 investment timing strategies across a crisis."""
 
     _STRATEGY_STYLES: tuple[tuple[str, str, Qt.PenStyle], ...] = (
-        ("1. Pure Lump Sum", "#EF4444", Qt.DashLine),
-        ("2. Static DCA (24m)", "#F59E0B", Qt.DotLine),
-        ("3. Enhanced DCA", "#0A84FF", Qt.SolidLine),
-        ("4. Crisis Alpha Ladder", "#10B981", Qt.SolidLine),
+        ("1. Tudo no início", "#EF4444", Qt.DashLine),
+        ("2. Aos poucos, em 24 meses", "#F59E0B", Qt.DotLine),
+        ("3. Mais quando cai", "#0A84FF", Qt.SolidLine),
+        ("4. Reserva para as quedas", "#10B981", Qt.SolidLine),
     )
 
     def __init__(
@@ -614,12 +614,12 @@ class CrisisBacktestChart(StableChart):
             pts_map[name] = pts
             col = QColor(hex_col)
             path = build_smooth_bezier_path(pts, clamp_monotone=True)
-            if name == "4. Crisis Alpha Ladder":
+            if name == "4. Reserva para as quedas":
                 draw_area_gradient(
                     painter, path, pts[0], pts[-1], plot.bottom(), col,
                     top_alpha=42, mid_alpha=12, bottom_alpha=0,
                 )
-            painter.setPen(QPen(col, 2.7 if name == "4. Crisis Alpha Ladder" else 2.0, style, Qt.RoundCap, Qt.RoundJoin))
+            painter.setPen(QPen(col, 2.7 if name == "4. Reserva para as quedas" else 2.0, style, Qt.RoundCap, Qt.RoundJoin))
             painter.setBrush(Qt.NoBrush)
             painter.drawPath(path)
 
@@ -661,7 +661,7 @@ class CrisisBacktestChart(StableChart):
         # Hover crosshair & tooltip
         if self.hover_month is not None and 0 <= self.hover_month < n:
             m = self.hover_month
-            anchor_list = pts_map.get("4. Crisis Alpha Ladder") or next(iter(pts_map.values()))
+            anchor_list = pts_map.get("4. Reserva para as quedas") or next(iter(pts_map.values()))
             anchor = anchor_list[m]
             draw_crosshair_and_halo(painter, anchor, plot, _chart_positive(theme), theme=theme)
             mkt_price = self.prices[m]

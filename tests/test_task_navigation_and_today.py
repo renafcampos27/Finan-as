@@ -6,9 +6,15 @@ from datetime import date, timedelta
 
 import pytest
 from PySide6.QtCore import QDate, Qt
-from PySide6.QtGui import QColor
+from PySide6.QtGui import QColor, QValidator
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QApplication, QMessageBox
+from PySide6.QtWidgets import (
+    QApplication,
+    QLineEdit,
+    QMessageBox,
+    QVBoxLayout,
+    QWidget,
+)
 
 from main import LiquidFinanceApp
 from services.month_story import StoryFact, story_window
@@ -18,6 +24,7 @@ from ui.components.movement_editor import MovementEditor
 from ui.components.section_bar import SectionBar
 from ui.components.today import SpendTodayCard, UpcomingBillsCard
 from ui.core.theme import Theme
+from ui.core.widgets import EuroSpinBox
 from ui.navigation import NAVIGATION_GROUPS, WORKSPACES, all_navigation_items
 from ui.pages.dashboard_layout import (
     DASHBOARD_CARD_SPECS,
@@ -64,7 +71,7 @@ def _load_movements(win):
 
 def test_every_page_is_one_click_from_a_single_menu_entry() -> None:
     entries = [item.key for group in NAVIGATION_GROUPS for item in group.items]
-    assert len(entries) == 11 and len(NAVIGATION_GROUPS) == 3
+    assert len(entries) == 12 and len(NAVIGATION_GROUPS) == 3
     homes = [key for space in WORKSPACES for key in space.page_keys]
     assert len(homes) == len(set(homes))
     assert all(space.primary_key in entries for space in WORKSPACES)
@@ -318,3 +325,66 @@ def test_the_month_story_hides_amounts_and_opens_its_movements(app) -> None:
     assert clicked == [facts[1]]
     card.set_story(facts, running, privacy=True)
     assert not any("120" in row.text() or "40" in row.text() for row in card.rows)
+
+
+def test_a_habit_is_simulated_without_a_wall_of_text(window) -> None:
+    window.goto("simulacoes")
+    page = window.pages["simulacoes"]
+    page.habit_buttons["coffee"].click()
+    assert not page.alternative_spin.isHidden() and page.win_probability.isHidden()
+    page.habit_buttons["casino"].click()
+    assert page.alternative_spin.isHidden() and not page.win_probability.isHidden()
+    assert "perda esperada" in page.win_probability.toolTip()
+    shown = [key for key, view in _simulation_views(page) if not view.isHidden()]
+    assert shown == ["chart"]
+    page.detail_bar.buttons["goal"].click()
+    shown = [key for key, view in _simulation_views(page) if not view.isHidden()]
+    assert shown == ["goal"]
+    page.fire_tabs.buttons["rate"].click()
+    assert page.fire_srr_card.isHidden() and not page.fire_gk_card.isHidden()
+
+
+def _simulation_views(page):
+    return (
+        ("chart", page.chart_panel),
+        ("table", page.results_table),
+        ("goal", page.goal_panel),
+    )
+
+
+def test_one_month_is_not_written_in_the_plural(window) -> None:
+    page = window.pages["simulacoes"]
+    base = {"months": 5, "completion_date": "2027-01-01"}
+    assert page._goal_scenario_text({**base, "months_gained": 1}).endswith("1 mês antes")
+    assert page._goal_scenario_text({**base, "months_gained": 2}).endswith("2 meses antes")
+
+
+def test_money_is_read_with_separators_and_typed_without(app) -> None:
+    host = QWidget()
+    row = QVBoxLayout(host)
+    money, other = EuroSpinBox(), QLineEdit()
+    money.setRange(0, 10_000_000)
+    money.setSuffix(" €")
+    row.addWidget(money)
+    row.addWidget(other)
+    money.setValue(1_234_567.5)
+    assert money.cleanText() == "1 234 567,50"
+    assert money.valueFromText("1 500 €") == 1500
+    assert money.validate("1 500 €", 5)[0] == QValidator.State.Acceptable
+    # Only complete groups count: this is a slip, not a thousand.
+    assert money.validate("1 50 €", 4)[0] != QValidator.State.Acceptable
+    host.show()
+    host.activateWindow()
+    money.setFocus()
+    for _ in range(50):
+        if money.hasFocus():
+            break
+        QTest.qWait(20)
+    if not money.hasFocus():
+        pytest.skip("sem foco de janela neste ambiente")
+    assert money.cleanText() == "1234567,50" and money.value() == 1_234_567.5
+    money.selectAll()
+    QTest.keyClicks(money.lineEdit(), "250000,75")
+    other.setFocus()
+    assert money.value() == 250_000.75 and money.cleanText() == "250 000,75"
+    host.close()

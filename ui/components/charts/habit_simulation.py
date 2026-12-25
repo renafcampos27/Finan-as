@@ -149,7 +149,7 @@ class HabitImpactChart(StableChart):
             78.0,
             88.0,
             max(160.0, self.width() - 101.0),
-            max(190.0, self.height() - 145.0),
+            max(140.0, self.height() - 145.0),
         )
 
     @staticmethod

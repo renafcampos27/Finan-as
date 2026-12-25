@@ -39,14 +39,6 @@ def _expected_label_height(label) -> int:
     return metrics.height()
 
 
-def _expected_widget_height(widget) -> int:
-    if widget.hasHeightForWidth():
-        fitted = widget.heightForWidth(max(1, widget.width()))
-        if fitted > 0:
-            return fitted
-    return max(1, widget.sizeHint().height())
-
-
 def _first_content_gap(card) -> int:
     title = card.title_label
     assert title is not None
@@ -206,24 +198,12 @@ def test_audited_card_headers_and_descriptions_stay_compact(
             )
 
             fitted_labels = (
-                simulations_page.choose_title,
-                simulations_page.controls_title,
-                simulations_page.result_title,
-                simulations_page.preset_description,
-                simulations_page.income_effort_label,
                 simulations_page.chart_detail,
                 budgets_page.smart_budget_hint,
                 history_page.comparison_label,
             )
             for label in fitted_labels:
                 assert abs(label.height() - _expected_label_height(label)) <= 2
-
-            fitted_widgets = (
-                simulations_page.intro_wrap,
-                simulations_page.quick_actions_wrap,
-            )
-            for widget in fitted_widgets:
-                assert abs(widget.height() - _expected_widget_height(widget)) <= 2
 
         assert dynamic_page.chart.height() >= dynamic_page.chart.minimumHeight()
         assert history_page.bar.height() >= history_page.bar.minimumHeight()

@@ -110,6 +110,7 @@ def import_page(qapp, repo):
 
 def test_transaction_all_editors_have_explicit_buddies_and_names(qapp, repo):
     dialog = TransactionDialog(repo)
+    dialog.details_btn.setChecked(True)
     try:
         fields = [
             dialog.kind,
@@ -237,6 +238,8 @@ def test_transaction_keyboard_entry_can_reach_and_activate_save(qapp, repo):
         dialog.category.setFocus()
         QTest.keyClick(dialog.category, Qt.Key_Down)
         assert dialog.category.currentIndex() == 0
+        dialog.details_btn.setFocus()
+        QTest.keyClick(dialog.details_btn, Qt.Key_Space)
         dialog.notes.setFocus()
         QTest.keyClicks(dialog.notes, "Nota por teclado")
         QTest.keyClick(dialog.notes, Qt.Key_Tab)

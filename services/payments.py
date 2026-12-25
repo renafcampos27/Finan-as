@@ -418,18 +418,60 @@ class PaymentsService:
             settled.add(index - 1 if spilled else index)
         return {index for index in settled if index >= 0}
 
+    def due_soon(
+        self, reference: Optional[date] = None, *, within_days: int = 3
+    ) -> list[dict[str, Any]]:
+        """Subscriptions and scheduled entries of the next days, soonest first."""
+        reference = reference or date.today()
+        last = reference + timedelta(days=max(0, int(within_days)))
+        amounts: list[dict[str, Any]] = []
+        for row in self.repo.subscriptions(active_only=True):
+            due = self.next_subscription_due_date(row, reference)
+            if reference <= due <= last:
+                amounts.append(self._due_item(row, due, reference, "Subscrição"))
+        for row in self.repo.scheduled_payments():
+            if int(row_get(row, "active", 1) or 0) != 1:
+                continue
+            first = max(0, int(row_get(row, "months_paid", 0) or 0))
+            for index in self.unpaid_payment_indexes(row, last, first=first):
+                due = self.effective_due_date_for_payment(row, index)
+                if reference <= due <= last:
+                    amounts.append(self._due_item(row, due, reference, "Pagamento"))
+        amounts.sort(key=lambda item: (item["days"], item["name"].casefold()))
+        return amounts
+
+    def _due_item(
+        self, row: Any, due: date, reference: date, unnamed: str
+    ) -> dict[str, Any]:
+        return {
+            "name": str(row_get(row, "name", "") or unnamed),
+            "amount": abs(safe_float(row_get(row, "amount"))),
+            "income": self.is_income(row),
+            "date": due.isoformat(),
+            "days": (due - reference).days,
+        }
+
+    @staticmethod
+    def is_income(row: Any) -> bool:
+        """Whether a scheduled entry is money to receive, such as a salary."""
+        return str(row_get(row, "flow_kind", "expense") or "expense") == "income"
+
     def _matching_payment_movements(
         self, row: Any, indexes: list[int]
     ) -> dict[int, int]:
         """Find movements, usually imported, that already paid these instalments.
 
         Only a movement with the name and the amount of the payment, close to
-        the due date and not linked to anything else, is accepted.
+        the due date and not linked to anything else, is accepted. The bank
+        rarely names a salary as the user does, so for money received the same
+        category is enough.
         """
         amount = abs(safe_float(row_get(row, "amount")))
         name = _payment_text_key(row_get(row, "name"))
         if not indexes or amount <= 0 or not name:
             return {}
+        income = self.is_income(row)
+        own_category = str(row_get(row, "category") or "")
         due_dates = {
             index: self.effective_due_date_for_payment(row, index) for index in indexes
         }
@@ -437,7 +479,8 @@ class PaymentsService:
         window = timedelta(days=PAYMENT_MATCH_DAYS)
         rows = self.repo.q(
             f"""
-            SELECT t.id, t.description, IFNULL(m.merchant,'') AS merchant,
+            SELECT t.id, t.description, t.category,
+                   IFNULL(m.merchant,'') AS merchant,
                    COALESCE(NULLIF(m.payment_date,''),t.date) AS date
             FROM transactions t
             LEFT JOIN transaction_meta m ON m.transaction_id=t.id
@@ -452,8 +495,8 @@ class PaymentsService:
                   WHERE transaction_id IS NOT NULL)
             """,
             (
-                -(amount + tolerance),
-                -(amount - tolerance),
+                amount - tolerance if income else -(amount + tolerance),
+                amount + tolerance if income else -(amount - tolerance),
                 (min(due_dates.values()) - window).isoformat(),
                 (max(due_dates.values()) + window).isoformat(),
             ),
@@ -461,7 +504,12 @@ class PaymentsService:
         candidates: list[tuple[int, int, int]] = []
         for movement in rows:
             texts = (row_get(movement, "description"), row_get(movement, "merchant"))
-            if not any(_names_same_payment(text, name) for text in texts):
+            same_kind_of_income = (
+                income and str(row_get(movement, "category") or "") == own_category
+            )
+            if not same_kind_of_income and not any(
+                _names_same_payment(text, name) for text in texts
+            ):
                 continue
             paid_on = parse_flexible_date(row_get(movement, "date"))
             if paid_on is None:
@@ -645,6 +693,7 @@ class PaymentsService:
                                 subcategory=row["subcategory"] or "",
                                 purchase_date=row["start_date"] or due_text,
                                 merchant=row["name"] or "",
+                                income=self.is_income(row),
                             )
                         )
                     except ValueError:

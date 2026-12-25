@@ -47,6 +47,13 @@ except (
     sys.exit(1)
 
 from ui.components.buttons import WrappedTextButton
+from ui.components.cards import EmptyStateWidget
+from ui.components.month_review import (
+    ReviewPointsCard,
+    TopCategoriesCard,
+    review_points,
+)
+from ui.components.month_tabs import MonthTabs, show_month_in
 from ui.components.section_bar import SectionBar
 from ui.components import (
     BalanceChart,
@@ -124,7 +131,7 @@ def _private_text(value: Any, privacy: bool) -> str:
 class MonthlyReviewPage(BasePage):
     def __init__(self, app: "LiquidFinanceApp"):
         super().__init__(
-            app, "Revisão mensal", "Assistente de fecho do mês e resumo automático"
+            app, "Mês", "O que rever antes de fechar o mês"
         )
         top = QHBoxLayout()
         self.year = QComboBox()
@@ -132,31 +139,107 @@ class MonthlyReviewPage(BasePage):
         self.month = QComboBox()
         self.month.addItems([name.capitalize() for name in PT_MONTHS])
         self.month.setCurrentIndex(date.today().month - 1)
-        self.gen = QPushButton("Rever mês")
-        self.gen.setObjectName("CardAction")
         self.export_pdf = QPushButton("Exportar PDF")
         top.addWidget(QLabel("Mês"))
         top.addWidget(self.month)
         top.addWidget(QLabel("Ano"))
         top.addWidget(self.year)
         top.addStretch()
-        top.addWidget(self.gen)
         top.addWidget(self.export_pdf)
         self.cards = QGridLayout()
         self.cards.setSpacing(10)
         self.register_responsive_grid(self.cards)
-        self.text = QTextEdit()
+        self.points_card = ReviewPointsCard(self._open_point, self)
+        self.categories_card = TopCategoriesCard(self._open_category, self)
+        self.advice_card = GlassCard("💡 Próximo passo", strong=True)
+        self.advice_card.set_compact_header()
+        self.advice = QLabel()
+        self.advice.setWordWrap(True)
+        self.advice_card.fit_label_height(self.advice, word_wrap=True)
+        self.advice_card.v.addWidget(self.advice)
+        self.blocks = QGridLayout()
+        self.blocks.setSpacing(12)
+        self.blocks.addWidget(self.points_card, 0, 0)
+        self.blocks.addWidget(self.categories_card, 0, 1)
+        self.blocks.setColumnStretch(0, 1)
+        self.blocks.setColumnStretch(1, 1)
+        self.register_responsive_grid(self.blocks, max_columns=2, min_column_width=380)
+        # The same review as text, for the file that is exported.
+        self.text = QTextEdit(self)
         self.text.setReadOnly(True)
-        self.text.setMinimumHeight(300)
-        self.text.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
-        card = GlassCard("Relatório inteligente do mês", strong=True)
-        card.v.addWidget(self.text)
+        self.text.hide()
         self.add_page_actions(top)
+        self.body.addWidget(MonthTabs(self, "revisao"))
         self.body.addLayout(self.cards)
-        self.body.addWidget(card)
-        self.gen.clicked.connect(self.refresh)
+        self.body.addLayout(self.blocks)
+        self.body.addWidget(self.advice_card)
+        self.body.addStretch(1)
+        self.month.currentIndexChanged.connect(lambda *_: self.refresh())
+        self.year.currentTextChanged.connect(lambda *_: self.refresh())
         self.export_pdf.clicked.connect(self.export_month_pdf)
         self.refresh()
+
+    def shown_month(self) -> str:
+        return self.ym()
+
+    def show_month(self, month: str) -> None:
+        if show_month_in(self.year, self.month, month):
+            self.refresh()
+
+    def _open_category(self, category: str) -> None:
+        open_movements_view(
+            self.app,
+            start=self._data["start"],
+            end=self._data["end"],
+            kind="Despesas",
+            category=category,
+        )
+
+    def _open_point(self, key: str) -> None:
+        if key == "invalid":
+            self.app.goto("saude")
+            return
+        start, end = self._data["start"], self._data["end"]
+        if key == "duplicates":
+            first = self._data["duplicates"][0]
+            open_movements_view(
+                self.app, start=start, end=end, search_text=str(first["description"])
+            )
+            return
+        open_movements_view(
+            self.app,
+            start=start,
+            end=end,
+            kind="Despesas" if key == "no_attachment" else "Todos",
+            category=self._loosest_category() if key == "uncategorized" else "",
+        )
+        page = self.app.pages.get("movimentos")
+        if key == "no_attachment" and page is not None:
+            page.attach_filter.setCurrentText("Sem anexos")
+
+    def _loosest_category(self) -> str:
+        """The generic category with more movements to sort in this month."""
+        rows = self.repo.q(
+            "SELECT t.category, COUNT(*) AS total FROM transactions t "
+            "LEFT JOIN transaction_meta m ON m.transaction_id=t.id "
+            "WHERE COALESCE(NULLIF(m.payment_date,''),t.date) BETWEEN ? AND ? "
+            "AND t.category IN ('Outros','Diversos') "
+            "GROUP BY t.category ORDER BY total DESC LIMIT 1",
+            (self._data["start"], self._data["end"]),
+        )
+        return str(rows[0]["category"]) if rows else ""
+
+    @staticmethod
+    def _advice(income: float, expenses: float, rate: float) -> str:
+        if not income and not expenses:
+            return "Ainda não há movimentos neste mês."
+        if not income:
+            return "Regista o que recebeste para saberes quanto poupaste."
+        if rate < 10:
+            return "Vê primeiro as subscrições e as despesas que mudam de mês para mês."
+        if rate < 20:
+            return "Estás perto dos 20% de poupança, a meta mais usada."
+        return "Bom mês. Podes pôr o que sobrou num objetivo."
 
     def ym(self) -> str:
         year = safe_year_from_combo(self.year)
@@ -184,8 +267,12 @@ class MonthlyReviewPage(BasePage):
         dif_exp = expenses - prev.get("expenses", 0)
         dif_sav = savings - prev.get("savings", 0)
 
+        comparable = bool(
+            (prev.get("income") or prev.get("expenses")) and (income or expenses)
+        )
+
         def change(amount: float) -> str:
-            if self.app.theme.privacy:
+            if self.app.theme.privacy or not comparable:
                 return ""
             if abs(amount) < 0.005:
                 return "igual ao mês anterior"
@@ -213,6 +300,15 @@ class MonthlyReviewPage(BasePage):
         for i, m in enumerate(metrics):
             self.cards.addWidget(MetricCard(*m), 0, i)
         self.reflow_responsive_grid(self.cards)
+        self._data = data
+        privacy = self.app.theme.privacy
+        self.points_card.set_points(review_points(data), privacy=privacy)
+        self.categories_card.set_categories(
+            [(name, total) for name, total, _colour in data["categories"][:6]],
+            expenses,
+            privacy=privacy,
+        )
+        self.advice.setText(self._advice(income, expenses, rate))
         lines = []
         lines.append(f"REVISÃO DE {month_label(ym).upper()}\n")
         lines.append(ProductReviewService(self.repo).period_summary_text(
@@ -262,16 +358,7 @@ class MonthlyReviewPage(BasePage):
         ):
             lines.append("- Sem alertas críticos encontrados neste mês.")
         lines.append("\nRECOMENDAÇÕES")
-        if rate < 10:
-            lines.append("- Prioridade: reduzir gastos variáveis ou rever subscrições.")
-        elif rate < 20:
-            lines.append(
-                "- Boa base, mas ainda abaixo da meta clássica de 20% de poupança."
-            )
-        else:
-            lines.append(
-                "- Mês positivo; mantém o ritmo e canaliza excedente para objetivos/cofres/investimentos manuais."
-            )
+        lines.append(f"- {self._advice(income, expenses, rate)}")
         self.text.setPlainText("\n".join(lines))
 
     def export_month_pdf(self):
@@ -424,6 +511,15 @@ class ScoreDetailsPage(BasePage):
 
         self.add_page_actions(top)
         self.body.addLayout(self.summary)
+        self.no_grade = EmptyStateWidget(
+            "🩺",
+            "Ainda não há nota",
+            "Regista o que recebes e gastas durante um mês para a app a calcular.",
+            "Registar movimento",
+            lambda: self.app.quick_add(),
+        )
+        self.no_grade.hide()
+        self.body.addWidget(self.no_grade)
         self.body.addLayout(self.visual_grid)
         self.body.addWidget(self.dimension_card)
         self.body.addWidget(self.actions_card)
@@ -513,6 +609,23 @@ class ScoreDetailsPage(BasePage):
     def _open_dimension_action(self) -> None:
         self.app.goto(self._selected_action_page)
 
+    def apply_card_preferences(self) -> None:
+        super().apply_card_preferences()
+        self._hide_without_grade()
+
+    def _hide_without_grade(self) -> None:
+        graded = bool(getattr(self, "_data", {}).get("available", True))
+        self.no_grade.setVisible(not graded)
+        if not graded:
+            for card in (
+                self.breakdown_card,
+                self.trend_card,
+                self.dimension_card,
+                self.actions_card,
+                self.exact_card,
+            ):
+                card.hide()
+
     def _fill_summary(self, data: dict) -> None:
         self._clear_layout(self.summary)
         delta = safe_float(data.get("delta_1m"))
@@ -531,8 +644,12 @@ class ScoreDetailsPage(BasePage):
             ),
             MetricCard(
                 "Variação mensal",
-                f"{'+' if delta > 0 else ''}{delta:.0f} pontos",
-                f"anterior: {data.get('previous_score', 0)}/100",
+                f"{'+' if delta > 0 else ''}{delta:.0f} pontos"
+                if data.get("previous_available", True)
+                else "—",
+                f"anterior: {data.get('previous_score', 0)}/100"
+                if data.get("previous_available", True)
+                else "sem mês anterior",
                 GREEN if delta > 0 else RED if delta < 0 else BLUE,
                 "📈" if delta > 0 else "📉" if delta < 0 else "➡️",
             ),
@@ -596,6 +713,10 @@ class ScoreDetailsPage(BasePage):
     def refresh(self):
         data = self.analytics_service.detailed_financial_score(self.ym())
         self._data = data
+        self.apply_card_preferences()
+        if not data.get("available", True):
+            self._clear_layout(self.summary)
+            return
         self._fill_summary(data)
 
         self._clear_layout(self.gauge_container)
@@ -633,6 +754,8 @@ class ScoreDetailsPage(BasePage):
         self.causes_label.setText(
             "<b>Principais causas face ao mês anterior</b><br>"
             + "<br>".join(str(row.get("message") or "") for row in causes)
+            if causes
+            else ""
         )
         self.causes_label.setTextFormat(Qt.RichText)
 
@@ -773,11 +896,11 @@ class PdfReportsPage(BasePage):
                 "<tr>"
                 f"<td>{html_lib.escape(_private_text(row.get('name') or 'Ativo', privacy))}</td>"
                 f"<td>{html_lib.escape(str(row.get('asset_class') or 'Outro'))}</td>"
-                f"<td style='text-align:right'>{money(row.get('cost_basis', 0)) if row.get('performance_available') else 'N/D'}</td>"
+                f"<td style='text-align:right'>{money(row.get('cost_basis', 0)) if row.get('performance_available') else '—'}</td>"
                 f"<td style='text-align:right'>{money(row.get('fees', 0))}</td>"
                 f"<td style='text-align:right'>{money(row.get('current_value', 0))}</td>"
-                f"<td style='text-align:right'>{money(row.get('net_gain', 0)) if row.get('performance_available') else 'N/D'}</td>"
-                f"<td style='text-align:right'>{('••• p.p.' if privacy else format(safe_float(row.get('contribution_pp')), '+.1f') + ' p.p.') if row.get('performance_available') else 'N/D'}</td>"
+                f"<td style='text-align:right'>{money(row.get('net_gain', 0)) if row.get('performance_available') else '—'}</td>"
+                f"<td style='text-align:right'>{('••• p.p.' if privacy else format(safe_float(row.get('contribution_pp')), '+.1f') + ' p.p.') if row.get('performance_available') else '—'}</td>"
                 "</tr>"
                 for row in annual.get("investment_attribution", [])
             ) or (
@@ -813,10 +936,10 @@ class PdfReportsPage(BasePage):
             <p><b>Valor no período:</b> {money(annual.get("investment_total", 0)) if investment_available else "Sem snapshot"} ·
             <b>Capital aplicado:</b> {money(annual.get("investment_cost", 0)) if investment_available else "—"} ·
             <b>Comissões:</b> {money(annual.get("investment_fees", 0)) if investment_available else "—"} ·
-            <b>Ganho líquido:</b> {money(annual.get("investment_net_gain", 0)) if investment_performance_available else "N/D"} ·
-            <b>Rentabilidade líquida ponderada:</b> {percent(annual.get("investment_net_return_pct", 0), self.app.theme.privacy) if investment_performance_available else "N/D"} ·
+            <b>Ganho líquido:</b> {money(annual.get("investment_net_gain", 0)) if investment_performance_available else "—"} ·
+            <b>Rentabilidade líquida ponderada:</b> {percent(annual.get("investment_net_return_pct", 0), self.app.theme.privacy) if investment_performance_available else "—"} ·
             <b>Cobertura do custo:</b> {percent(annual.get("investment_data_coverage_pct", 0), self.app.theme.privacy) if investment_available else "—"} ·
-            <b>Diferença bruto/líquido (bases distintas):</b> {("•••" if privacy else format(safe_float(annual.get("investment_fee_impact_pp")), ".1f")) + " p.p." if investment_performance_available else "N/D"} ·
+            <b>Diferença bruto/líquido (bases distintas):</b> {("•••" if privacy else format(safe_float(annual.get("investment_fee_impact_pp")), ".1f")) + " p.p." if investment_performance_available else "—"} ·
             <b>Data do estado:</b> {annual.get("investment_as_of") or "—"}</p>
             <table width='100%' cellspacing='0' cellpadding='7' style='border-collapse:collapse'>
             <tr style='background:#F8FAFC'><th align='left'>Ativo</th><th align='left'>Tipo</th><th align='right'>Investido</th><th align='right'>Comissões</th><th align='right'>Valor atual</th><th align='right'>Ganho líquido</th><th align='right'>Contribuição</th></tr>
@@ -1248,6 +1371,7 @@ class HealthPage(BasePage):
         subs_ratio = safe_float(score_data.get("subscription_ratio"))
         average_income = safe_float(score_data.get("average_income"))
         average_expenses = safe_float(score_data.get("average_expenses"))
+        graded = bool(score_data.get("available", True))
         score_color = {
             "positive": GREEN,
             "warning": ORANGE,
@@ -1259,14 +1383,16 @@ class HealthPage(BasePage):
             [
                 (
                     "Score financeiro",
-                    f"{score:.0f}/100 · {score_data.get('grade', '—')}",
-                    f"{score_data.get('marker', '')} {score_data.get('status', '')}",
+                    f"{score:.0f}/100 · {score_data.get('grade', '—')}" if graded else "—",
+                    f"{score_data.get('marker', '')} {score_data.get('status', '')}"
+                    if graded
+                    else "Precisa de um mês de movimentos",
                     score_color,
                     "🩺",
                 ),
                 (
                     "Taxa de poupança",
-                    percent(savings_rate, self.app.theme.privacy),
+                    percent(savings_rate, self.app.theme.privacy) if graded else "—",
                     "",
                     GREEN if savings_rate >= 15 else ORANGE,
                     "%",
@@ -1274,7 +1400,7 @@ class HealthPage(BasePage):
                 ),
                 (
                     "Autonomia",
-                    "••• meses" if self.app.theme.privacy else f"{autonomy:.1f} meses".replace(".", ","),
+                    "••• meses" if self.app.theme.privacy else f"{autonomy:.1f} meses".replace(".", ",") if graded else "—",
                     "",
                     BLUE,
                     "🛟",
@@ -1282,7 +1408,7 @@ class HealthPage(BasePage):
                 ),
                 (
                     "Subscrições",
-                    percent(subs_ratio, self.app.theme.privacy),
+                    percent(subs_ratio, self.app.theme.privacy) if graded else "—",
                     "do rendimento médio",
                     PURPLE,
                     "🔁",
@@ -1296,7 +1422,15 @@ class HealthPage(BasePage):
             if item.widget():
                 item.widget().deleteLater()
         msgs = []
-        if savings_rate < 10:
+        if not graded:
+            msgs.append(
+                (
+                    "Ainda sem conclusões",
+                    "Regista receitas e despesas durante um mês para veres conselhos.",
+                    BLUE,
+                )
+            )
+        elif savings_rate < 10:
             msgs.append(
                 (
                     "Aumentar poupança",
@@ -1312,7 +1446,7 @@ class HealthPage(BasePage):
                     GREEN,
                 )
             )
-        if autonomy < 3:
+        if graded and autonomy < 3:
             msgs.append(
                 (
                     "Fundo de emergência",

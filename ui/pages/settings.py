@@ -128,8 +128,16 @@ class SettingsPage(BasePage):
         self.dark.setChecked(self.app.theme.dark)
         self.privacy = QCheckBox("Modo privacidade: esconder valores")
         self.privacy.setChecked(self.app.theme.privacy)
+        self.notices = QCheckBox("Avisar no Windows na véspera e no dia de pagar ou receber")
+        self.notices.setToolTip("Funciona com a app aberta, mesmo minimizada.")
+        notices = getattr(self.app, "desktop_notices", None)
+        self.notices.setChecked(notices.enabled() if notices is not None else True)
+        self.notices.setEnabled(notices is not None)
+        if notices is not None:
+            self.notices.toggled.connect(notices.set_enabled)
         prefs.v.addWidget(self.dark)
         prefs.v.addWidget(self.privacy)
+        prefs.v.addWidget(self.notices)
 
         color_row = QHBoxLayout()
         color_row.setContentsMargins(0, 0, 0, 0)

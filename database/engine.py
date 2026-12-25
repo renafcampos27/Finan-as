@@ -3443,11 +3443,11 @@ class FinanceDB:
         """Add new categories and rules without changing existing user data."""
         from services.category_taxonomy import category_identity_key
         extra_categories = [
-            Category("Higiene", "expense", "#86C7A0", 60),
-            Category("Desporto", "expense", "#4CB870", 80),
-            Category("Educação", "expense", "#88C7FF", 80),
-            Category("Compras grandes", "expense", "#D9E2D7", 250),
-            Category("Animais", "expense", "#B7DDF8", 60),
+            Category("Higiene", "expense", "#86C7A0", 0),
+            Category("Desporto", "expense", "#4CB870", 0),
+            Category("Educação", "expense", "#88C7FF", 0),
+            Category("Compras grandes", "expense", "#D9E2D7", 0),
+            Category("Animais", "expense", "#B7DDF8", 0),
             Category("Investimentos", "expense", "#4F46E5", 0),
         ]
         for c in extra_categories:
@@ -3542,7 +3542,7 @@ class FinanceDB:
         }
 
     def seed_if_empty(self) -> None:
-        """Create reference categories only; never invent financial records."""
+        """Create reference categories only; never invent records nor limits."""
         from services.category_taxonomy import category_identity_key
 
         count = self.conn.execute("SELECT COUNT(*) AS c FROM categories").fetchone()[
@@ -3551,14 +3551,14 @@ class FinanceDB:
         if count:
             return
         categories = [
-            Category("Casa e contas", "expense", GREEN, 1200),
-            Category("Supermercado", "expense", "#208A43", 550),
-            Category("Subscrições", "expense", "#65C780", 95),
-            Category("Saúde", "expense", "#9CE2AC", 120),
-            Category("Transporte", "expense", BLUE, 180),
-            Category("Lazer", "expense", "#B7DDF8", 220),
-            Category("Restaurantes", "expense", "#D9E2D7", 180),
-            Category("Diversos", "expense", "#AEB8A8", 150),
+            Category("Casa e contas", "expense", GREEN, 0),
+            Category("Supermercado", "expense", "#208A43", 0),
+            Category("Subscrições", "expense", "#65C780", 0),
+            Category("Saúde", "expense", "#9CE2AC", 0),
+            Category("Transporte", "expense", BLUE, 0),
+            Category("Lazer", "expense", "#B7DDF8", 0),
+            Category("Restaurantes", "expense", "#D9E2D7", 0),
+            Category("Diversos", "expense", "#AEB8A8", 0),
             Category("Rendimentos", "income", GREEN, 0),
             Category("Reembolsos", "income", GREEN_2, 0),
         ]
@@ -3601,11 +3601,33 @@ class FinanceDB:
         self._seed_subscriptions()
         self._seed_holdings()
         self._seed_goals()
+        self._seed_budgets()
         self.conn.execute(
             "INSERT OR REPLACE INTO settings(key,value) VALUES('demo_data_seeded','1')"
         )
         self.conn.commit()
         return True
+
+    def _seed_budgets(self) -> None:
+        for name, budget in {
+            "Casa e contas": 1200,
+            "Supermercado": 550,
+            "Subscrições": 95,
+            "Saúde": 120,
+            "Transporte": 180,
+            "Lazer": 220,
+            "Restaurantes": 180,
+            "Diversos": 150,
+            "Higiene": 60,
+            "Desporto": 80,
+            "Educação": 80,
+            "Compras grandes": 250,
+            "Animais": 60,
+        }.items():
+            self.conn.execute(
+                "UPDATE categories SET budget=? WHERE name=? AND budget=0",
+                (budget, name),
+            )
 
     def _seed_transactions(self, *, rng: random.Random | None = None) -> None:
         base = date.today().replace(day=1)

@@ -9,8 +9,8 @@ from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QWidget
 
 from ui.core.theme import Theme
+from ui.pages.catalog import AccountDialog, CategoryDialog
 from ui.dialogs import (
-    AccountBalanceDialog,
     BudgetAssistantDialog,
     BudgetEditDialog,
     GoalDialog,
@@ -102,7 +102,8 @@ def test_liquid_sheet_dialogs_populate_widgets_and_have_no_layout_warnings() -> 
             BudgetEditDialog("Alimentação", 400.0, host),
             SubscriptionDialog(repo, host),
             HoldingDialog(host),
-            AccountBalanceDialog(repo, host),
+            AccountDialog(host),
+            CategoryDialog(host),
             PlannedPurchaseDialog(host),
             BudgetAssistantDialog(repo, "2026-08", host),
             TransferDialog(repo, host),

@@ -28,6 +28,7 @@ from ui.components import (
 )
 from services.month_story import StoryFact, month_story, story_window
 from ui.components.month_story import MonthStoryCard
+from ui.components.month_tabs import open_month_tab, show_month_in
 from ui.components.charts import SankeyChart
 from ui.chart_detail_support import (
     movement_detail_payload,
@@ -63,7 +64,7 @@ class PanoramaPage(BasePage):
     def __init__(self, app: "LiquidFinanceApp"):
         super().__init__(
             app,
-            "Resumo do mês",
+            "Mês",
             "Diagnóstico mensal, metas, análise 50/30/20 e composição de despesas",
         )
         row = QHBoxLayout()
@@ -134,14 +135,13 @@ class PanoramaPage(BasePage):
         self.content_grid = QGridLayout()
         self.content_grid.setSpacing(16)
         self.add_page_actions(row)
-        self.body.addLayout(self.metrics)
         self.body.addWidget(
             self.add_sections(
                 "month_section",
                 [
                     (
                         "month",
-                        "🧭 Este mês",
+                        "🧭 Resumo",
                         (
                             self.story_card,
                             self.diagnostic,
@@ -150,10 +150,13 @@ class PanoramaPage(BasePage):
                             self.sankey_card,
                         ),
                     ),
+                    ("revisao", "✅ Revisão", ()),
+                    ("historico", "📝 Notas e fecho", ()),
                     ("year", "📈 Ao longo do ano", (self.evo_card, self.comp_card)),
                 ],
             )
         )
+        self.body.addLayout(self.metrics)
         self.body.addWidget(self.story_card)
         self.body.addLayout(self.content_grid)
         self._layout_content_cards()
@@ -355,6 +358,20 @@ class PanoramaPage(BasePage):
             and self.card_should_show(self.story_card)
         )
 
+    def show_section(self, key: str, *, persist: bool = True) -> None:
+        if key not in ("revisao", "historico"):
+            super().show_section(key, persist=persist)
+            return
+        self.section_bar.set_active(self._active_section)
+        open_month_tab(self, key)
+
+    def shown_month(self) -> str:
+        return self.selected_period()[2]
+
+    def show_month(self, month: str) -> None:
+        if show_month_in(self.year, self.month, month):
+            self.refresh()
+
     def _apply_sections(self) -> None:
         super()._apply_sections()
         if self.story_card.property("empty"):
@@ -533,8 +550,9 @@ class PanoramaPage(BasePage):
             score_data.get("data_as_of"),
             "sem movimentos",
         )
+        graded = bool(score_data.get("available", True))
         self.diagnostic.set_context_badge(
-            f"Dados até {data_date}",
+            f"Dados até {data_date}" if graded else "",
             (
                 "positive"
                 if score_confidence >= 80
@@ -545,17 +563,27 @@ class PanoramaPage(BasePage):
         )
         top = self.repo.top_categories_payment_period(s, e, 6)
 
-        gauge = ScoreGauge(lambda: self.app.theme, score)
-        self.diagnostic.v.addWidget(gauge, alignment=Qt.AlignCenter)
+        if graded:
+            gauge = ScoreGauge(lambda: self.app.theme, score)
+            self.diagnostic.v.addWidget(gauge, alignment=Qt.AlignCenter)
+        lines = []
+        if graded:
+            lines.append(
+                f"{score_data.get('marker', '')} Score: <b>{score}/100 · "
+                f"{score_data.get('grade', '—')} · {score_data.get('status', '')}</b> · "
+                f"Confiança: <b>{score_confidence}% "
+                f"({score_data.get('confidence_label', '')})</b> · "
+                f"dados até <b>{data_date}</b>"
+            )
+        if expenses or income:
+            lines.append(
+                f"Custo do mês: <b>{eur(expenses, self.app.theme.privacy)}</b> · "
+                f"Valor poupado: <b>{eur(savings, self.app.theme.privacy)}</b> · "
+                f"Taxa: <b>{percent(rate)}</b>"
+            )
         summary = QLabel(
-            f"{score_data.get('marker', '')} Score: <b>{score}/100 · "
-            f"{score_data.get('grade', '—')} · {score_data.get('status', '')}</b> · "
-            f"Confiança: <b>{score_confidence}% "
-            f"({score_data.get('confidence_label', '')})</b> · "
-            f"dados até <b>{data_date}</b><br>"
-            f"Custo do mês: <b>{eur(expenses, self.app.theme.privacy)}</b> · "
-            f"Valor poupado: <b>{eur(savings, self.app.theme.privacy)}</b> · "
-            f"Taxa: <b>{percent(rate)}</b>"
+            "<br>".join(lines)
+            or "Regista o que recebes e gastas para veres o diagnóstico."
         )
         summary.setWordWrap(True)
         self.diagnostic.v.addWidget(summary)

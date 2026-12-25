@@ -72,7 +72,6 @@ from ui.components import (
 from ui.core import BasePage, EuroSpinBox, FlowLayout, ScrollPassthroughSlider
 from ui.core.smart_table import SmartTableWidgetItem as QTableWidgetItem
 from ui.dialogs import (
-    AccountBalanceDialog,
     HoldingDialog,
     LiabilityDialog,
     PortugueseTaxDialog,
@@ -104,12 +103,20 @@ from utils.helpers import (
     percent,
     row_get,
     safe_float,
+    table_date,
 )
 from utils.app_logging import log_exception
 from utils.company_identity import is_stock_asset_class
 
 if TYPE_CHECKING:
     from main import LiquidFinanceApp
+
+
+def _reward_reading(sharpe: float) -> str:
+    """The Sharpe ratio in words; 1 is the usual line for a good one."""
+    if sharpe >= 1.0:
+        return "Compensa bem o risco"
+    return "Compensa pouco o risco" if sharpe >= 0 else "Não compensa o risco"
 
 
 _HISTORICAL_BENCHMARK_SETTING = "portfolio_historical_benchmark"
@@ -132,7 +139,7 @@ class PortfolioPage(BasePage):
         self.delete_btn = QPushButton("Eliminar")
         self.delete_btn.setObjectName("Danger")
         self.accounts_btn = QPushButton("🏦 Contas")
-        self.accounts_btn.setToolTip("Ver e acertar o saldo das contas")
+        self.accounts_btn.setToolTip("Abrir as contas e os seus saldos")
         self.accounts_btn.setObjectName("Secondary")
         self.tax_btn = QPushButton("🏛️ IRS")
         self.tax_btn.setToolTip("Mais-valias, dividendos e deduções para o IRS")
@@ -202,18 +209,28 @@ class PortfolioPage(BasePage):
         dividends_row.addWidget(self.received_dividends, 1)
         dividends_row.addWidget(dividends_shortcut)
         table_card.v.addLayout(dividends_row)
-        self.compact_holdings = QPushButton("Vista compacta")
+        self.compact_holdings = QPushButton()
         self.compact_holdings.setObjectName("Secondary")
         self.compact_holdings.setCheckable(True)
         self.compact_holdings.setChecked(self.table.compact)
         self.compact_holdings.setAccessibleName("Vista compacta dos investimentos")
         self.compact_holdings.setToolTip(
-            "Mostrar ativo, valor atual, ganho líquido, rentabilidade e peso. "
-            "Desativa para voltar às colunas da vista completa."
+            "Tipo, conta, capital investido, comissões e contribuição"
         )
+        self._name_columns_button(self.table.compact)
         self.compact_holdings.toggled.connect(self.table.switch_layout)
+        self.compact_holdings.toggled.connect(self._name_columns_button)
         table_card.v.addWidget(self.compact_holdings, 0, Qt.AlignRight)
         table_card.v.addWidget(self.table)
+        self.holdings_empty = self.add_empty_state(
+            table_card,
+            self.table,
+            "💼",
+            "Ainda não tens investimentos",
+            "Junta o primeiro para veres quanto rende.",
+            "+ Novo investimento",
+            self.add_holding,
+        )
 
         self.portfolio_contribution_chart = PortfolioContributionChart(
             lambda: self.app.theme
@@ -319,11 +336,11 @@ class PortfolioPage(BasePage):
             ("Conservador (3,5%/ano)", 3.5),
         ):
             self.quant_benchmark.addItem(label, rate_pct)
-        self.quant_benchmark.setAccessibleName("Benchmark de comparação da carteira")
+        self.quant_benchmark.setAccessibleName("Referência para comparar a carteira")
         self.quant_benchmark.setMinimumWidth(260)
         self.quant_benchmark.setMaximumWidth(320)
         self.quant_benchmark.setMinimumHeight(40)
-        self.quant_reference_label = QLabel("Taxa de referência simulada")
+        self.quant_reference_label = QLabel("Comparar com")
         self.quant_reference_label.setBuddy(self.quant_benchmark)
         self.quant_reference_label.setMinimumHeight(40)
         benchmark_csv = QPushButton("Histórico por CSV")
@@ -574,10 +591,10 @@ class PortfolioPage(BasePage):
         self.monte_carlo_chart = MonteCarloChart(lambda: self.app.theme)
         self.monte_carlo_chart.configure_details(
             lambda _item: {
-                "title": "Simulação Monte Carlo",
+                "title": "Chegas ao teu objetivo?",
                 "explanation": (
-                    "P10, P50 e P90 representam, respetivamente, um cenário "
-                    "desfavorável, a mediana e um cenário favorável das simulações."
+                    "Simula muitos futuros possíveis (método de Monte Carlo): um "
+                    "cenário mau, um do meio e um bom."
                 ),
             }
         )
@@ -614,9 +631,9 @@ class PortfolioPage(BasePage):
         monte_controls = QGridLayout()
         monte_controls.setHorizontalSpacing(12)
         monte_controls.setVerticalSpacing(8)
-        monte_controls.addWidget(QLabel("Horizonte"), 0, 0)
+        monte_controls.addWidget(QLabel("Daqui a"), 0, 0)
         monte_controls.addWidget(self.monte_carlo_years, 0, 1)
-        monte_controls.addWidget(QLabel("Volatilidade"), 0, 2)
+        monte_controls.addWidget(QLabel("Oscilação"), 0, 2)
         monte_controls.addWidget(self.monte_carlo_volatility, 0, 3)
         monte_controls.addWidget(QLabel("Objetivo"), 1, 0)
         monte_controls.addWidget(self.monte_carlo_target, 1, 1)
@@ -633,7 +650,7 @@ class PortfolioPage(BasePage):
         self.monte_carlo_method.setObjectName("Subtle")
         self.monte_carlo_method.setWordWrap(True)
         self.monte_carlo_card = GlassCard(
-            "🎲 Simulação Monte Carlo · probabilidade e risco", strong=True
+            "🎲 Chegas ao teu objetivo?", strong=True
         )
         self.monte_carlo_card.set_confidence_badge(
             "Confiança inicial · a calcular histórico",
@@ -868,7 +885,7 @@ class PortfolioPage(BasePage):
         self.edit_btn.clicked.connect(self.edit_selected)
         self.close_position_btn.clicked.connect(self.close_selected_position)
         self.delete_btn.clicked.connect(self.delete_selected)
-        self.accounts_btn.clicked.connect(self.edit_account_balance)
+        self.accounts_btn.clicked.connect(lambda: self.app.goto("contas"))
         self.tax_btn.clicked.connect(lambda: self.open_tax_dialog())
         self.table.itemDoubleClicked.connect(lambda *_: self.edit_selected())
         self.add_liability_btn.clicked.connect(self.add_liability)
@@ -1040,7 +1057,7 @@ class PortfolioPage(BasePage):
 
     def _load_benchmark_csv(self) -> None:
         path, _ = QFileDialog.getOpenFileName(
-            self, "Carregar série histórica do benchmark", "", "CSV (*.csv)"
+            self, "Carregar o histórico do índice", "", "CSV (*.csv)"
         )
         if not path:
             return
@@ -1062,7 +1079,7 @@ class PortfolioPage(BasePage):
         bench_rate = safe_float(self.quant_benchmark.currentData(), 7.0)
         bench_label = f"Simulada · {self.quant_benchmark.currentText()}"
         self.quant_reference_label.setText(
-            "Referência histórica" if history is not None else "Taxa de referência simulada"
+            "Referência histórica" if history is not None else "Comparar com"
         )
         quant = self.analytics_service.portfolio_quant_metrics(
             benchmark_annual_pct=bench_rate,
@@ -1102,14 +1119,14 @@ class PortfolioPage(BasePage):
 
         def _fmt_ratio(val: Any) -> str:
             if val is None:
-                return "N/D"
+                return "—"
             if privacy:
                 return "•••"
             return f"{safe_float(val):.2f}".replace(".", ",")
 
         def _fmt_signed_pct(val: Any) -> str:
             if val is None:
-                return "N/D"
+                return "—"
             if privacy:
                 return "•••%"
             num = safe_float(val)
@@ -1117,34 +1134,36 @@ class PortfolioPage(BasePage):
             return f"{prefix}{num:.1f}%".replace(".", ",")
 
         xirr_main = _fmt_signed_pct(xirr_val) if xirr_val is not None else _fmt_signed_pct(twr_val)
-        xirr_title = "XIRR (Ponderado €)" if xirr_val is not None else "TWR (Ponderado Tempo)"
+        xirr_title = "Rendimento por ano" if xirr_val is not None else "Rendimento da carteira"
         xirr_sub = (
-            f"TWR {_fmt_signed_pct(twr_val)}"
-            + (f" · CAGR {_fmt_signed_pct(cagr_val)}" if cagr_val is not None else "")
+            f"{_fmt_signed_pct(twr_val)} no total, sem contar com reforços"
+            if twr_val is not None
+            else ""
             if xirr_val is not None
             else (
-                f"Alpha vs bench: {_fmt_signed_pct(alpha_val)}"
+                f"{_fmt_signed_pct(alpha_val)} face à referência"
                 if alpha_val is not None
-                else "Regista datas de aquisição para XIRR"
+                else "Indica as datas de compra"
             )
         )
         sharpe_sub = (
-            f"Sortino {_fmt_ratio(sortino_val)} · Calmar {_fmt_ratio(calmar_val)}"
-            if sharpe_val is not None
-            else "Precisa de mais registos da carteira"
+            _reward_reading(safe_float(sharpe_val))
+            if sharpe_val is not None and not privacy
+            else ("" if sharpe_val is not None else "Precisa de mais registos da carteira")
         )
         dd_sub = (
-            f"Pico {quant.get('drawdown_peak_date') or '—'} → Fundo {quant.get('drawdown_trough_date') or '—'}"
+            f"De {table_date(quant.get('drawdown_peak_date')) or '—'}"
+            f" a {table_date(quant.get('drawdown_trough_date')) or '—'}"
             if max_dd > 0.0
-            else "Sem recuos face ao pico registados"
+            else "Ainda não houve quedas"
         )
         var_text = (
             f"−{safe_float(var_val):.1f}%".replace(".", ",")
             if var_val is not None and not privacy
-            else ("•••%" if var_val is not None else "N/D")
+            else ("•••%" if var_val is not None else "—")
         )
         cvar_sub = (
-            f"CVaR (Expected Shortfall): {'•••%' if privacy else f'−{safe_float(cvar_val):.1f}%'.replace('.', ',')}"
+            f"Nos piores meses, em média {'•••%' if privacy else f'−{safe_float(cvar_val):.1f}%'.replace('.', ',')}"
             if cvar_val is not None
             else "Precisa de 5 registos da carteira"
         )
@@ -1156,32 +1175,43 @@ class PortfolioPage(BasePage):
                 xirr_sub,
                 GREEN if safe_float(xirr_val if xirr_val is not None else twr_val) >= 0 else RED,
                 "⚡",
+                f"XIRR {_fmt_signed_pct(xirr_val)} · TWR {_fmt_signed_pct(twr_val)}"
+                f" · CAGR {_fmt_signed_pct(cagr_val)}",
             ),
             MetricCard(
-                "Sharpe Ratio",
+                "Retorno face ao risco",
                 _fmt_ratio(sharpe_val),
                 sharpe_sub,
                 GREEN if safe_float(sharpe_val) >= 1.0 else (BLUE if sharpe_val is not None else ORANGE),
                 "⚖️",
+                f"Rácio de Sharpe {_fmt_ratio(sharpe_val)} · Sortino {_fmt_ratio(sortino_val)}"
+                f" · Calmar {_fmt_ratio(calmar_val)}. Acima de 1 é bom.",
             ),
             MetricCard(
-                "Max Drawdown",
+                "Maior queda",
                 "•••%" if privacy else f"−{abs(max_dd):.1f}%".replace(".", ","),
                 dd_sub,
                 RED if max_dd >= 15.0 else (ORANGE if max_dd > 0.0 else GREEN),
                 "📉",
+                "Max drawdown: a maior descida desde um máximo.",
             ),
             MetricCard(
-                "VaR 95% (Cornish-Fisher)",
+                "Risco num mês mau",
                 var_text,
                 cvar_sub,
                 ORANGE if var_val is not None else BLUE,
                 "🛡️",
+                "VaR 95% (Cornish-Fisher): só 1 em cada 20 períodos é pior do que isto.",
             ),
         ]
         for idx, card in enumerate(quant_cards):
             self.quant_metrics_grid.addWidget(card, 0, idx)
         self.reflow_responsive_grid(self.quant_metrics_grid)
+
+    def _name_columns_button(self, compact: bool) -> None:
+        self.compact_holdings.setText(
+            "Ver todas as colunas" if compact else "Ver menos colunas"
+        )
 
     def clear_summary(self):
         while self.summary.count():
@@ -2109,7 +2139,7 @@ class PortfolioPage(BasePage):
             ),
             (
                 "Ganho líquido da carteira",
-                eur(gain, self.app.theme.privacy) if performance_available else "N/D",
+                eur(gain, self.app.theme.privacy) if performance_available else "—",
                 (
                     percent(ret, self.app.theme.privacy)
                     + (
@@ -2281,9 +2311,20 @@ class PortfolioPage(BasePage):
                 "Rentabilidade não disponível: nenhum ativo tem capital investido "
                 "conhecido e superior a zero."
             )
-        self.holdings_summary.setText(
-            f"📊 Cobertura do custo de aquisição: {percent(performance_coverage, self.app.theme.privacy)} · "
+        self.holdings_summary.setToolTip(
+            f"Cobertura do custo de aquisição: {percent(performance_coverage, self.app.theme.privacy)} · "
             f"{performance_text}"
+        )
+        self.holdings_summary.setText(
+            performance_text
+            if not performance_available
+            else f"Investiste {eur(cost, self.app.theme.privacy)} e pagaste "
+            f"{eur(fees, self.app.theme.privacy)} em comissões."
+            + (
+                " Falta o custo de alguns ativos."
+                if safe_float(performance_coverage) < 99.95
+                else ""
+            )
         )
         self._refresh_received_dividends()
         self.portfolio_contribution_chart.set_data(performance)
@@ -2376,6 +2417,9 @@ class PortfolioPage(BasePage):
         privacy = self.app.theme.privacy
         self.table.clearContents()
         self.table.setRowCount(len(rows))
+        self.show_empty_state(self.holdings_empty, self.table, not rows)
+        for widget in (self.holdings_summary, self.compact_holdings):
+            widget.setVisible(bool(rows))
         for row, r in enumerate(rows):
             attribution = attribution_by_id.get(int(r["id"]), {})
             row_available = bool(attribution.get("performance_available"))
@@ -2397,25 +2441,25 @@ class PortfolioPage(BasePage):
                 "Dados ocultos" if self.app.theme.privacy else r["asset_class"],
                 "Dados ocultos" if self.app.theme.privacy else r["account"],
                 table_eur(val_eur, privacy),
-                table_eur(cost_eur, privacy) if row_available else "N/D",
+                table_eur(cost_eur, privacy) if row_available else "—",
                 table_eur(fees_eur, privacy),
-                table_eur(row_gain, privacy, signed=True) if row_available else "N/D",
-                return_label if row_available else "N/D",
+                table_eur(row_gain, privacy, signed=True) if row_available else "—",
+                return_label if row_available else "—",
                 (
                     "••• p.p."
                     if self.app.theme.privacy
                     else f"{contribution:+.1f}".replace(".", ",") + " p.p."
                 )
                 if row_available
-                else "N/D",
-                percent(weight, privacy) if weight is not None else "N/D",
+                else "—",
+                percent(weight, privacy) if weight is not None else "—",
             ]
             measures = (val_eur, cost_eur, fees_eur, row_gain, row_return, contribution, weight)
             for col, val in enumerate(vals):
                 item = QTableWidgetItem(str(val))
                 if col >= 4:
                     item.setTextAlignment(Qt.AlignRight | Qt.AlignVCenter)
-                    if not privacy and val != "N/D":
+                    if not privacy and val != "—":
                         item.set_sort_value(measures[col - 4])
                 if col in (7, 8, 9) and row_available and row_gain and not privacy:
                     item.setForeground(self.ink(self.app.theme.positive if row_gain > 0 else self.app.theme.negative))
@@ -2542,7 +2586,7 @@ class PortfolioPage(BasePage):
                     "value": (
                         eur(cost, self.app.theme.privacy)
                         if performance_available
-                        else "N/D"
+                        else "—"
                     ),
                     "tone": "neutral",
                 },
@@ -2556,7 +2600,7 @@ class PortfolioPage(BasePage):
                     "value": (
                         eur(gross_gain, self.app.theme.privacy)
                         if performance_available
-                        else "N/D"
+                        else "—"
                     ),
                     "tone": (
                         "positive"
@@ -2571,7 +2615,7 @@ class PortfolioPage(BasePage):
                     "value": (
                         eur(gain, self.app.theme.privacy)
                         if performance_available
-                        else "N/D"
+                        else "—"
                     ),
                     "tone": (
                         "positive"
@@ -2583,7 +2627,7 @@ class PortfolioPage(BasePage):
                 },
                 {
                     "label": "Rentabilidade líquida",
-                    "value": percent(net_return) if performance_available else "N/D",
+                    "value": percent(net_return) if performance_available else "—",
                     "tone": (
                         "positive"
                         if performance_available and safe_float(gain) >= 0
@@ -2597,7 +2641,7 @@ class PortfolioPage(BasePage):
                     "value": (
                         f"{contribution:+.1f}".replace(".", ",") + " p.p."
                         if performance_available
-                        else "N/D"
+                        else "—"
                     ),
                     "tone": (
                         "positive"
@@ -2668,7 +2712,7 @@ class PortfolioPage(BasePage):
                     "value": (
                         eur(item.get("cash_invested", 0), self.app.theme.privacy)
                         if performance_available
-                        else "N/D"
+                        else "—"
                     ),
                     "tone": "neutral",
                 },
@@ -2687,7 +2731,7 @@ class PortfolioPage(BasePage):
                     "value": (
                         eur(net_gain, self.app.theme.privacy)
                         if performance_available
-                        else "N/D"
+                        else "—"
                     ),
                     "tone": (
                         "positive"
@@ -2702,7 +2746,7 @@ class PortfolioPage(BasePage):
                     "value": (
                         percent(item.get("net_return_pct", 0))
                         if performance_available
-                        else "N/D"
+                        else "—"
                     ),
                     "tone": (
                         "positive"
@@ -2717,7 +2761,7 @@ class PortfolioPage(BasePage):
                     "value": (
                         f"{contribution:+.1f}".replace(".", ",") + " p.p."
                         if performance_available
-                        else "N/D"
+                        else "—"
                     ),
                     "tone": (
                         "positive"
@@ -2896,25 +2940,6 @@ class PortfolioPage(BasePage):
                 QMessageBox.critical(
                     self, APP_TITLE, f"Erro ao atualizar investimento: {exc}"
                 )
-
-    def edit_account_balance(self) -> None:
-        dialog = AccountBalanceDialog(self.repo, self.app)
-        if dialog.exec() != QDialog.Accepted:
-            return
-        data = dialog.values()
-        try:
-            self.repo.set_financial_account_reference(
-                data["name"],
-                data["balance"],
-                data["date"],
-                balance_known=bool(data["known"]),
-            )
-        except (RuntimeError, ValueError) as exc:
-            QMessageBox.warning(self, APP_TITLE, str(exc))
-            return
-        self.app.notify_data_changed(
-            "Saldo de referência guardado; o património foi recalculado."
-        )
 
     def close_selected_position(self) -> None:
         """BUG-INV-01: Dedicated flow to close/sell an investment holding."""

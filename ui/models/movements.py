@@ -7,6 +7,7 @@ from PySide6.QtCore import QAbstractTableModel, QModelIndex, Qt, QTimer
 from PySide6.QtGui import QColor, QFont
 from PySide6.QtWidgets import QComboBox, QStyledItemDelegate, QWidget
 
+from ui.components.category_badge import category_pixmap
 from ui.core.theme import Theme
 from ui.table_amounts import table_eur
 from utils.app_logging import log_exception, log_warning
@@ -258,6 +259,9 @@ class MovementsTableModel(QAbstractTableModel):
                 value = row_get(r, "amount", None)
                 return "" if value is None else str(value)
             return self._display_value(r, col)
+        if role == Qt.DecorationRole and col == 4:
+            category = row_get(r, "category")
+            return category_pixmap(category, 20) if category else None
         if role == Qt.ToolTipRole:
             return "Dados ocultos por privacidade" if self.theme.privacy else self._row_tooltip(r)
         if role == Qt.FontRole and col == 8 and hasattr(QFont, "setFeature"):

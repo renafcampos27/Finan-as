@@ -126,6 +126,34 @@
             border-bottom: 1px solid @border@;
         }
         QFrame#DecisionPriorityRow:hover { background: @hover@; }
+        QScrollArea#ChatView, QWidget#ChatHost { background: transparent; border: none; }
+        QFrame#ChatBubble { background: rgba(148,163,184,0.14); border: none; border-radius: 16px; }
+        QFrame#ChatBubble[role="question"] { background: rgba(@primary_rgb@,0.18); }
+        QFrame#ChatBubble[role="error"] { background: rgba(@negative_rgb@,0.14); }
+        QLabel#ChatText { background: transparent; color: @text@; }
+        QFrame#ChatBubble[role="note"] QLabel#ChatText { color: @muted@; }
+        QLabel#StartStep {
+            background: rgba(@primary_rgb@,0.16);
+            color: @primary@;
+            border-radius: 15px;
+            font-weight: 800;
+        }
+        QLabel#StartStep[state="done"] { background: rgba(@positive_rgb@,0.20); color: @positive@; }
+        QPushButton#CategoryLink {
+            background: transparent;
+            border: none;
+            padding: 2px 0;
+            color: @text@;
+            font-weight: 600;
+            text-align: left;
+        }
+        QPushButton#CategoryLink:hover, QPushButton#CategoryLink:focus { color: @primary@; text-decoration: underline; }
+        QPushButton#CategoryRow {
+            background: @surface_subtle@;
+            border: 1px solid @surface_subtle_border@;
+            border-radius: @r_lg@;
+        }
+        QPushButton#CategoryRow:hover, QPushButton#CategoryRow:focus { border-color: @primary@; }
         QPushButton#StoryRow {
             color: @text@;
             background: transparent;
@@ -275,14 +303,6 @@
             font-weight: 800;
             background: transparent;
         }
-        QLabel#SimulationWarning {
-            color: @text@;
-            background: rgba(255,159,10,0.12);
-            border: 1px solid rgba(255,159,10,0.28);
-            border-radius: 12px;
-            padding: 9px 11px;
-            font-weight: 650;
-        }
         QLabel#SimulationChartDetail {
             color: @text@;
             background: rgba(@primary_rgb@,0.09);
@@ -290,15 +310,6 @@
             border-radius: 12px;
             padding: 8px 11px;
             font-weight: 700;
-        }
-        QFrame#SimulationDivider {
-            background: rgba(148,163,184,0.24);
-            border: none;
-        }
-        QFrame#GamblingPanel {
-            background: rgba(191,90,242,0.08);
-            border: 1px solid rgba(191,90,242,0.22);
-            border-radius: 16px;
         }
         QFrame#SimulationStat {
             background: rgba(@primary_rgb@,0.08);
@@ -403,9 +414,9 @@
         }
         QPushButton:pressed { background: rgba(48,209,88,0.22); }
         QPushButton#HabitTile {
-            min-height: 43px;
+            min-height: 26px;
             text-align: left;
-            padding: 8px 11px;
+            padding: 6px 8px;
             border-radius: 14px;
             background: @button_surface@;
             color: @text@;

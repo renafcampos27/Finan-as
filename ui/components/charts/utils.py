@@ -1,5 +1,3 @@
-import colorsys
-import hashlib
 import math
 from datetime import date
 from pathlib import Path
@@ -19,6 +17,7 @@ from PySide6.QtGui import (
 from PySide6.QtWidgets import QFileDialog, QMenu, QMessageBox, QToolButton, QWidget
 
 from ui.core.theme import Theme, apply_menu_theme, theme_for_widget
+from utils.category_style import category_color as category_color
 from utils.config import parse_date
 from utils.helpers import safe_float
 
@@ -52,49 +51,6 @@ def compact_value_items(
         )
     )
     return visible
-
-
-_CATEGORY_COLOURS = {
-    "alimentacao": "#0072B2",
-    "supermercado": "#009E73",
-    "restaurantes": "#E69F00",
-    "casa e contas": "#6F42C1",
-    "transporte": "#56B4E9",
-    "saude": "#D55E00",
-    "educacao": "#CC79A7",
-    "lazer": "#F97316",
-    "subscricoes": "#0F766E",
-    "desporto": "#84CC16",
-    "animais": "#8B5CF6",
-    "higiene": "#06B6D4",
-    "compras grandes": "#DC2626",
-    "investimentos": "#2563EB",
-    "rendimentos": "#16803A",
-    "reembolsos": "#14B8A6",
-    "diversos": "#64748B",
-    "outros": "#64748B",
-}
-
-
-def _category_key(label: Any) -> str:
-    import unicodedata
-
-    text = unicodedata.normalize("NFKD", str(label or "Sem categoria"))
-    return "".join(char for char in text if not unicodedata.combining(char)).casefold()
-
-
-def category_color(label: Any) -> str:
-    """Return one stable category colour shared by every custom chart."""
-    key = _category_key(label)
-    known = _CATEGORY_COLOURS.get(key)
-    if known:
-        return known
-    digest = hashlib.sha256(key.encode("utf-8")).digest()
-    hue = int.from_bytes(digest[:2], "big") / 65535.0
-    saturation = 0.62 + (digest[2] / 255.0) * 0.16
-    lightness = 0.42 + (digest[3] / 255.0) * 0.12
-    red, green, blue = colorsys.hls_to_rgb(hue, lightness, saturation)
-    return QColor(round(red * 255), round(green * 255), round(blue * 255)).name()
 
 
 def _widget_theme(

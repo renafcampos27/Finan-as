@@ -208,6 +208,7 @@ def build_decision_briefing(
     foreign_tax_summary: Mapping[str, Any] | None = None,
     foreign_dividends: Iterable[Any] = (),
     current_balance: float | None = None,
+    balance_known: bool = True,
     start: str = "",
     end: str = "",
     period_label: str = "",
@@ -275,7 +276,8 @@ def build_decision_briefing(
     budget_rows = [
         dict(row) for row in budget.get("rows", []) if isinstance(row, Mapping)
     ]
-    cash_summary = _cashflow_summary(cashflow)
+    # A balance that was never given is not zero: say nothing about it.
+    cash_summary = _cashflow_summary(cashflow) if balance_known else {}
     has_current = income > 0 or expenses > 0 or bool(current_categories)
     has_comparison = (
         safe_float(previous.get("income")) > 0
@@ -292,7 +294,6 @@ def build_decision_briefing(
             has_current,
             active_months > 0,
             max(0.0, safe_float(subscription_total)) > 0,
-            has_budget,
             max(0.0, safe_float(reserve.get("current"))) > 0,
             bool(anomaly_rows),
         )
@@ -432,7 +433,8 @@ def build_decision_briefing(
                 )
             )
 
-    if income > 0 or expenses > 0:
+    # Spending without any income yet is a profile being filled in, not a deficit.
+    if income > 0 or (expenses > 0 and active_months >= 2):
         if savings < -0.01:
             top_category = max(
                 current_categories.items(),
@@ -659,7 +661,7 @@ def build_decision_briefing(
                 )
             )
 
-    if bool(reserve.get("available")):
+    if balance_known and bool(reserve.get("available")):
         missing = max(0.0, safe_float(reserve.get("missing")))
         coverage_months = max(0.0, safe_float(reserve.get("coverage_months")))
         if missing > 0.01 and coverage_months < 3.0:
@@ -1078,8 +1080,11 @@ def build_decision_briefing(
     elif has_cashflow:
         liquid_balance = safe_float(cashflow.get("starting_balance"))
 
-    safe_to_spend: dict[str, Any] = {"available": False}
-    if liquid_balance is not None and has_data:
+    safe_to_spend: dict[str, Any] = {
+        "available": False,
+        "needs_balance": not balance_known,
+    }
+    if liquid_balance is not None and has_data and balance_known:
         allowance = spending_allowance(
             liquid_balance,
             cashflow.get("events") or [],

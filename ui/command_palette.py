@@ -141,7 +141,7 @@ def _quick_actions(
             "carteira",
         ),
         (
-            "⚙️  Gerir Regras Automáticas (Dry-Run)",
+            "⚙️  Regras de categorias",
             "Ação · Regras",
             "regras categorizacao automatica dry-run pre-visualizar movimentos",
             lambda: app.pages["movimentos"].open_rule_manager(),

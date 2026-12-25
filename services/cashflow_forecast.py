@@ -315,15 +315,17 @@ class CashflowForecastService:
                 forecast_day = next_business_day(tomorrow) if overdue else due
                 if forecast_day > end_day:
                     continue
+                income = self.payments_service.is_income(row)
+                amount = abs(safe_float(row_get(row, "amount")))
                 events.append(
                     {
                         "date": iso(forecast_day),
                         "due_date": iso(due),
                         "anchor_date": iso(anchor),
                         "name": str(row_get(row, "name", "Pagamento") or "Pagamento"),
-                        "amount": -abs(safe_float(row_get(row, "amount"))),
-                        "source": "scheduled",
-                        "kind": "expense",
+                        "amount": amount if income else -amount,
+                        "source": "scheduled_income" if income else "scheduled",
+                        "kind": "income" if income else "expense",
                         "category": str(row_get(row, "category", "Outros") or "Outros"),
                         "recorded": False,
                         "overdue": overdue,
@@ -422,7 +424,11 @@ class CashflowForecastService:
             }
             for row in (
                 list(self.repo.subscriptions(active_only=False))
-                + list(self.repo.scheduled_payments())
+                + [
+                    row
+                    for row in self.repo.scheduled_payments()
+                    if row_get(row, "flow_kind", "expense") != "income"
+                ]
             )
             if self._normalised_description(row_get(row, "name"))
             and abs(safe_float(row_get(row, "amount"))) > 0
@@ -671,6 +677,20 @@ class CashflowForecastService:
         return result
 
     @classmethod
+    def _same_income(cls, inferred: dict[str, Any], planned: dict[str, Any]) -> bool:
+        """An income guessed from the past that the user has also scheduled."""
+        gap = parse_date(str(inferred["date"])[:10]) - parse_date(str(planned["date"])[:10])
+        if abs(gap.days) > 15:
+            return False
+        if cls._description_matches(
+            inferred.get("name"), planned.get("name"), allow_phrase=True
+        ):
+            return True
+        return inferred.get("category") == planned.get("category") and cls._amounts_match(
+            inferred.get("amount"), planned.get("amount"), relative_tolerance=0.15
+        )
+
+    @classmethod
     def _same_forecast_event(
         cls,
         generated: dict[str, Any],
@@ -694,7 +714,7 @@ class CashflowForecastService:
         ):
             return True
         if (
-            source == "scheduled"
+            source in ("scheduled", "scheduled_income")
             and source_id
             and int(recorded.get("scheduled_id", 0) or 0) == source_id
         ):
@@ -724,10 +744,16 @@ class CashflowForecastService:
         starting_balance = safe_float(self.repo.cash_balance(iso(reference)))
 
         recorded = self._recorded_future_events(reference, end_day)
+        scheduled = self._scheduled_forecast_events(reference, end_day)
+        planned_income = [event for event in scheduled if event["kind"] == "income"]
         generated = (
-            self._recurring_income_events(reference, end_day)
+            [
+                event
+                for event in self._recurring_income_events(reference, end_day)
+                if not any(self._same_income(event, known) for known in planned_income)
+            ]
             + self._subscription_forecast_events(reference, end_day)
-            + self._scheduled_forecast_events(reference, end_day)
+            + scheduled
         )
         recorded_keys: dict[tuple[str, str], list[dict[str, Any]]] = {}
         for event in recorded:
@@ -990,10 +1016,11 @@ class CashflowForecastService:
                 continue
             recorded.append(event)
 
-        generated = self._subscription_forecast_events(
-            reference,
-            end_day,
-        ) + self._scheduled_forecast_events(reference, end_day)
+        generated = self._subscription_forecast_events(reference, end_day) + [
+            event
+            for event in self._scheduled_forecast_events(reference, end_day)
+            if event["kind"] == "expense"
+        ]
         events = list(recorded)
         for event in generated:
             if any(self._same_forecast_event(event, existing) for existing in recorded):

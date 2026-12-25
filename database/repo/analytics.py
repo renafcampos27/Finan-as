@@ -19,6 +19,7 @@ from database.validation import (
     sql_transactions_dated_between,
 )
 from utils.output_security import safe_hex_colour
+from utils.category_style import category_color
 from utils.helpers import row_get, safe_float
 
 
@@ -169,15 +170,11 @@ class AnalyticsRepoMixin:
         )
         if limit is not None:
             rows = rows[: max(0, int(limit))]
-        colours = {
-            str(row["name"]): safe_hex_colour(row["colour"])
-            for row in self.q("SELECT name, colour FROM categories")
-        }
         return [
             (
                 r["category"] or "Sem categoria",
                 float(r["total"] or 0),
-                safe_hex_colour(colours.get(str(r["category"] or ""))),
+                safe_hex_colour(category_color(r["category"])),
             )
             for r in rows
         ]

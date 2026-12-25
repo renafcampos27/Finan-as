@@ -27,7 +27,9 @@ WORD: Final[int] = 1
 SYNONYMS: Final[Mapping[str, tuple[str, ...]]] = {
     "dashboard": ("inicio", "resumo", "visao geral", "home"),
     "panorama": ("panorama financeiro", "resumo do mes", "mes atual"),
-    "centro": ("centro financeiro", "contas", "alertas", "previsao"),
+    "centro": ("centro financeiro", "alertas", "previsao"),
+    "contas": ("bancos", "saldo", "saldos", "conta bancaria"),
+    "categorias": ("etiquetas de despesa", "cores", "icones"),
     "movimentos": ("transacoes", "lancamentos", "despesas", "receitas"),
     "orcamentos": ("budget", "orcamento"),
     "subscricoes": ("subscricao", "recorrentes"),

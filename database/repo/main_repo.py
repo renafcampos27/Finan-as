@@ -10,6 +10,7 @@ from __future__ import annotations
 
 from .ai import AiRepoMixin
 from .analytics import AnalyticsRepoMixin
+from .catalog import CatalogRepoMixin
 from .base import BaseRepo
 from .documents import DocumentsRepoMixin
 from .identity import IdentityRepoMixin
@@ -25,6 +26,7 @@ class Repo(
     ProductReviewRepoMixin,
     SubscriptionRadarRepoMixin,
     ReimbursementsRepoMixin,
+    CatalogRepoMixin,
     IdentityRepoMixin,
     TransactionsRepoMixin,
     SimulationsRepoMixin,
