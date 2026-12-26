@@ -83,7 +83,7 @@ from ui.pages.dashboard_layout import (
 from ui.components.start_guide import StartGuideCard
 from ui.components.today import SpendTodayCard, UpcomingBillsCard
 from services.dashboard_metrics import DEFAULT_WEEKLY_WORK_HOURS
-from ui.dashboard_worker import DashboardWorker
+from ui.dashboard_worker import THIS_MONTH, DashboardWorker
 from utils.app_logging import log_exception
 from utils.helpers import (
     decimal_comma,
@@ -113,7 +113,7 @@ class DashboardPage(BasePage):
     MAX_DASHBOARD_BUDGET_ROWS = 6
 
     def __init__(self, app: "LiquidFinanceApp"):
-        super().__init__(app, "Dashboard", "Visão geral das tuas finanças pessoais")
+        super().__init__(app, "Início", "Visão geral das tuas finanças pessoais")
         # The Dashboard already has the richer Compacta/Detalhada selector in
         # its period panel.  Avoid presenting a second density control with a
         # subtly different meaning in the page header.
@@ -135,7 +135,7 @@ class DashboardPage(BasePage):
         self.secondary_metrics_toggle_btn: QPushButton | None = None
         self.secondary_metrics_container: QWidget | None = None
         self.secondary_metrics_grid: QGridLayout | None = None
-        self.range_days = 90
+        self.range_days = THIS_MONTH
         self.resolution = "daily"
         self.comparison_mode = "previous"
         self._comparison_before_all = "previous"
@@ -204,7 +204,7 @@ class DashboardPage(BasePage):
         self.filters_disclosure_btn = QPushButton()
         self.filters_disclosure_btn.setObjectName("Secondary")
         self.filters_disclosure_btn.setAccessibleName(
-            "Mostrar ou ocultar filtros avançados do Dashboard"
+            "Mostrar ou ocultar filtros avançados do Início"
         )
         self.filters_disclosure_btn.clicked.connect(
             lambda: self.set_dashboard_filters_expanded(
@@ -221,11 +221,12 @@ class DashboardPage(BasePage):
         self.range_group = QButtonGroup(self)
         self.range_group.setExclusive(True)
         for label, days, checked in [
-            ("Diário", 1, False),
+            ("Este mês", THIS_MONTH, True),
+            ("Hoje", 1, False),
             ("7 dias", 7, False),
             ("15 dias", 15, False),
-            ("1 mês", 31, False),
-            ("3 meses", 90, True),
+            ("30 dias", 31, False),
+            ("3 meses", 90, False),
             ("6 meses", 183, False),
             ("Anual", 365, False),
             ("Total", 0, False),
@@ -279,7 +280,7 @@ class DashboardPage(BasePage):
         self.density_combo.setCurrentIndex(
             max(0, self.density_combo.findData(self.dashboard_density))
         )
-        self.density_combo.setAccessibleName("Densidade visual do Dashboard")
+        self.density_combo.setAccessibleName("Densidade visual do Início")
         self.density_combo.currentIndexChanged.connect(
             lambda _index: self.change_density(
                 str(self.density_combo.currentData() or "compact")
@@ -794,12 +795,12 @@ class DashboardPage(BasePage):
 
         self._apply_dashboard_density()
         self.startup_status_label = QLabel(
-            "⏳ A preparar o Dashboard… A navegação já está disponível."
+            "⏳ A preparar o Início… A navegação já está disponível."
         )
         self.startup_status_label.setObjectName("Subtle")
         self.startup_status_label.setAlignment(Qt.AlignCenter)
         self.startup_status_label.setMinimumHeight(72)
-        self.startup_status_label.setAccessibleName("Dashboard em preparação")
+        self.startup_status_label.setAccessibleName("Início em preparação")
         self.metric_widgets = [self.startup_status_label]
         self.layout_metric_cards()
 
@@ -1560,7 +1561,7 @@ class DashboardPage(BasePage):
             button = group.checkedButton()
             return button.text() if button is not None else fallback
 
-        period_text = checked_text(self.range_group, "3 meses")
+        period_text = checked_text(self.range_group, "Este mês")
         resolution_text = checked_text(self.res_group, "Diário")
         density_text = self.density_combo.currentText() or "Compacta"
         comparison_text = self.comparison.currentText() or "Sem comparação"
@@ -2078,7 +2079,7 @@ class DashboardPage(BasePage):
                     "Reserva de emergência · Valor do teu tempo · Projeção do mês · Património"
                 )
                 toggle_btn.setAccessibleName(
-                    "Mostrar ou ocultar indicadores adicionais do Dashboard"
+                    "Mostrar ou ocultar indicadores adicionais do Início"
                 )
                 toggle_btn.setSizePolicy(QSizePolicy.Maximum, QSizePolicy.Fixed)
                 toggle_btn.clicked.connect(self.toggle_secondary_metrics)
@@ -2328,12 +2329,12 @@ class DashboardPage(BasePage):
 
     def _reset_page_filters(self) -> None:
         """Restore the Dashboard's useful defaults with a single refresh."""
-        self.range_days = 90
+        self.range_days = THIS_MONTH
         self.resolution = "daily"
         self.comparison_mode = "previous"
         self._comparison_before_all = "previous"
         self.cashflow_horizon = 60
-        self._select_filter_value(self.range_group, 90)
+        self._select_filter_value(self.range_group, THIS_MONTH)
         self._select_filter_value(self.res_group, "daily")
         self._select_filter_value(self.cashflow_range_group, 60)
         self.category_limit_combo.blockSignals(True)
@@ -2880,6 +2881,8 @@ class DashboardPage(BasePage):
         today = date.today()
         if self.range_days is None:
             return "1900-01-01", iso(today), "todo o histórico"
+        if self.range_days == THIS_MONTH:
+            return iso(today.replace(day=1)), iso(today), "este mês, até hoje"
         days = max(1, int(self.range_days or 1))
         if days == 1:
             return iso(today), iso(today), "hoje"
@@ -2894,7 +2897,7 @@ class DashboardPage(BasePage):
         labels = {
             7: "últimos 7 dias",
             15: "últimos 15 dias",
-            31: "último mês",
+            31: "últimos 30 dias",
             90: "últimos 3 meses",
             183: "últimos 6 meses",
             365: "último ano",
@@ -3043,7 +3046,7 @@ class DashboardPage(BasePage):
         )
         if not self.app.background_task_registry.register_thread(
             self.worker,
-            label="Cálculos do Dashboard",
+            label="Cálculos do Início",
             cancel=self.worker.cancel,
         ):
             self._workers.pop(request_id, None)

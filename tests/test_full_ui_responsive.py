@@ -235,7 +235,7 @@ def _exercise_full_app_state(tmp_path, monkeypatch, visual_state):
             assert all(not card.isHidden() for card in visible_revenue_cards)
             assert set(all_pages) == set(window.page_factories)
             # One destination per task; related pages are tabs inside it
-            assert len(window.nav_buttons) == 12
+            assert len(window.nav_buttons) == 11
             assert window.version_badge.text() == f"v{APP_VERSION}"
             assert window._sidebar_contextual is True
             assert any(
@@ -459,7 +459,7 @@ def _exercise_full_app_state(tmp_path, monkeypatch, visual_state):
             assert hasattr(finance_center, "alert_table")
             assert hasattr(movements, "load_more_btn")
             assert hasattr(documents, "storage_status")
-            assert "Arquivo consistente" in documents.storage_status.text()
+            assert "Tudo em ordem" in documents.storage_status.text()
             assert documents.table.columnCount() == 8
             assert hasattr(documents, "documents_load_more_btn")
             assert hasattr(score_page, "breakdown") and hasattr(score_page, "trend")

@@ -20,7 +20,6 @@ try:
     from PySide6.QtCore import Qt, QTimer
     from PySide6.QtWidgets import (
         QComboBox,
-        QGridLayout,
         QHBoxLayout,
         QHeaderView,
         QLabel,
@@ -28,8 +27,6 @@ try:
         QPushButton,
         QSizePolicy,
         QTableWidget,
-        QTextEdit,
-        QVBoxLayout,
         QWidget,
     )
 except (
@@ -39,6 +36,7 @@ except (
     print(exc)
     sys.exit(1)
 
+from services.month_brief import month_brief
 from ui.components import GlassCard
 from ui.components.cards import EmptyStateWidget
 from ui.components.chat import ChatInput, ChatView
@@ -49,8 +47,6 @@ from utils.app_logging import log_exception
 from utils.helpers import (
     APP_TITLE,
     PT_MONTHS,
-    eur,
-    percent,
     row_get,
     safe_json_dumps,
 )
@@ -76,8 +72,8 @@ class AIAssistantPage(BasePage):
     def __init__(self, app: "LiquidFinanceApp"):
         super().__init__(
             app,
-            "Conversar com a IA",
-            "Perguntas sobre o teu dinheiro, com o Google Gemini",
+            "Assistente",
+            "Como vai o mês, e respostas do Google Gemini às tuas perguntas",
         )
         self.ai_service = app.ai_service
         self.ai_task = AsyncTask(
@@ -130,7 +126,8 @@ class AIAssistantPage(BasePage):
         self.connect_card = EmptyStateWidget(
             "✨",
             "Liga o Gemini para conversar",
-            "Precisas de uma chave gratuita da Google. A app funciona sem isto.",
+            "O resumo acima é feito neste computador. Para perguntas, precisas de "
+            "uma chave gratuita da Google.",
             "Abrir definições",
             lambda: self.app.open_settings("ai"),
         )
@@ -155,7 +152,9 @@ class AIAssistantPage(BasePage):
             chips.addWidget(chip)
             self.mode_buttons[mode] = chip
         self.chat_card.v.addWidget(self.suggestions)
-        composer = QHBoxLayout()
+        self.composer = QWidget()
+        composer = QHBoxLayout(self.composer)
+        composer.setContentsMargins(0, 0, 0, 0)
         composer.setSpacing(8)
         self.question = ChatInput()
         self.question.setAccessibleName("A tua pergunta")
@@ -167,7 +166,7 @@ class AIAssistantPage(BasePage):
         composer.addWidget(self.question, 1)
         composer.addWidget(self.btn_questions, 0, Qt.AlignBottom)
         composer.addWidget(self.cancel_ai, 0, Qt.AlignBottom)
-        self.chat_card.v.addLayout(composer)
+        self.chat_card.v.addWidget(self.composer)
         self.status = QLabel()
         self.status.setObjectName("Subtle")
         self.status.setWordWrap(True)
@@ -228,12 +227,9 @@ class AIAssistantPage(BasePage):
         history.v.addWidget(self.history_table, 1)
         self.history_card.hide()
 
-        self.body.addWidget(self.connect_card)
         self.body.addWidget(self.chat_card, 8)
+        self.body.addWidget(self.connect_card)
         self.body.addWidget(self.history_card, 4)
-        self._filler = QWidget()
-        self._filler.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Expanding)
-        self.body.addWidget(self._filler, 1)
 
         self.open_settings.clicked.connect(lambda: self.app.open_settings("ai"))
         self.history_btn.toggled.connect(self._show_history)
@@ -253,10 +249,7 @@ class AIAssistantPage(BasePage):
         self._history_page_size = 100
         self._history_loaded_limit = self._history_page_size
         self._history_total = 0
-        self.chat.add(
-            "Olá! Pergunta o que quiseres sobre o teu dinheiro, ou escolhe uma sugestão.",
-            "note",
-        )
+        self._brief = self.chat.add("", "answer")
         self.refresh()
         self.refresh_history_months()
 
@@ -293,8 +286,9 @@ class AIAssistantPage(BasePage):
         prefs = self.ai_service.preferences()
         ready = bool(prefs.get("enabled") and prefs.get("has_api_key"))
         self.connect_card.setVisible(not ready)
-        self.chat_card.setVisible(ready)
-        self._filler.setVisible(not ready)
+        # The month's message is worked out here, so it is there without Gemini.
+        for widget in (self.suggestions, self.composer, self.status):
+            widget.setVisible(ready)
         if self._page_actions is not None:
             self._page_actions.setVisible(ready or self._history_total > 0)
 
@@ -454,6 +448,9 @@ class AIAssistantPage(BasePage):
 
     def refresh(self) -> None:
         self.chat.set_privacy(bool(self.app.theme.privacy))
+        self._brief.set_text(
+            month_brief(self.repo, self.analytics_service, self.app.payments_service)
+        )
         self._show_connection()
         self.status.setText("🔒 Só seguem totais; mostro-te antes se for preciso mais.")
 
@@ -779,252 +776,3 @@ class AIAssistantPage(BasePage):
                 "prompt": history_summary,
             },
         )
-
-
-class ExpandableAnalysisSection(QWidget):
-    """Compact local-analysis section that reveals detail only on request."""
-
-    def __init__(self, title: str, icon: str, *, expanded: bool = False):
-        super().__init__()
-        self._title = str(title)
-        self._icon = str(icon)
-        layout = QVBoxLayout(self)
-        layout.setContentsMargins(0, 0, 0, 0)
-        layout.setSpacing(5)
-        self.toggle = QPushButton()
-        self.toggle.setObjectName("Secondary")
-        self.toggle.setCheckable(True)
-        self.toggle.setChecked(bool(expanded))
-        self.toggle.setAccessibleName(f"Expandir ou recolher {self._title}")
-        self.content = QLabel()
-        self.content.setObjectName("CardDescription")
-        self.content.setWordWrap(True)
-        self.content.setTextInteractionFlags(Qt.TextSelectableByMouse)
-        self.content.setMinimumWidth(0)
-        self.content.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
-        layout.addWidget(self.toggle)
-        layout.addWidget(self.content)
-        self.toggle.toggled.connect(self.set_expanded)
-        self.set_expanded(bool(expanded))
-
-    def set_content(self, lines: list[str]) -> None:
-        values = [str(line).strip() for line in lines if str(line).strip()]
-        self.content.setText("\n".join(f"• {line}" for line in values) or "Sem dados.")
-        self.content.setAccessibleDescription(self.content.text())
-
-    def set_expanded(self, expanded: bool) -> None:
-        selected = bool(expanded)
-        self.toggle.blockSignals(True)
-        self.toggle.setChecked(selected)
-        self.toggle.blockSignals(False)
-        self.toggle.setText(f"{'▾' if selected else '▸'}  {self._icon} {self._title}")
-        self.toggle.setToolTip(
-            f"{'Recolher' if selected else 'Ver'} {self._title.casefold()}"
-        )
-        self.content.setVisible(selected)
-        self.updateGeometry()
-
-
-class AssistantPage(BasePage):
-    def __init__(self, app: "LiquidFinanceApp"):
-        super().__init__(
-            app,
-            "Assistente",
-            "Análise local dos teus dados, sem enviar informação para fora",
-        )
-        top = QHBoxLayout()
-        top.setContentsMargins(0, 0, 0, 0)
-        top.setSpacing(8)
-        self.generate_btn = QPushButton("Gerar análise")
-        self.generate_btn.setObjectName("CardAction")
-        self.explanation_btn = QPushButton("Ver explicação completa")
-        self.explanation_btn.setObjectName("Secondary")
-        self.explanation_btn.setCheckable(True)
-        top.addStretch()
-        top.addWidget(self.explanation_btn)
-        top.addWidget(self.generate_btn)
-
-        summary_card = GlassCard("Resumo do mês", strong=True)
-        self.summary_card = summary_card
-        self.summary_status = QLabel()
-        self.summary_status.setObjectName("MetricStatus")
-        self.summary_status.setWordWrap(True)
-        summary_card.v.addWidget(self.summary_status)
-
-        metrics = QGridLayout()
-        metrics.setContentsMargins(0, 2, 0, 2)
-        metrics.setSpacing(8)
-        self.income_value = self._add_summary_metric(metrics, 0, "💶", "Receitas")
-        self.expenses_value = self._add_summary_metric(metrics, 1, "🧾", "Despesas")
-        self.savings_value = self._add_summary_metric(metrics, 2, "🐷", "Poupança")
-        self.register_responsive_grid(metrics, max_columns=3, min_column_width=180)
-        summary_card.v.addLayout(metrics)
-
-        sections = QGridLayout()
-        sections.setContentsMargins(0, 0, 0, 0)
-        sections.setSpacing(8)
-        self.categories_section = ExpandableAnalysisSection(
-            "Categorias com maior peso", "📊"
-        )
-        self.alerts_section = ExpandableAnalysisSection("Alertas", "🚦", expanded=True)
-        self.suggestions_section = ExpandableAnalysisSection("Próximos passos", "✨")
-        for column, section in enumerate(
-            (
-                self.categories_section,
-                self.alerts_section,
-                self.suggestions_section,
-            )
-        ):
-            sections.addWidget(section, 0, column, Qt.AlignTop)
-        self.register_responsive_grid(sections, max_columns=3, min_column_width=250)
-
-        # This is a temporary disclosure panel, not a separately customisable
-        # dashboard card.  Keep the GlassCard title empty so BasePage does not
-        # override its visibility when applying card preferences.
-        details_card = GlassCard()
-        self.details_card = details_card
-        details_title = QLabel("Explicação completa")
-        details_title.setObjectName("SectionTitle")
-        details_card.v.addWidget(details_title)
-        self.text = QTextEdit()
-        self.text.setReadOnly(True)
-        self.text.setMinimumHeight(180)
-        self.text.setMaximumHeight(340)
-        self.text.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
-        details_card.v.addWidget(self.text)
-        details_card.setVisible(False)
-
-        self.add_page_actions(top)
-        self.body.addWidget(summary_card)
-        self.body.addLayout(sections)
-        self.body.addWidget(details_card)
-        self.generate_btn.clicked.connect(self.refresh)
-        self.explanation_btn.toggled.connect(self._show_full_explanation)
-        self.refresh()
-
-    @staticmethod
-    def _add_summary_metric(
-        layout: QGridLayout, column: int, icon: str, title: str
-    ) -> QLabel:
-        host = QWidget()
-        host.setProperty("assistantSummaryMetric", True)
-        metric_layout = QVBoxLayout(host)
-        metric_layout.setContentsMargins(10, 7, 10, 7)
-        metric_layout.setSpacing(2)
-        title_label = QLabel(f"{icon}  {title}")
-        title_label.setObjectName("MetricTitle")
-        value_label = QLabel("—")
-        value_label.setObjectName("MetricValue")
-        value_label.setMinimumWidth(0)
-        value_label.setTextInteractionFlags(Qt.TextSelectableByMouse)
-        metric_layout.addWidget(title_label)
-        metric_layout.addWidget(value_label)
-        layout.addWidget(host, 0, column)
-        return value_label
-
-    def _show_full_explanation(self, visible: bool) -> None:
-        selected = bool(visible)
-        self.details_card.setVisible(selected)
-        self.explanation_btn.setText(
-            "Ocultar explicação completa" if selected else "Ver explicação completa"
-        )
-        self.explanation_btn.setToolTip(
-            "Recolher o texto detalhado"
-            if selected
-            else "Abrir a explicação detalhada sem aumentar permanentemente a página"
-        )
-        self.details_card.updateGeometry()
-
-    def refresh(self):
-        today = date.today()
-        start = today.replace(day=1).isoformat()
-        end = today.isoformat()
-        totals = self.analytics_service.totals_for_period(start, end)
-        income = totals["income"]
-        expenses = totals["expenses"]
-        savings = totals["savings"]
-        rate = (savings / income * 100) if income else 0
-        cats = self.analytics_service.category_totals(start, end, 5)
-        subs = self.payments_service.active_subscription_monthly_total()
-        privacy = self.app.theme.privacy
-        self.income_value.setText(eur(income, privacy))
-        self.expenses_value.setText(eur(expenses, privacy))
-        self.savings_value.setText(f"{eur(savings, privacy)} · {percent(rate)}")
-        started = bool(income or expenses)
-        if not started:
-            self.summary_status.setText("Ainda não há movimentos este mês.")
-        elif not income:
-            self.summary_status.setText(
-                "Regista o que recebeste para veres quanto guardas."
-            )
-        elif rate >= 20:
-            self.summary_status.setText(
-                f"🟢 Ritmo saudável: estás a guardar {percent(rate)} das receitas deste mês."
-            )
-        elif rate >= 10:
-            self.summary_status.setText(
-                f"🟡 Poupança positiva: {percent(rate)} das receitas ficou disponível."
-            )
-        else:
-            self.summary_status.setText(
-                f"🔴 Margem curta: a taxa de poupança está em {percent(rate)}."
-            )
-
-        category_lines: list[str] = []
-        if cats:
-            for name, total, _colour in cats:
-                category_lines.append(f"{name}: {eur(total, privacy)}")
-        self.categories_section.set_content(category_lines)
-
-        alert_lines: list[str] = []
-        if not income:
-            pass  # Nothing to compare the spending with yet.
-        elif rate < 10:
-            alert_lines.append(
-                "A taxa de poupança está baixa; revê gastos variáveis e subscrições."
-            )
-        else:
-            alert_lines.append(
-                "A taxa de poupança está positiva; mantém o controlo semanal."
-            )
-        if subs:
-            alert_lines.append(
-                f"As subscrições ativas representam cerca de {eur(subs, privacy)} por mês."
-            )
-        duplicates = self.repo.simple_duplicate_groups(limit=5)
-        if duplicates:
-            alert_lines.append(
-                f"Existem {len(duplicates)} grupos de possíveis duplicados a rever."
-            )
-        unc = self.repo.generic_category_count()
-        if unc:
-            alert_lines.append(f"Tens {int(unc)} movimentos em categorias genéricas.")
-        self.alerts_section.set_content(alert_lines)
-
-        suggestion_lines = [
-            "Fecha o mês no Histórico mensal para guardar um retrato financeiro.",
-            "Usa Movimentos → Dividir nas compras com várias categorias.",
-            "Anexa faturas aos movimentos importantes para manter o arquivo organizado.",
-        ]
-        self.suggestions_section.set_content(suggestion_lines)
-
-        txt = [
-            "ANÁLISE DO MÊS",
-            "",
-            f"Receitas: {eur(income, privacy)}",
-            f"Despesas: {eur(expenses, privacy)}",
-            f"Poupança: {eur(savings, privacy)} ({percent(rate)})",
-            "",
-            "CATEGORIAS COM MAIOR PESO",
-            *[f"• {line}" for line in category_lines],
-            "",
-            "ALERTAS",
-            *[f"• {line}" for line in alert_lines],
-            "",
-            "PRÓXIMOS PASSOS",
-            *[f"• {line}" for line in suggestion_lines],
-            "",
-            "Esta análise é calculada localmente com os movimentos do mês atual.",
-        ]
-        self.text.setPlainText("\n".join(txt))
-        self.summary_card.set_footer("Calculado neste PC, nada é enviado")

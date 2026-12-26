@@ -209,6 +209,7 @@ def build_decision_briefing(
     foreign_dividends: Iterable[Any] = (),
     current_balance: float | None = None,
     balance_known: bool = True,
+    set_aside: float = 0.0,
     start: str = "",
     end: str = "",
     period_label: str = "",
@@ -1086,7 +1087,7 @@ def build_decision_briefing(
     }
     if liquid_balance is not None and has_data and balance_known:
         allowance = spending_allowance(
-            liquid_balance,
+            liquid_balance - max(0.0, safe_float(set_aside)),
             cashflow.get("events") or [],
             budget_rows,
             reference_day,

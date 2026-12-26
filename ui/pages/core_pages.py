@@ -1210,7 +1210,7 @@ class DocumentsPage(BasePage):
         top.addWidget(self.search, 1)
         top.addWidget(self.refresh_btn)
         top.addWidget(self.open_folder)
-        self.storage_card = GlassCard("🗂️ Integridade do arquivo", strong=True)
+        self.storage_card = GlassCard("🗂️ Estado dos ficheiros", strong=True)
         self.storage_status = QLabel()
         self.storage_status.setWordWrap(True)
         self.storage_status.setObjectName("DocumentStorageStatus")
@@ -1285,8 +1285,17 @@ class DocumentsPage(BasePage):
         card.v.addLayout(archive_status)
 
         self.add_page_actions(top)
-        self.body.addWidget(self.storage_card)
+        self.empty_state = self.add_empty_state(
+            card,
+            self.table,
+            "🧾",
+            "Ainda não tens documentos",
+            "Junta uma fatura a um movimento e ela aparece aqui.",
+            "Ver movimentos",
+            lambda: self.app.goto("movimentos"),
+        )
         self.body.addWidget(card)
+        self.body.addWidget(self.storage_card)
         self.refresh_btn.clicked.connect(lambda: self.refresh())
         self.audit_storage_btn.clicked.connect(
             lambda: self._start_storage_audit(force=True)
@@ -1338,17 +1347,27 @@ class DocumentsPage(BasePage):
         accent = GREEN if healthy else ORANGE
         if healthy:
             text = (
-                f"✅ Arquivo consistente · {verified}/{total} assinatura(s) "
-                f"verificada(s) · {available}/{total} disponível(is) · "
-                f"{size} geridos pela aplicação."
+                f"✅ Tudo em ordem · {total} "
+                f"{'documento' if total == 1 else 'documentos'} · {size}"
             )
         else:
             text = (
-                f"⚠️ Revisão necessária · {available}/{total} disponíveis · "
-                f"{missing} referência(s) sem ficheiro · {orphans} sem movimento "
-                f"· {outside} caminho(s) fora do arquivo · {altered} alterado(s) "
-                f"· {unverified} por verificar."
+                f"⚠️ Há ficheiros a rever · {available} de {total} disponíveis"
+                + "".join(
+                    f" · {count} {words}"
+                    for count, words in (
+                        (missing, "em falta"),
+                        (orphans, "sem movimento"),
+                        (outside, "fora da pasta da app"),
+                        (altered, "alterados desde que os juntaste"),
+                        (unverified, "por verificar"),
+                    )
+                    if count
+                )
             )
+        self.storage_status.setToolTip(
+            f"{verified} de {total} confirmados como iguais ao original."
+        )
         self.storage_status.setText(text)
         self.storage_status.setAccessibleName(text)
         self.storage_status.setStyleSheet(
@@ -1429,6 +1448,9 @@ class DocumentsPage(BasePage):
                     )
                 self.table.setItem(row, col, item)
         loaded = len(rows)
+        nothing = not total and not self.search.text().strip()
+        self.show_empty_state(self.empty_state, self.table, nothing)
+        self.documents_table_status.setVisible(not nothing)
         remaining = max(0, total - loaded)
         self.documents_load_more_btn.setVisible(remaining > 0)
         if remaining > 0:

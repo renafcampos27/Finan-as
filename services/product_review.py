@@ -89,16 +89,12 @@ class ProductReviewService:
         count = "•••" if privacy else str(context["recorded"])
         future = "•••" if privacy else str(context["future_records"])
         return (
-            f"Âmbito e origem\n{labels[context['calendar_state']]} · {table_date(start)} a {table_date(end)} · "
-            f"consulta em {table_date(context['as_of'])}.\n"
-            "A data financeira é a data de pagamento; na ausência, a data do movimento.\n"
-            "Receitas: movimentos externos positivos, incluindo reembolsos recebidos. "
-            "Despesas: valor absoluto dos movimentos externos negativos. "
-            "Poupança = receitas − despesas. Transferências internas ficam excluídas.\n"
-            f"Registos válidos no período: {count}; com data posterior à consulta: {future}. "
-            "Os totais incluem os registos já existentes no período selecionado, sem projeção.\n"
-            "Um calendário encerrado não prova histórico completo. Comparações com períodos "
-            "em curso podem ter coberturas diferentes; não extrapolam um ano completo."
+            f"{labels[context['calendar_state']]} · {table_date(start)} a {table_date(end)} · "
+            f"feito em {table_date(context['as_of'])}.\n"
+            f"Conta {count} movimentos pela data de pagamento"
+            + (f", {future} com data futura" if privacy or context["future_records"] else "")
+            + ". Transferências entre contas tuas ficam de fora. "
+            "Só entra o que está registado, sem projeção."
         )
 
     def quality_checklist(

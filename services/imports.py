@@ -23,6 +23,7 @@ from utils.import_dates import (
     parse_import_date,
     portuguese_import_date_format,
 )
+from services.spreadsheet_statement import is_spreadsheet, spreadsheet_as_csv
 from services.bank_parsers import OFXParser, QIFParser
 from services.category_taxonomy import canonical_category
 from services.account_identity import account_identity_key, clean_account_name
@@ -349,6 +350,9 @@ class ImportService:
             raw = stream.read(MAX_CSV_BYTES + 1)
         if len(raw) > MAX_CSV_BYTES:
             raise ValueError(f"O {label} excede o limite seguro de 64 MB.")
+        if is_spreadsheet(raw):
+            # The rest of the import sees the same table a CSV would give.
+            return spreadsheet_as_csv(raw), "utf-8-sig", hashlib.sha256(raw).hexdigest()
         if b"\x00" in raw:
             raise ValueError(
                 f"O {label} contém bytes nulos e não é um ficheiro de texto válido."
@@ -363,7 +367,7 @@ class ImportService:
 
     @classmethod
     def read_file(cls, path: Path) -> CsvImportData:
-        """Read CSV, OFX, QFX or QIF statement and return normalized tabular preview data."""
+        """Read Excel, CSV, OFX, QFX or QIF statement and return normalized tabular preview data."""
         path = Path(path)
         text, encoding, fingerprint = cls._read_statement(path, "ficheiro")
         suffix = path.suffix.casefold()

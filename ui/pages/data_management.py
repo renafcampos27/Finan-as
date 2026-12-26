@@ -19,6 +19,7 @@ from PySide6.QtWidgets import (
 )
 
 from ui.components.cards import GlassCard, MetricCard
+from ui.components.linked_tabs import LinkedTabs
 from ui.core.page import BasePage
 from ui.core.smart_table import SmartTableWidgetItem as QTableWidgetItem
 from utils.app_logging import log_exception
@@ -49,7 +50,7 @@ class DataManagementPage(BasePage):
     def __init__(self, app: "LiquidFinanceApp") -> None:
         super().__init__(
             app,
-            "Gestão dos dados",
+            "Definições",
             "Funde contas ou categorias duplicadas sem apagar movimentos nem documentos.",
         )
         self._rows_by_id: dict[str, dict[str, Any]] = {}
@@ -186,6 +187,7 @@ class DataManagementPage(BasePage):
             min_column_width=180,
         )
 
+        self.body.addWidget(LinkedTabs(self, "settings", "gestao_dados"))
         self.body.addWidget(self.summary_card)
         self.body.addWidget(self.maintenance_card)
         self.body.addWidget(self.merge_card)

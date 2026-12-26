@@ -145,6 +145,14 @@ def memory_secret_store():
 
 
 @pytest.fixture(autouse=True)
+def _same_theme_on_every_computer(monkeypatch):
+    """The theme chosen in Windows must not decide what a test sees."""
+    from ui.core import system_theme
+
+    monkeypatch.setattr(system_theme, "system_prefers_dark", lambda: None)
+
+
+@pytest.fixture(autouse=True)
 def _cleanup_qt_state(request):
     from PySide6.QtCore import QCoreApplication, QEvent
     from PySide6.QtWidgets import QApplication

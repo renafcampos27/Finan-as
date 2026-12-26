@@ -209,10 +209,23 @@ class BasePage(QWidget):
         self,
         setting: str,
         sections: list[tuple[str, str, tuple[QWidget, ...]]],
+        *,
+        family: str = "",
     ) -> SectionBar:
-        """Split the page into tabs and remember the one last used."""
+        """Split the page into tabs and remember the one last used.
+
+        With a ``family`` the tabs of its other pages appear in the same bar.
+        """
+        if family:
+            from ui.components.linked_tabs import FAMILIES
+
+            own = {key: widgets for key, _label, widgets in sections}
+            sections = [
+                (key, label, own.get(key, ())) for key, label, _route in FAMILIES[family]
+            ]
         self._section_setting = setting
         self._section_widgets = {key: widgets for key, _label, widgets in sections}
+        self._section_family = family
         self.section_bar = SectionBar(
             ((key, label) for key, label, _widgets in sections), self
         )
@@ -222,6 +235,14 @@ class BasePage(QWidget):
 
     def show_section(self, key: str, *, persist: bool = True) -> None:
         """Show one section; ``"all"`` shows every one."""
+        family = getattr(self, "_section_family", "")
+        if family and not self._section_widgets.get(key, True):
+            from ui.components.linked_tabs import open_linked_tab
+
+            # A tab that lives in another page of the family.
+            self.section_bar.set_active(self._active_section)
+            open_linked_tab(self, family, key)
+            return
         if key == "all":
             self._active_section = key
         else:
@@ -711,7 +732,8 @@ class BasePage(QWidget):
     def configure_workspace_navigation(self, workspace, active_key: str) -> None:
         """Show a compact page switcher when this page belongs to a workspace."""
 
-        if workspace is None:
+        # A single visible tab is not a choice.
+        if workspace is None or sum(not item.inside for item in workspace.items) < 2:
             self.workspace_host.setVisible(False)
             return
         from ui.components.workspace import WorkspaceSwitcher

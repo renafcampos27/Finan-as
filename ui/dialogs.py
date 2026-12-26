@@ -86,6 +86,7 @@ from utils.helpers import (
     APP_TITLE,
     eur,
     format_eur_number,
+    month_label,
     parse_dot_decimal,
     parse_eur_input,
     parse_flexible_date,
@@ -1077,11 +1078,17 @@ class MonthlyGoalDialog(LiquidSheetDialog):
         form.setSpacing(12)
         self.name = QLineEdit()
         self.name.setPlaceholderText(
-            "Ex.: poupar 500 €, gastar menos em restaurantes..."
+            "Ex.: poupar 500 €"
         )
         self.goal_type = QComboBox()
         self.goal_type.addItems(
-            ["Poupar pelo menos", "Investir pelo menos", "Gastar no máximo"]
+            ["Poupar pelo menos", "Investir pelo menos"]
+            # Spending limits live in the budgets; the ones made here stay editable.
+            + (
+                ["Gastar no máximo"]
+                if row is not None and row_get(row, "goal_type") == "Gastar no máximo"
+                else []
+            )
         )
         self.category = QComboBox()
         self.category.setEditable(True)
@@ -1099,10 +1106,13 @@ class MonthlyGoalDialog(LiquidSheetDialog):
             self.category.setCurrentText(str(row_get(row, "category", "") or ""))
             self.target.setValue(safe_float(row_get(row, "target_value", 0)))
             self.notes.setPlainText(str(row_get(row, "notes", "") or ""))
-        form.addRow("Mês", QLabel(ym))
+        form.addRow("Mês", QLabel(month_label(ym)))
         form.addRow("Nome", self.name)
         form.addRow("Tipo", self.goal_type)
-        form.addRow("Categoria", self.category)
+        if self.goal_type.findText("Gastar no máximo") >= 0:
+            form.addRow("Categoria", self.category)
+        else:
+            self.category.hide()
         form.addRow("Meta", self.target)
         form.addRow("Notas", self.notes)
         buttons = QDialogButtonBox(QDialogButtonBox.Save | QDialogButtonBox.Cancel)

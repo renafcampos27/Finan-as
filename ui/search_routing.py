@@ -25,7 +25,7 @@ WORD: Final[int] = 1
 
 # Palavras que os utilizadores escrevem e que não aparecem nos rótulos.
 SYNONYMS: Final[Mapping[str, tuple[str, ...]]] = {
-    "dashboard": ("inicio", "resumo", "visao geral", "home"),
+    "dashboard": ("dashboard", "inicio", "resumo", "visao geral", "home"),
     "panorama": ("panorama financeiro", "resumo do mes", "mes atual"),
     "centro": ("centro financeiro", "alertas", "previsao"),
     "contas": ("bancos", "saldo", "saldos", "conta bancaria"),
@@ -54,15 +54,14 @@ SYNONYMS: Final[Mapping[str, tuple[str, ...]]] = {
     "historico": ("historico mensal",),
     "relatorios_pdf": ("pdf", "exportar", "exportacao"),
     "saude": ("saude financeira", "indicadores"),
-    "score": ("score financeiro",),
+    "score": ("score financeiro", "nota financeira"),
     "risco": ("resiliencia", "stress"),
     "simulacoes": ("habitos", "casino", "apostas"),
     "simulador": ("simulador de decisoes", "decisoes"),
     "juros": ("juros compostos", "interesse composto"),
-    "assistente": ("assistente local",),
     "ia": ("gemini", "chat", "inteligencia artificial"),
     "definicoes": ("settings", "configuracao", "preferencias"),
-    "gestao_dados": ("backup", "seguranca dos dados"),
+    "gestao_dados": ("gestao dos dados", "manutencao", "backup", "seguranca dos dados"),
 }
 
 

@@ -7,6 +7,7 @@ from PySide6.QtWidgets import QApplication, QMessageBox
 
 from main import LiquidFinanceApp
 from ui.named_views import comparison_dates, palette_views
+from utils.helpers import start_end_for_period
 
 
 def test_comparison_calendar_boundaries():
@@ -55,7 +56,7 @@ def test_views_recompute_in_existing_pages(empty_profile, monkeypatch):
         mov = win.pages["movimentos"]
         assert [row["id"] for row in mov.rows()] == [first]
         assert mov.start.date().toPython() == today.replace(day=1)
-        assert mov.end.date().toPython() == today
+        assert mov.end.date().toPython().isoformat() == start_end_for_period("Mês atual")[1]
         repo.save_filter(name, {**state, "search": "Meal"})
         activate(name)
         assert [row["description"] for row in mov.rows()] == ["Meal"]

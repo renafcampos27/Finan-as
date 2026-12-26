@@ -27,6 +27,7 @@ from ui.chart_detail_support import (
 )
 from ui.core import BasePage, clear_layout_recursive, prepare_date_edit
 from ui.core.smart_table import SmartTableWidgetItem as QTableWidgetItem
+from utils.category_style import category_color
 from utils.output_security import csv_decimal_row, privacy_export_row
 from utils.app_logging import log_exception
 from utils.helpers import (
@@ -252,10 +253,17 @@ class DynamicAnalysisPage(BasePage):
         for i, m in enumerate(metrics):
             self.summary.addWidget(MetricCard(*m), 0, i)
         self.reflow_responsive_grid(self.summary)
+        by_category = self.group.currentText() == "Categoria"
         colors = [GREEN, BLUE, PURPLE, ORANGE, PINK, TEAL, YELLOW]
         self.chart.set_items(
             [
-                (r["label"], safe_float(r["total"]), colors[i % len(colors)])
+                (
+                    r["label"],
+                    safe_float(r["total"]),
+                    category_color(r["label"])
+                    if by_category
+                    else colors[i % len(colors)],
+                )
                 for i, r in enumerate(rows[:10])
             ],
             signed=kind == "Saldo",

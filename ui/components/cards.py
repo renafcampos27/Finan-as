@@ -2259,7 +2259,8 @@ class EmptyStateWidget(QFrame):
         layout = QVBoxLayout(self)
         layout.setContentsMargins(24, 24, 24, 24)
         layout.setSpacing(8)
-        layout.setAlignment(Qt.AlignCenter)
+        # Labels take the whole width: centring the layout itself would fix their
+        # height before the text wraps, and cut the last line with large text.
 
         self.icon_label = QLabel(str(icon or ""))
         self.icon_label.setAlignment(Qt.AlignCenter)

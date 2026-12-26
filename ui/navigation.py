@@ -41,7 +41,7 @@ MOVEMENTS_WORKSPACE = WorkspaceSpec(
     items=(
         NavigationItem("movimentos", "🔄  Extrato", "Extrato"),
         NavigationItem("importacao", "📥  Importar", "Importar"),
-        NavigationItem("divisao", "🧮  Dividir", "Dividir"),
+        NavigationItem("divisao", "🧮  Dividir uma despesa", "Dividir", inside="movimentos"),
         NavigationItem("documentos", "🧾  Documentos", "Documentos"),
     ),
 )
@@ -74,8 +74,8 @@ BUDGETS_WORKSPACE = WorkspaceSpec(
     items=(
         NavigationItem("orcamentos", "🎯  Orçamentos", "Orçamentos"),
         NavigationItem("objetivos", "🏆  Objetivos", "Objetivos"),
-        NavigationItem("metas_mensais", "📆  Metas mensais", "Metas"),
-        NavigationItem("planeador", "🛒  Compras planeadas", "Compras"),
+        NavigationItem("metas_mensais", "🏁  Metas do mês", "Metas", inside="orcamentos"),
+        NavigationItem("planeador", "🛒  Compras planeadas", "Compras", inside="objetivos"),
     ),
 )
 
@@ -99,7 +99,7 @@ HEALTH_WORKSPACE = WorkspaceSpec(
     primary_key="saude",
     items=(
         NavigationItem("saude", "💚  Visão geral", "Visão"),
-        NavigationItem("score", "🩺  Score financeiro", "Score"),
+        NavigationItem("score", "🩺  Nota financeira", "Nota"),
         NavigationItem("risco", "🛡️  Risco e resiliência", "Risco"),
     ),
 )
@@ -115,15 +115,20 @@ SIMULATIONS_WORKSPACE = WorkspaceSpec(
     ),
 )
 
-ASSISTANT_WORKSPACE = WorkspaceSpec(
-    key="assistant_ai",
-    title="💡 Assistente e IA",
-    primary_key="assistente",
+SETTINGS_WORKSPACE = WorkspaceSpec(
+    key="settings",
+    title="⚙ Definições",
+    primary_key="definicoes",
     items=(
-        NavigationItem("assistente", "💡  Assistente local", "Local"),
-        NavigationItem("ia", "✨  Conversar com a IA", "IA"),
+        NavigationItem("definicoes", "⚙  Definições", "Definições"),
+        NavigationItem(
+            "gestao_dados", "🧬  Manutenção dos dados", "Dados", inside="definicoes"
+        ),
     ),
 )
+
+#: Pages that were joined to another: old shortcuts and favourites still work.
+ROUTE_ALIASES = {"assistente": "ia"}
 
 WORKSPACES = (
     MOVEMENTS_WORKSPACE,
@@ -133,7 +138,7 @@ WORKSPACES = (
     ANALYSIS_WORKSPACE,
     HEALTH_WORKSPACE,
     SIMULATIONS_WORKSPACE,
-    ASSISTANT_WORKSPACE,
+    SETTINGS_WORKSPACE,
 )
 
 _WORKSPACE_BY_PAGE = {
@@ -147,7 +152,7 @@ NAVIGATION_GROUPS = (
     NavigationGroup(
         "Dia a dia",
         (
-            NavigationItem("dashboard", "🏠  Dashboard", "Dashboard"),
+            NavigationItem("dashboard", "🏠  Início", "Início"),
             NavigationItem("movimentos", "🔄  Movimentos", "Movimentos"),
             NavigationItem("contas", "🏦  Contas e categorias", "Contas"),
             NavigationItem("pagamentos", "📅  A pagar e receber", "A pagar"),
@@ -161,13 +166,12 @@ NAVIGATION_GROUPS = (
             NavigationItem("analises", "📊  Análises", "Análises"),
             NavigationItem("saude", "💚  Saúde financeira", "Saúde"),
             NavigationItem("simulacoes", "🧪  Simulações", "Simulações"),
-            NavigationItem("assistente", "💡  Assistente e IA", "Assistente"),
+            NavigationItem("ia", "💡  Assistente", "Assistente"),
         ),
     ),
     NavigationGroup(
         "Sistema",
         (
-            NavigationItem("gestao_dados", "🧬  Gestão dos dados", "Dados"),
             NavigationItem("definicoes", "⚙  Definições", "Definições"),
         ),
     ),

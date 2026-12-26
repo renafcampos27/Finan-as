@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from datetime import date
+from datetime import date, timedelta
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -28,7 +28,7 @@ from ui.components import (
 )
 from services.month_story import StoryFact, month_story, story_window
 from ui.components.month_story import MonthStoryCard
-from ui.components.month_tabs import open_month_tab, show_month_in
+from ui.components.month_tabs import ahead_note, show_month_in
 from ui.components.charts import SankeyChart
 from ui.chart_detail_support import (
     movement_detail_payload,
@@ -150,10 +150,9 @@ class PanoramaPage(BasePage):
                             self.sankey_card,
                         ),
                     ),
-                    ("revisao", "✅ Revisão", ()),
-                    ("historico", "📝 Notas e fecho", ()),
                     ("year", "📈 Ao longo do ano", (self.evo_card, self.comp_card)),
                 ],
+                family="month",
             )
         )
         self.body.addLayout(self.metrics)
@@ -358,13 +357,6 @@ class PanoramaPage(BasePage):
             and self.card_should_show(self.story_card)
         )
 
-    def show_section(self, key: str, *, persist: bool = True) -> None:
-        if key not in ("revisao", "historico"):
-            super().show_section(key, persist=persist)
-            return
-        self.section_bar.set_active(self._active_section)
-        open_month_tab(self, key)
-
     def shown_month(self) -> str:
         return self.selected_period()[2]
 
@@ -447,6 +439,12 @@ class PanoramaPage(BasePage):
         income = totals["income"]
         expenses = totals["expenses"]
         savings = totals["savings"]
+        tomorrow = iso(date.today() + timedelta(days=1))
+        ahead = (
+            self.repo.totals_for_payment_period(tomorrow, e)
+            if s < tomorrow <= e
+            else {"income": 0.0, "expenses": 0.0}
+        )
         # BUG-PAN-01: without income but with expenses, the month is in
         # deficit; showing 0% would hide it. Meta 0 configured is distinct
         # from no meta at all.
@@ -463,7 +461,7 @@ class PanoramaPage(BasePage):
             (
                 "Receitas",
                 eur(income, self.app.theme.privacy),
-                "",
+                ahead_note(ahead["income"], self.app.theme.privacy),
                 GREEN,
                 "↓",
                 "Pela data de pagamento",
@@ -471,7 +469,7 @@ class PanoramaPage(BasePage):
             (
                 "Despesas",
                 eur(expenses, self.app.theme.privacy),
-                "",
+                ahead_note(ahead["expenses"], self.app.theme.privacy),
                 RED,
                 "↑",
                 "Pela data de pagamento",
@@ -569,7 +567,7 @@ class PanoramaPage(BasePage):
         lines = []
         if graded:
             lines.append(
-                f"{score_data.get('marker', '')} Score: <b>{score}/100 · "
+                f"{score_data.get('marker', '')} Nota: <b>{score}/100 · "
                 f"{score_data.get('grade', '—')} · {score_data.get('status', '')}</b> · "
                 f"Confiança: <b>{score_confidence}% "
                 f"({score_data.get('confidence_label', '')})</b> · "

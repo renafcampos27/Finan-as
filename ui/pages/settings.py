@@ -50,6 +50,7 @@ from services.startup_security import StartupSecurityService
 from ui.app_updates import AppUpdateController
 from ui.components import GlassCard
 from ui.core import BasePage, FlowLayout, apply_message_box_theme
+from ui.core.system_theme import SETTING_DARK, SETTING_FOLLOW, follows_system
 from ui.workers import AsyncTask
 from utils.app_logging import log_exception
 from utils.config import version_protection_dir
@@ -124,17 +125,20 @@ class SettingsPage(BasePage):
 
         prefs = GlassCard("Preferências", strong=True)
         prefs.v.setSpacing(6)
-        self.dark = QCheckBox("Tema escuro Liquid Glass")
+        self.follow_system = QCheckBox("Usar o tema claro ou escuro do Windows")
+        self.follow_system.setChecked(follows_system(self.repo))
+        self.dark = QCheckBox("Tema escuro")
         self.dark.setChecked(self.app.theme.dark)
         self.privacy = QCheckBox("Modo privacidade: esconder valores")
         self.privacy.setChecked(self.app.theme.privacy)
-        self.notices = QCheckBox("Avisar no Windows na véspera e no dia de pagar ou receber")
+        self.notices = QCheckBox("Avisar antes de pagar ou receber, e quando um limite estiver perto")
         self.notices.setToolTip("Funciona com a app aberta, mesmo minimizada.")
         notices = getattr(self.app, "desktop_notices", None)
         self.notices.setChecked(notices.enabled() if notices is not None else True)
         self.notices.setEnabled(notices is not None)
         if notices is not None:
             self.notices.toggled.connect(notices.set_enabled)
+        prefs.v.addWidget(self.follow_system)
         prefs.v.addWidget(self.dark)
         prefs.v.addWidget(self.privacy)
         prefs.v.addWidget(self.notices)
@@ -517,6 +521,7 @@ class SettingsPage(BasePage):
                     ("ai", "✨ IA", (ai_card,)),
                     ("data", "🗂️ Dados", (maintenance_card, paths)),
                 ],
+                family="settings",
             )
         )
         for card in general:
@@ -528,7 +533,10 @@ class SettingsPage(BasePage):
         self.body.addStretch(1)
 
         self.dark.toggled.connect(
-            lambda on: self._save_appearance("liquid_dark", "1" if on else "0")
+            lambda on: self._choose_theme("1" if on else "0")
+        )
+        self.follow_system.toggled.connect(
+            lambda on: self._save_appearance(SETTING_FOLLOW, "1" if on else "0")
         )
         self.privacy.toggled.connect(
             lambda on: self._save_appearance("liquid_privacy", "1" if on else "0")
@@ -983,9 +991,14 @@ class SettingsPage(BasePage):
         self.app.repo.set_setting(key, value)
         self.app.apply_theme()
 
+    def _choose_theme(self, dark: str) -> None:
+        self.app.repo.set_setting(SETTING_FOLLOW, "0")
+        self._save_appearance(SETTING_DARK, dark)
+
     def sync_appearance_controls(self) -> None:
         """Show the theme in use, which the top bar can also change."""
         for control, checked in (
+            (self.follow_system, follows_system(self.app.repo)),
             (self.dark, self.app.theme.dark),
             (self.privacy, self.app.theme.privacy),
         ):

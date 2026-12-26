@@ -108,7 +108,7 @@ class ChatView(EdgePropagatingScrollArea):
         else:
             line.addWidget(bubble, 9)
             line.addStretch(1)
-        self.column.addWidget(row)
+        self.column.insertWidget(self.column.count() - 1, row)
         self.bubbles.append(bubble)
         while len(self.bubbles) > MAX_BUBBLES:
             old = self.bubbles.pop(0).parentWidget()

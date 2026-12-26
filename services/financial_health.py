@@ -312,7 +312,7 @@ class FinancialHealthService:
         if total_budget <= 0:
             res = (
                 42.0,
-                "Ainda não existem limites por categoria; o score mantém uma leitura neutra.",
+                "Ainda não existem limites por categoria; a nota mantém uma leitura neutra.",
                 {
                     "total_budget": 0.0,
                     "budget_coverage_pct": 0.0,
@@ -889,7 +889,7 @@ class FinancialHealthService:
             )
         current["actions"] = actions
         current["method_label"] = (
-            "Score explicável de 0–100: liquidez 20, poupança 20, orçamento 15, "
+            "Nota explicável de 0–100: liquidez 20, poupança 20, orçamento 15, "
             "endividamento 15, custos fixos 10, diversificação 10 e qualidade dos dados 10."
         )
         return current
@@ -1294,7 +1294,7 @@ class FinancialHealthService:
         availability_note = (
             ""
             if score_available
-            else " O score e os indicadores simulados ficam ocultos até existirem pelo menos três meses completos."
+            else " A nota e os indicadores simulados ficam ocultos até existirem pelo menos três meses completos."
         )
         return {
             "as_of": reference.isoformat(),

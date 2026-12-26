@@ -35,7 +35,8 @@ from ui.core.theme import apply_menu_theme
 from ui.core.widgets import EuroSpinBox, LiquidSheetDialog, prepare_date_edit
 from utils.app_logging import log_exception
 from utils.category_style import ICONS, PALETTE, category_color, category_icon
-from utils.helpers import APP_TITLE, GREEN, eur, safe_float, table_date
+from utils.account_kinds import DEFAULT_KIND, KINDS
+from utils.helpers import APP_TITLE, BLUE, GREEN, RED, eur, safe_float, table_date
 
 if TYPE_CHECKING:
     from main import LiquidFinanceApp
@@ -44,7 +45,13 @@ if TYPE_CHECKING:
 class AccountDialog(LiquidSheetDialog):
     """Name an account and say what it holds today."""
 
-    def __init__(self, parent: QWidget, row: Any | None = None, balance: float = 0.0):
+    def __init__(
+        self,
+        parent: QWidget,
+        row: Any | None = None,
+        balance: float = 0.0,
+        kind: str = DEFAULT_KIND,
+    ):
         super().__init__(parent)
         self.setWindowTitle("Editar conta" if row is not None else "Nova conta")
         self.setMinimumWidth(440)
@@ -56,21 +63,49 @@ class AccountDialog(LiquidSheetDialog):
         self.balance = EuroSpinBox()
         self.balance.setRange(-100_000_000, 100_000_000)
         self.balance.setSuffix(" €")
-        self.balance.setValue(balance)
+        self.kind = QComboBox()
+        for option in KINDS.values():
+            self.kind.addItem(f"{option.icon}  {option.label}", option.key)
+        self.kind.setCurrentIndex(max(0, self.kind.findData(kind)))
+        self._owed = kind == "credit"
+        # A card is asked for by what is owed on it, as its statement shows it.
+        self.balance.setValue(-balance if self._owed else balance)
         self.day = QDateEdit()
         prepare_date_edit(self.day)
         self.day.setDate(QDate.currentDate())
         self.day.setMaximumDate(QDate.currentDate())
         self.day.setToolTip("A app soma a este saldo os movimentos feitos depois deste dia.")
         form.addRow("Nome", self.name)
-        form.addRow("Saldo", self.balance)
+        form.addRow("Tipo", self.kind)
+        self.balance_label = QLabel()
+        form.addRow(self.balance_label, self.balance)
         form.addRow("No fim do dia", self.day)
+        self.kind.currentIndexChanged.connect(self._kind_changed)
+        self._name_balance()
         buttons = QDialogButtonBox(QDialogButtonBox.Save | QDialogButtonBox.Cancel)
         buttons.button(QDialogButtonBox.Save).setText("Guardar")
         buttons.button(QDialogButtonBox.Cancel).setText("Cancelar")
         buttons.accepted.connect(self.accept)
         buttons.rejected.connect(self.reject)
         self.set_action_buttons(buttons)
+
+    def _kind_changed(self) -> None:
+        owed = self.kind_key() == "credit"
+        if owed != self._owed:
+            self._owed = owed
+            self.balance.setValue(-self.balance.value())
+        self._name_balance()
+
+    def _name_balance(self) -> None:
+        self.balance_label.setText("Quanto deves" if self._owed else "Saldo")
+        self.balance.setAccessibleName(self.balance_label.text())
+
+    def kind_key(self) -> str:
+        return str(self.kind.currentData())
+
+    def balance_value(self) -> float:
+        value = self.balance.value()
+        return -value if self._owed and value else value
 
     def day_text(self) -> str:
         return self.day.date().toString("yyyy-MM-dd")
@@ -283,7 +318,7 @@ class AccountsPage(_CatalogPage):
         self.add_page_actions(top)
         self.summary = QGridLayout()
         self.summary.setSpacing(14)
-        self.register_responsive_grid(self.summary, max_columns=3, min_column_width=190)
+        self.register_responsive_grid(self.summary, max_columns=4, min_column_width=190)
         self.body.addLayout(self.summary)
         self.cards = QGridLayout()
         self.cards.setSpacing(14)
@@ -304,17 +339,34 @@ class AccountsPage(_CatalogPage):
         missing = [
             row["name"] for row in accounts if not balances[row["name"]]["balance_known"]
         ]
-        self.summary.addWidget(
-            MetricCard(
-                "Tudo junto",
-                eur(sum(safe_float(row["balance"]) for row in balances.values()), privacy),
-                "",
-                GREEN,
-                "🏦",
-            ),
-            0,
-            0,
-        )
+        kinds = {row["name"]: self.repo.account_kind(row["name"]) for row in accounts}
+
+        def total(*wanted: str) -> float:
+            return sum(
+                safe_float(balances[name]["balance"])
+                for name, kind in kinds.items()
+                if kind in wanted
+            )
+
+        metrics = [("Tudo junto", eur(total(*KINDS), privacy), "", GREEN, "🏦")]
+        if "savings" in kinds.values():
+            metrics += [
+                (
+                    "Para o dia a dia",
+                    eur(total("current", "cash", "credit"), privacy),
+                    "",
+                    BLUE,
+                    "👛",
+                ),
+                ("Em poupança", eur(total("savings"), privacy), "", GREEN, "🐷"),
+            ]
+        if "credit" in kinds.values():
+            debt = max(0.0, -total("credit"))
+            metrics.append(
+                ("Em dívida nos cartões", eur(debt, privacy), "", RED if debt else GREEN, "💳")
+            )
+        for index, metric in enumerate(metrics):
+            self.summary.addWidget(MetricCard(*metric), 0, index)
         self.transfer_btn.setVisible(len(accounts) > 1)
         last = {
             row["account"]: row["day"]
@@ -341,10 +393,11 @@ class AccountsPage(_CatalogPage):
     def _account_card(self, row: Any, balance: float, known: bool, last_day: str) -> GlassCard:
         name = str(row["name"])
         card = GlassCard(parent=self)
+        kind = KINDS[self.repo.account_kind(name)]
         head = QHBoxLayout()
-        title = ElidedLabel(f"🏦  {name}")
+        title = ElidedLabel(f"{kind.icon}  {name}")
         title.setObjectName("SectionTitle")
-        title.setToolTip(name)
+        title.setToolTip(f"{name} · {kind.label}")
         menu = QPushButton("⋯")
         menu.setObjectName("Secondary")
         menu.setFixedSize(34, 30)
@@ -355,7 +408,7 @@ class AccountsPage(_CatalogPage):
                 menu,
                 [
                     ("Ver movimentos", lambda: self._movements(name)),
-                    ("Editar nome e saldo…", lambda: self.edit_account(row, balance)),
+                    ("Editar…", lambda: self.edit_account(row, balance)),
                     ("Apagar…", lambda: self._remove(name, self._others(name))),
                 ],
             )
@@ -363,13 +416,16 @@ class AccountsPage(_CatalogPage):
         head.addWidget(title, 1)
         head.addWidget(menu)
         card.v.addLayout(head)
-        value = QLabel(eur(balance, self.app.theme.privacy))
+        owed = kind.key == "credit" and balance < 0
+        value = QLabel(eur(-balance if owed else balance, self.app.theme.privacy))
         value.setObjectName("TodayAmount")
+        value.setAccessibleName(f"{'Em dívida' if owed else 'Saldo'}: {value.text()}")
         if balance < 0 and known:
             value.setProperty("tone", "negative")
         card.v.addWidget(value)
         note = QLabel(
-            f"Último movimento a {table_date(last_day)}" if last_day else "Sem movimentos"
+            ("Em dívida · " if owed else "")
+            + (f"Último movimento a {table_date(last_day)}" if last_day else "Sem movimentos")
         )
         note.setObjectName("TodayDetail")
         if known:
@@ -394,8 +450,9 @@ class AccountsPage(_CatalogPage):
 
         def create() -> None:
             name = self.repo.create_account(dialog.name.text())
+            self.repo.set_account_kind(name, dialog.kind_key())
             self.repo.set_financial_account_reference(
-                name, dialog.balance.value(), dialog.day_text(), balance_known=True
+                name, dialog.balance_value(), dialog.day_text(), balance_known=True
             )
 
         while dialog.exec() == QDialog.Accepted:
@@ -413,12 +470,15 @@ class AccountsPage(_CatalogPage):
 
     def edit_account(self, row: Any, balance: float, *, confirm: bool = False) -> bool:
         """``confirm``: the form was opened to state the balance, even if zero."""
-        dialog = AccountDialog(self.app, row, balance)
-        before = (dialog.balance.value(), dialog.day_text())
+        dialog = AccountDialog(
+            self.app, row, balance, self.repo.account_kind(str(row["name"]))
+        )
+        before = (dialog.balance_value(), dialog.day_text())
 
         def save() -> None:
             name = self.repo.rename_entry("account", str(row["name"]), dialog.name.text())
-            after = (dialog.balance.value(), dialog.day_text())
+            self.repo.set_account_kind(name, dialog.kind_key())
+            after = (dialog.balance_value(), dialog.day_text())
             # A new name alone does not say anything about the balance.
             if confirm or after != before:
                 self.repo.set_financial_account_reference(name, *after, balance_known=True)

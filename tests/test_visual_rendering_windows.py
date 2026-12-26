@@ -93,7 +93,7 @@ def test_real_windows_visual_probe_has_fonts_and_readable_capture(tmp_path) -> N
         assert capture["filter_group_rows"] == (1 if width >= 1600 else 2)
         assert capture["filter_row_sizes"] == ([5] if width >= 1600 else [2, 3])
         assert capture["filter_layout_mode"] == ("wide" if width >= 1600 else "medium")
-        assert "3 meses" in capture["filter_summary"]
+        assert "Este mês" in capture["filter_summary"]
         assert capture["sticky_summary_visible_on_scroll"] is True
         assert capture["sticky_summary_text"] == capture["filter_summary"]
         assert all(capture["dashboard_card_contexts"].values())

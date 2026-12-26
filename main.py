@@ -147,7 +147,14 @@ from ui.core import (
     prepare_date_edit,
 )
 from ui.dialogs import TransactionDialog
+from ui.core.system_theme import (
+    SETTING_DARK,
+    SETTING_FOLLOW,
+    follows_system,
+    uses_dark,
+)
 from ui.navigation import (
+    ROUTE_ALIASES,
     all_navigation_items,
     contextual_navigation_label,
     navigation_groups,
@@ -478,7 +485,7 @@ class LiquidFinanceApp(QMainWindow):
         )
         use_styles(self.repo.setting(SETTING_KEY, "{}"))
         self.theme = Theme(
-            dark=self.repo.setting("liquid_dark", "0") == "1",
+            dark=uses_dark(self.repo),
             privacy=self.repo.setting("liquid_privacy", "0") == "1",
             primary_color_name=self.repo.setting("liquid_primary", "Azul"),
             font_scale=self.repo.setting("global_font_scale", "Normal (100%)"),
@@ -558,7 +565,7 @@ class LiquidFinanceApp(QMainWindow):
             QSizePolicy.Maximum,
         )
         self.dashboard_sticky_summary.setAccessibleName(
-            "Resumo dos filtros atuais do Dashboard"
+            "Resumo dos filtros atuais do Início"
         )
         self.dashboard_sticky_layout.addWidget(self.dashboard_sticky_summary)
         self.dashboard_sticky_host.hide()
@@ -627,7 +634,6 @@ class LiquidFinanceApp(QMainWindow):
             "divisao": "ui.pages.tools:SplitsPage",
             "saude": "ui.pages.reports:HealthPage",
             "centro": "ui.pages.core_pages:FinanceCenterPage",
-            "assistente": "ui.pages.ai:AssistantPage",
             "ia": "ui.pages.ai:AIAssistantPage",
             "contas": "ui.pages.catalog:AccountsPage",
             "categorias": "ui.pages.catalog:CategoriesPage",
@@ -649,7 +655,7 @@ class LiquidFinanceApp(QMainWindow):
         report_startup_progress(
             startup_progress,
             98,
-            "Preparar o Dashboard",
+            "Preparar o Início",
             "A organizar os cartões e filtros guardados.",
         )
         self._current_page_key = "dashboard"
@@ -683,6 +689,9 @@ class LiquidFinanceApp(QMainWindow):
         from ui.desktop_notices import DesktopNotices
 
         self.desktop_notices = DesktopNotices(self)
+        QApplication.instance().styleHints().colorSchemeChanged.connect(
+            self._system_theme_changed
+        )
 
         self._prewarm_queue: list[str] = [
             "movimentos",
@@ -1889,7 +1898,12 @@ class LiquidFinanceApp(QMainWindow):
         groups = navigation_groups()
         labels = {item.key: item.label for item in all_navigation_items()}
         favorites = [
-            key for key in self._setting_list("sidebar_favorites", []) if key in labels
+            key
+            for key in dict.fromkeys(
+                ROUTE_ALIASES.get(key, key)
+                for key in self._setting_list("sidebar_favorites", [])
+            )
+            if key in labels
         ]
         collapsed = self._collapsed_nav_groups()
         current_widget = self.stack.currentWidget()
@@ -2134,7 +2148,7 @@ class LiquidFinanceApp(QMainWindow):
             str(getattr(self.theme, "primary_color", "")),
         )
         self.theme = Theme(
-            dark=self.repo.setting("liquid_dark", "0") == "1",
+            dark=uses_dark(self.repo),
             privacy=self.repo.setting("liquid_privacy", "0") == "1",
             primary_color_name=self.repo.setting("liquid_primary", "Azul"),
             font_scale=self.repo.setting("global_font_scale", "Normal (100%)"),
@@ -2257,8 +2271,13 @@ class LiquidFinanceApp(QMainWindow):
             dialog.deleteLater()
 
     def toggle_dark_mode(self) -> None:
-        self.repo.set_setting("liquid_dark", "0" if self.theme.dark else "1")
+        self.repo.set_setting(SETTING_FOLLOW, "0")
+        self.repo.set_setting(SETTING_DARK, "0" if self.theme.dark else "1")
         self.apply_theme()
+
+    def _system_theme_changed(self, *_args) -> None:
+        if not self._closing and follows_system(self.repo):
+            self.apply_theme()
 
     def open_settings(self, section: str) -> None:
         self.goto("definicoes")
@@ -2304,6 +2323,7 @@ class LiquidFinanceApp(QMainWindow):
         self.apply_theme()
 
     def goto(self, key: str) -> None:
+        key = ROUTE_ALIASES.get(key, key)
         if key not in self.pages:
             return
 
@@ -2490,6 +2510,9 @@ class LiquidFinanceApp(QMainWindow):
         self.play_click()
         self.refresh_all()
         self.refresh_undo_actions()
+        notices = getattr(self, "desktop_notices", None)
+        if notices is not None:
+            notices.look_at_limits_soon()
         if selected_tx_id is not None:
             try:
                 page = self.pages.existing("movimentos")
@@ -2512,6 +2535,9 @@ class LiquidFinanceApp(QMainWindow):
         message: str = "Movimento guardado. Todas as análises foram atualizadas.",
     ) -> None:
         """Invalidate every derived page immediately after a movement mutation."""
+        notices = getattr(self, "desktop_notices", None)
+        if notices is not None:
+            notices.look_at_limits_soon()
         if hasattr(self, "analytics_service") and hasattr(
             self.analytics_service, "invalidate_caches"
         ):
@@ -2536,7 +2562,7 @@ class LiquidFinanceApp(QMainWindow):
     def dragEnterEvent(self, event) -> None:  # type: ignore[override]
         mime = event.mimeData() if event is not None else None
         if mime is not None and mime.hasUrls():
-            supported = {".csv", ".ofx", ".qfx", ".qif", ".pdf", ".png", ".jpg", ".jpeg", ".webp"}
+            supported = {".xlsx", ".xls", ".csv", ".ofx", ".qfx", ".qif", ".pdf", ".png", ".jpg", ".jpeg", ".webp"}
             for url in mime.urls():
                 if url.isLocalFile() and Path(url.toLocalFile()).suffix.casefold() in supported:
                     event.acceptProposedAction()
@@ -2558,7 +2584,7 @@ class LiquidFinanceApp(QMainWindow):
 
     def handle_dropped_paths(self, paths: list[Path]) -> str:
         """Route dropped statement or Portuguese invoice files to the right workflow."""
-        statement_exts = {".csv", ".ofx", ".qfx", ".qif"}
+        statement_exts = {".xlsx", ".xls", ".csv", ".ofx", ".qfx", ".qif"}
         invoice_exts = {".pdf", ".png", ".jpg", ".jpeg", ".webp"}
         for raw_path in paths:
             path = Path(raw_path)

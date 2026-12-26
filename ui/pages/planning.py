@@ -48,6 +48,9 @@ except (
     sys.exit(1)
 
 from ui.components.cards import EmptyStateWidget
+from ui.components.item_cards import CardView, ItemSpec
+from ui.components.linked_tabs import LinkedTabs
+from ui.components.month_tabs import show_month_in
 from ui.components import (
     BillCalendarWidget,
     BudgetForecastChart,
@@ -361,6 +364,7 @@ class BudgetsPage(BasePage):
                     ("table", "💡 Limites e sugestões", (self.smart_budget_card,)),
                     ("previous", "🕘 Face ao mês anterior", (self.execution_card,)),
                 ],
+                family="budgets",
             )
         )
         self.body.addWidget(self.forecast_card)
@@ -394,11 +398,16 @@ class BudgetsPage(BasePage):
         super()._apply_sections()
         empty = bool(getattr(self, "_no_limits", False))
         self.no_budget.setVisible(empty)
-        self.section_bar.setVisible(not empty)
         self.summary_host.setVisible(not empty)
         if empty:
             for card in (self.forecast_card, self.smart_budget_card, self.execution_card):
                 card.hide()
+
+    def shown_month(self) -> str:
+        return str(self.month.currentData() or "")
+
+    def show_month(self, month: str) -> None:
+        self.month.setCurrentIndex(max(0, self.month.findData(month)))
 
     def _forecast(self) -> dict[str, Any]:
         key = self.month.currentData() or date.today().strftime("%Y-%m")
@@ -904,6 +913,7 @@ class GoalsPage(BasePage):
         self.register_responsive_grid(
             self.summary, max_columns=4, min_column_width=190
         )
+        self.body.addWidget(LinkedTabs(self, "goals", "objetivos"))
         self.body.addLayout(self.summary)
 
         card = GlassCard("Objetivos", strong=True)
@@ -948,6 +958,7 @@ class GoalsPage(BasePage):
             self.add_goal,
         )
         self.body.addWidget(card)
+        self.card_view = CardView(self, card, self.table, "goals_view")
 
         self.add_btn.clicked.connect(self.add_goal)
         self.edit_btn.clicked.connect(self.edit_selected)
@@ -1060,8 +1071,7 @@ class GoalsPage(BasePage):
 
         self.table.setRowCount(len(rows))
         self.show_empty_state(self.empty_state, self.table, not rows)
-        if not rows:
-            return
+        specs: list[ItemSpec] = []
         for row, r in enumerate(rows):
             target = safe_float(r["target_amount"])
             saved = safe_float(r["saved_amount"])
@@ -1120,6 +1130,46 @@ class GoalsPage(BasePage):
 
             self.table.setCellWidget(row, 2, pb)
             self.table.setRowHeight(row, 40)
+            specs.append(
+                self._goal_card(r, progress_pct, missing, monthly, state, colour)
+            )
+        self.card_view.set_items(specs, nothing=not rows)
+
+    def _goal_card(
+        self,
+        goal: Any,
+        progress: int,
+        missing: float,
+        monthly: float,
+        state: str,
+        colour: str,
+    ) -> ItemSpec:
+        privacy = self.app.theme.privacy
+        emergency = str(goal["goal_type"] or "") == "emergency_fund"
+        deadline = table_date(goal["deadline"])
+        details = [f"Faltam {eur(missing, privacy)}" if missing else "Já chegaste lá"]
+        if missing and monthly > 0:
+            details.append(f"{self.forecast_text(missing, monthly)} a {eur(monthly, privacy)}")
+        if deadline:
+            details.append(f"até {deadline}")
+        return ItemSpec(
+            int(goal["id"]),
+            "🛟" if emergency else "🏆" if progress >= 100 else "🎯",
+            GREEN if progress >= 50 else BLUE,
+            str(goal["name"] or "Objetivo"),
+            f"{eur(goal['saved_amount'], privacy)} de {eur(goal['target_amount'], privacy)}",
+            detail=" · ".join(details),
+            progress=progress,
+            progress_text=f"{progress}%",
+            status="" if state == "Sem prazo" else state,
+            status_colour=colour,
+            primary=("Depositar", self.deposit_selected) if missing else None,
+            actions=[
+                ("Editar…", self.edit_selected),
+                ("Levantar…", self.withdraw_selected),
+                ("Eliminar…", self.delete_selected),
+            ],
+        )
 
     def add_goal(self) -> None:
         d = GoalDialog(self.repo, self.app)
@@ -1588,7 +1638,7 @@ class ScheduledPaymentsPage(BasePage):
 class MonthlyGoalsPage(BasePage):
     def __init__(self, app: "LiquidFinanceApp"):
         super().__init__(
-            app, "Metas mensais", "Metas de poupança, investimento e limites de gasto"
+            app, "Metas do mês", "Quanto queres poupar ou investir neste mês"
         )
         top = QHBoxLayout()
         self.year = QComboBox()
@@ -1629,12 +1679,14 @@ class MonthlyGoalsPage(BasePage):
             self.table,
             "🏁",
             "Sem metas neste mês",
-            "Define quanto queres poupar ou o máximo a gastar numa categoria.",
+            "Diz quanto queres poupar ou investir. Os limites de gasto ficam em Limites.",
             "+ Nova meta",
             self.add_goal,
         )
         self.add_page_actions(top)
+        self.body.addWidget(LinkedTabs(self, "budgets", "metas_mensais"))
         self.body.addWidget(card)
+        self.card_view = CardView(self, card, self.table, "monthly_goals_view")
         self.add_btn.clicked.connect(self.add_goal)
         self.edit_btn.clicked.connect(self.edit_goal)
         self.table.itemDoubleClicked.connect(lambda *_: self.edit_goal())
@@ -1643,6 +1695,13 @@ class MonthlyGoalsPage(BasePage):
         self.year.currentIndexChanged.connect(self.refresh)
         self.month.currentIndexChanged.connect(self.refresh)
         self.refresh()
+
+    def shown_month(self) -> str:
+        return self.ym()
+
+    def show_month(self, month: str) -> None:
+        if show_month_in(self.year, self.month, month):
+            self.refresh()
 
     def ym(self):
         year = safe_year_from_combo(self.year)
@@ -1653,9 +1712,33 @@ class MonthlyGoalsPage(BasePage):
         rows = self.repo.monthly_goals(self.ym())
         self.table.setRowCount(len(rows))
         self.show_empty_state(self.empty_state, self.table, not rows)
+        specs: list[ItemSpec] = []
         for r, row in enumerate(rows):
             pct, current, status = self.analytics_service.monthly_goal_progress(
                 row, self.app.theme.privacy
+            )
+            icon, colour = {
+                "Investir pelo menos": ("📈", BLUE),
+                "Gastar no máximo": ("🚦", ORANGE),
+            }.get(str(row["goal_type"]), ("🐷", GREEN))
+            specs.append(
+                ItemSpec(
+                    int(row["id"]),
+                    icon,
+                    colour,
+                    str(row["name"] or "Meta"),
+                    f"{current} de {eur(row['target_value'], self.app.theme.privacy)}",
+                    detail=" · ".join(
+                        part
+                        for part in (str(row["goal_type"] or ""), str(row["category"] or ""))
+                        if part
+                    ),
+                    progress=pct,
+                    progress_text=percent(pct),
+                    status=status,
+                    status_colour=GREEN if status == "Concluído" else BLUE,
+                    actions=[("Editar…", self.edit_goal), ("Eliminar…", self.delete_goal)],
+                )
             )
             vals = [
                 row["id"],
@@ -1668,6 +1751,7 @@ class MonthlyGoalsPage(BasePage):
             ]
             for c, v in enumerate(vals):
                 self.table.setItem(r, c, QTableWidgetItem(str(v)))
+        self.card_view.set_items(specs, nothing=not rows)
 
     def add_goal(self):
         d = MonthlyGoalDialog(self.repo, self.ym(), self)

@@ -31,6 +31,7 @@ def test_subscription_list_keeps_a_large_table_at_compact_heights(
     window = LiquidFinanceApp()
     window.repo.set_setting("backup_on_close", "0")
     window.backup_service.run_backup_on_close = lambda silent=True: None
+    window.repo.add_subscription("Música", 7.99, "Subscrições", 5, "Mensal", "", 1)
     window.resize(960, 640)
     window.show()
     window.goto("subscricoes")
@@ -38,10 +39,10 @@ def test_subscription_list_keeps_a_large_table_at_compact_heights(
 
     try:
         page = window.pages["subscricoes"]
-        # The batch 5-8 search row above the card raised the effective
-        # GlassCard minimum to 572 (explicit floor 560 + sizeHint growth).
-        # Assert the compact-height contract instead of the exact pixel.
-        assert page.list_card.minimumHeight() >= 560
+        # Cards come first; the full list is one click away and keeps its size.
+        assert not page.table.isVisible()
+        page.card_view.switch.click()
+        QTest.qWait(150)
         assert page.list_card.height() >= 560
         assert page.table.minimumHeight() == 500
         assert page.table.height() >= 500

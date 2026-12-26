@@ -186,6 +186,7 @@ def test_phase4_pages_end_to_end_sections_toolbars_grids_and_kpis(
         assert sim_page.out is sim_page.result
         assert sim_page.kpi_summary.count() == 3
         assert isinstance(sim_page.kpi_summary.itemAt(0).widget(), MetricCard)
+        sim_page.expenses.setValue(500.0)
         sim_page.cut.setValue(100.0)
         win.theme.privacy = True
         sim_page.refresh()
@@ -194,7 +195,8 @@ def test_phase4_pages_end_to_end_sections_toolbars_grids_and_kpis(
             for i in range(sim_page.kpi_summary.count())
         ]
         assert all("•••••" in v and not v.startswith("+") for v in kpi_values)
-        assert "RESULTADO DO CENÁRIO" in sim_page.result.toPlainText()
+        assert "Ficas com mais" in sim_page.result.text()
+        assert "1 200" not in sim_page.result.text()
         win.theme.privacy = False
 
         win.goto("juros")

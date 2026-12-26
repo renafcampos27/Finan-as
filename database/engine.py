@@ -3635,7 +3635,9 @@ class FinanceDB:
         generator = rng or random.Random(20260701)
         # Seed five months of deterministic demo transactions.
         for m_offset in range(4, -1, -1):
-            month_start = (base - timedelta(days=31 * m_offset)).replace(day=1)
+            # Whole months: steps of 31 days skip one whenever a month is shorter.
+            months = base.year * 12 + base.month - 1 - m_offset
+            month_start = date(months // 12, months % 12 + 1, 1)
             pay_date = month_start + timedelta(days=1)
             self.add_transaction(
                 pay_date.isoformat(),

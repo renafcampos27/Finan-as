@@ -47,7 +47,7 @@ class ScoreTrendChart(StableChart):
         self.hover_index: Optional[int] = None
         self.selected_month = ""
         self.setMinimumHeight(290)
-        self.setAccessibleName("Evolução interativa do score financeiro")
+        self.setAccessibleName("Evolução interativa da nota financeira")
 
     def set_data(self, rows: list[dict[str, Any]], selected_month: str = "") -> None:
         self.rows = [dict(row) for row in rows]
@@ -228,7 +228,7 @@ class ScoreBreakdownChart(StableChart):
         self.selected_key = ""
         self._row_rects: list[QRectF] = []
         self.setMinimumHeight(330)
-        self.setAccessibleName("Componentes interativos do score")
+        self.setAccessibleName("Componentes interativos da nota")
 
     def set_data(self, rows: list[dict[str, Any]], selected_key: str = "") -> None:
         self.rows = [dict(row) for row in rows]

@@ -872,21 +872,24 @@ def start_end_for_period(period: str) -> tuple[str, str]:
         return iso(d), iso(d)
     if period == "Semana atual":
         start = today - timedelta(days=today.weekday())
-        return iso(start), iso(today)
+        return iso(start), iso(start + timedelta(days=6))
     if period == "Últimos 7 dias":
         return iso(today - timedelta(days=6)), iso(today)
     if period == "Últimos 30 dias":
         return iso(today - timedelta(days=29)), iso(today)
     if period == "Mês atual":
+        # The whole month: what is already dated for its last days counts too,
+        # here as in the month's own pages.
         start = today.replace(day=1)
-        return iso(start), iso(today)
+        following = (start + timedelta(days=31)).replace(day=1)
+        return iso(start), iso(following - timedelta(days=1))
     if period == "Mês anterior":
         first = today.replace(day=1)
         end = first - timedelta(days=1)
         start = end.replace(day=1)
         return iso(start), iso(end)
     if period == "Ano atual":
-        return iso(today.replace(month=1, day=1)), iso(today)
+        return iso(today.replace(month=1, day=1)), iso(today.replace(month=12, day=31))
     return "", ""
 
 

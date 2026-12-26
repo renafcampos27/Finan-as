@@ -8,6 +8,8 @@ from typing import Any
 from database.validation import INTERNAL_FLOW_CATEGORIES
 from services.account_identity import account_identity_key, clean_account_name
 from services.category_taxonomy import canonical_category, category_identity_key
+from utils.account_kinds import DEFAULT_KIND, KINDS, clean_kinds
+from utils.account_kinds import SETTING_KEY as ACCOUNT_KINDS_KEY
 from utils.category_style import SETTING_KEY, category_key, clean_styles, use_styles
 
 MAX_NAME_LENGTH = 40
@@ -239,6 +241,32 @@ class CatalogRepoMixin:
         self.invalidate_identity_cache()
 
     # -- looks ------------------------------------------------------------
+    def account_kinds(self) -> dict[str, str]:
+        """The kind of each account, by its normalised name."""
+        return clean_kinds(self.setting(ACCOUNT_KINDS_KEY, "{}"))
+
+    def account_kind(self, name: str) -> str:
+        key = account_identity_key(clean_account_name(name))
+        return self.account_kinds().get(key, DEFAULT_KIND)
+
+    def set_account_kind(self, name: str, kind: str) -> None:
+        if kind not in KINDS:
+            raise ValueError("Escolhe um tipo de conta da lista.")
+        kinds = self.account_kinds()
+        kinds[account_identity_key(clean_account_name(name))] = kind
+        self.set_setting(ACCOUNT_KINDS_KEY, json.dumps(kinds, ensure_ascii=False))
+
+    def savings_balance(self) -> float:
+        """Money put aside: it is the user's, but it is not for daily spending."""
+        kinds = self.account_kinds()
+        if "savings" not in kinds.values():
+            return 0.0
+        return sum(
+            max(0.0, float(row["balance"] or 0.0))
+            for row in self.account_balances()
+            if kinds.get(account_identity_key(clean_account_name(row["account"]))) == "savings"
+        )
+
     def category_styles(self) -> dict[str, dict[str, str]]:
         return clean_styles(self.setting(SETTING_KEY, "{}"))
 

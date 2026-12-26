@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-from types import SimpleNamespace
 
 import pytest
 from PySide6.QtCore import Qt
@@ -10,7 +9,7 @@ from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QTableWidget
 
 from database.repo import Repo
-from ui.core import SmartTableWidgetItem, TableColumnWidthManager, Theme
+from ui.core import SmartTableWidgetItem, TableColumnWidthManager
 
 
 @pytest.fixture
@@ -195,53 +194,3 @@ def test_sorting_is_safely_suspended_while_table_is_repopulated(qapp):
         "30,00 €",
     ]
     assert [table.item(row, 0).text() for row in range(3)] == ["B", "C", "A"]
-
-
-class _AssistantRepo(_SettingsRepo):
-    def simple_duplicate_groups(self, *, limit: int = 5):
-        return []
-
-    def generic_category_count(self) -> int:
-        return 0
-
-
-def test_local_assistant_is_compact_expandable_and_responsive(qapp):
-    from ui.pages.ai import AssistantPage
-
-    repo = _AssistantRepo()
-    app = SimpleNamespace(
-        repo=repo,
-        analytics_service=SimpleNamespace(
-            totals_for_period=lambda *_args: {
-                "income": 2000.0,
-                "expenses": 1400.0,
-                "savings": 600.0,
-            },
-            category_totals=lambda *_args: [("Supermercado", 350.0, "#0A84FF")],
-        ),
-        payments_service=SimpleNamespace(
-            active_subscription_monthly_total=lambda: 29.99
-        ),
-        import_service=SimpleNamespace(),
-        theme=Theme(dark=False, privacy=False),
-    )
-    page = AssistantPage(app)
-    page.resize(640, 560)
-    page.show()
-    qapp.processEvents()
-
-    assert page.details_card.isHidden()
-    assert page.text.minimumHeight() == 180
-    assert page.text.maximumHeight() == 340
-    assert page.alerts_section.content.isVisibleTo(page)
-    assert not page.categories_section.content.isVisibleTo(page)
-    assert "600" in page.savings_value.text()
-
-    page.categories_section.toggle.click()
-    assert page.categories_section.content.isVisibleTo(page)
-    page.explanation_btn.click()
-    assert page.details_card.isVisibleTo(page)
-    assert page.explanation_btn.text() == "Ocultar explicação completa"
-    assert "ANÁLISE DO MÊS" in page.text.toPlainText()
-    assert page.minimumHeight() < 800
-    page.close()

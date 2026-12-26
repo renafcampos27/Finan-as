@@ -58,7 +58,9 @@ def app(tmp_path, empty_profile, qapp):
 def test_existing_report_has_reproducible_period_scope(app):
     page = PdfReportsPage(app)
     try:
-        assert "Âmbito e origem" in page.html()
+        html = page.html()
+        # The numbers come first; how they were counted closes the report.
+        assert html.index("Recomendação") < html.index("pela data de pagamento")
     finally:
         dispose(page)
 

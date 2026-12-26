@@ -14,6 +14,11 @@ def category_pixmap(name: object, size: int = 22, ratio: float = 1.0) -> QPixmap
     return _badge(category_color(name), category_icon(name), int(size), float(ratio))
 
 
+def icon_pixmap(colour: str, icon: str, size: int = 22, ratio: float = 1.0) -> QPixmap:
+    """The same badge for things that are not categories."""
+    return _badge(colour, icon, int(size), float(ratio))
+
+
 @lru_cache(maxsize=256)
 def _badge(colour: str, icon: str, size: int, ratio: float) -> QPixmap:
     pixmap = QPixmap(round(size * ratio), round(size * ratio))
@@ -35,4 +40,4 @@ def _badge(colour: str, icon: str, size: int, ratio: float) -> QPixmap:
     return pixmap
 
 
-__all__ = ["category_pixmap"]
+__all__ = ["category_pixmap", "icon_pixmap"]

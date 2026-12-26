@@ -132,6 +132,11 @@
         QFrame#ChatBubble[role="error"] { background: rgba(@negative_rgb@,0.14); }
         QLabel#ChatText { background: transparent; color: @text@; }
         QFrame#ChatBubble[role="note"] QLabel#ChatText { color: @muted@; }
+        QFrame#ItemCard { background: @field@; border: 1px solid @border@; border-radius: 16px; }
+        QFrame#ItemCard:hover { border-color: @primary@; }
+        QFrame#ItemCard QLabel { background: transparent; }
+        QLabel#ItemValue { color: @text@; font-size: 20px; font-weight: 800; }
+        QLabel#ItemStatus { color: @text@; font-size: 11px; font-weight: 700; }
         QLabel#StartStep {
             background: rgba(@primary_rgb@,0.16);
             color: @primary@;

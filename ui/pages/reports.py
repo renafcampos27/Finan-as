@@ -96,6 +96,7 @@ from ui.core import (
     FlowLayout,
     prepare_date_edit,
 )
+from ui.core.design_tokens import rgba
 from ui.core.smart_table import SmartTableWidgetItem as QTableWidgetItem
 from utils.helpers import (
     decimal_comma,
@@ -404,7 +405,7 @@ class ScoreDetailsPage(BasePage):
     def __init__(self, app: "LiquidFinanceApp"):
         super().__init__(
             app,
-            "Score financeiro",
+            "Nota financeira",
             "Nota explicável, confiança dos dados, evolução e ações prioritárias",
         )
         self._data: dict = {}
@@ -433,7 +434,7 @@ class ScoreDetailsPage(BasePage):
             max_columns=2,
             min_column_width=500,
         )
-        self.breakdown_card = GlassCard("🧭 Anatomia do score", strong=True)
+        self.breakdown_card = GlassCard("🧭 O que conta para a nota", strong=True)
         self.gauge_container = QHBoxLayout()
         self.gauge_container.setAlignment(Qt.AlignCenter)
         self.score_status = QLabel()
@@ -442,7 +443,7 @@ class ScoreDetailsPage(BasePage):
         self.breakdown = ScoreBreakdownChart(lambda: self.app.theme)
         self.breakdown.configure_details(
             lambda _item: {
-                "title": "Componente do score financeiro",
+                "title": "Componente da nota financeira",
                 "explanation": (
                     "Mostra a pontuação, o peso e o estado do componente "
                     "selecionado no mês em análise."
@@ -460,7 +461,7 @@ class ScoreDetailsPage(BasePage):
         self.trend = ScoreTrendChart(lambda: self.app.theme)
         self.trend.configure_details(
             lambda _item: {
-                "title": "Evolução do score financeiro",
+                "title": "Evolução da nota financeira",
                 "explanation": (
                     "Cada ponto é recalculado apenas com os dados disponíveis "
                     "até ao final do respetivo mês."
@@ -633,7 +634,7 @@ class ScoreDetailsPage(BasePage):
         emergency = safe_float(data.get("emergency_months"))
         cards = [
             MetricCard(
-                "Score financeiro",
+                "Nota financeira",
                 f"{data.get('score', 0)}/100 · {data.get('grade', '—')}",
                 f"{data.get('marker', '')} {data.get('status', '')}",
                 self._tone_colour(str(data.get("tone"))),
@@ -696,7 +697,7 @@ class ScoreDetailsPage(BasePage):
                 f"{action.get('priority', index + 1)}. {action.get('icon', '')}  "
                 f"{action.get('title', '')}\n"
                 f"{action.get('message', '')}\n"
-                f"Potencial: +{decimal_comma(impact)} pts · score ≈ {action.get('projected_score', 0)}  →"
+                f"Potencial: +{decimal_comma(impact)} pontos · nota ≈ {action.get('projected_score', 0)}  →"
             )
             button.setObjectName("Secondary")
             button.setMinimumHeight(88)
@@ -959,9 +960,8 @@ class PdfReportsPage(BasePage):
         return f"""<html><body style='font-family:Segoe UI,Arial;color:#172033;margin:28px'>
         <h1 style='margin-bottom:4px'>{title}</h1>
         <p style='color:#64748B'>Gerado em {datetime.now().strftime("%d/%m/%Y %H:%M")}</p>
-        <p style='white-space:pre-wrap'>{scope_summary}</p>
         <table width='100%' cellspacing='0' cellpadding='10' style='border-collapse:collapse;margin:18px 0'>
-        <tr style='background:#F1F5F9'><th align='left'>Receitas</th><th align='left'>Despesas</th><th align='left'>Poupança</th><th align='left'>Taxa</th><th align='left'>Score</th></tr>
+        <tr style='background:#F1F5F9'><th align='left'>Receitas</th><th align='left'>Despesas</th><th align='left'>Poupança</th><th align='left'>Taxa</th><th align='left'>Nota</th></tr>
         <tr><td><b>{money(income)}</b></td><td><b>{money(expenses)}</b></td><td><b>{money(savings)}</b></td><td><b>{percent(rate, self.app.theme.privacy)}</b></td><td><b>{score}</b></td></tr>
         </table>
         <h2>Categorias</h2>
@@ -970,6 +970,7 @@ class PdfReportsPage(BasePage):
         {annual_sections}
         <h2>Alertas</h2><ul>{alert_rows}</ul>
         <h2>Recomendação</h2><p>{recommendation}</p>
+        <p style='white-space:pre-wrap;color:#64748B'>{scope_summary}</p>
         </body></html>"""
 
     def refresh(self):
@@ -1088,7 +1089,7 @@ class HealthPage(BasePage):
         self.data_quality_card.setProperty("pageCardKey", "data_quality_trend")
         self.data_quality_card.set_note(
             "method",
-            "O score penaliza categorias genéricas, duplicados candidatos e "
+            "A nota penaliza categorias genéricas, duplicados candidatos e "
             "descrições insuficientes; meses sem movimentos não são inventados.",
         )
         self.data_quality_card.v.addWidget(self.data_quality_chart)
@@ -1382,7 +1383,7 @@ class HealthPage(BasePage):
         for i, m in enumerate(
             [
                 (
-                    "Score financeiro",
+                    "Nota financeira",
                     f"{score:.0f}/100 · {score_data.get('grade', '—')}" if graded else "—",
                     f"{score_data.get('marker', '')} {score_data.get('status', '')}"
                     if graded
@@ -1434,7 +1435,7 @@ class HealthPage(BasePage):
             msgs.append(
                 (
                     "Aumentar poupança",
-                    "A taxa média de poupança usada pelo score está baixa.",
+                    "A taxa média de poupança usada na nota está baixa.",
                     ORANGE,
                 )
             )
@@ -1476,7 +1477,10 @@ class HealthPage(BasePage):
                 f"<b>{title}</b><br><span style='color:{self.app.theme.muted}'>{msg}</span>"
             )
             lbl.setWordWrap(True)
-            lbl.setStyleSheet(f"background:{color}18;border-radius:16px;padding:12px;")
+            # Qt reads eight digits as #AARRGGBB: the opacity needs rgba().
+            lbl.setStyleSheet(
+                f"background:{rgba(color, 0.12)};border-radius:16px;padding:12px;"
+            )
             self.alerts.v.addWidget(lbl)
         indicators = [
             (
@@ -1497,7 +1501,7 @@ class HealthPage(BasePage):
             (
                 "Rendimento médio",
                 eur(average_income, self.app.theme.privacy),
-                "base do score",
+                "usado na nota",
             ),
             (
                 "Despesa média",

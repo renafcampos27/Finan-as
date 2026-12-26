@@ -299,7 +299,7 @@ class StartupProgressWindow(QDialog):
             StartupProgress(
                 100,
                 "Tudo pronto",
-                "A abrir o Dashboard…",
+                "A abrir o Início…",
             )
         )
         self._allow_close = True

@@ -30,15 +30,29 @@ def _previous_year(value: date) -> date:
         return value.replace(year=value.year - 1, day=28)
 
 
+#: Range value of "Este mês": from day 1 until today, however many days that is.
+THIS_MONTH = -1
+
+
 def _comparison_window(
     start_value: str,
     end_value: str,
     comparison_mode: str,
+    *,
+    calendar_month: bool = False,
 ) -> tuple[date, date, str]:
     start_date = datetime.strptime(start_value, "%Y-%m-%d").date()
     end_date = datetime.strptime(end_value, "%Y-%m-%d").date()
     if comparison_mode == "year":
         return _previous_year(start_date), _previous_year(end_date), "ano anterior"
+    if calendar_month:
+        # The same days of the month before: 1 to 12 against 1 to 12.
+        last = start_date - timedelta(days=1)
+        return (
+            last.replace(day=1),
+            last.replace(day=min(end_date.day, last.day)),
+            "mês anterior, até ao mesmo dia",
+        )
     window_days = max(1, (end_date - start_date).days + 1)
     previous_end = start_date - timedelta(days=1)
     previous_start = previous_end - timedelta(days=window_days - 1)
@@ -213,6 +227,7 @@ class DashboardWorker(QThread):
                 self._start_date,
                 self._end_date,
                 self.comparison_mode,
+                calendar_month=self.range_days == THIS_MONTH,
             )
         except (TypeError, ValueError) as exc:
             log_exception("Invalid dashboard comparison period", exc)
@@ -488,6 +503,7 @@ class DashboardWorker(QThread):
                 data_quality=data_quality,
                 current_balance=balance,
                 balance_known=repo.balance_is_known(),
+                set_aside=repo.savings_balance(),
                 start=self._start_date,
                 end=self._end_date,
                 period_label=self.period_label,

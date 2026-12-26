@@ -92,7 +92,7 @@ def test_empty_pages_say_how_to_start(window):
     assert not movements.table.isVisibleTo(movements)
     budgets = window.pages["orcamentos"]
     assert budgets.no_budget.isVisibleTo(budgets)
-    assert not budgets.section_bar.isVisibleTo(budgets)
+    assert not budgets.summary_host.isVisibleTo(budgets)
 
 
 def test_month_pages_are_one_tab_and_share_the_month(window):
@@ -181,7 +181,10 @@ def test_conversation_from_question_to_saved_answer(window, monkeypatch):
     page = window.pages["ia"]
     service = page.ai_service
     page.apply_card_preferences()
-    assert page.connect_card.isVisibleTo(page) and not page.chat_card.isVisibleTo(page)
+    # Without Gemini there is still the month's message, but nothing to send.
+    assert page.connect_card.isVisibleTo(page) and page.chat_card.isVisibleTo(page)
+    assert not page.composer.isVisibleTo(page)
+    assert "movimentos este mês" in page.chat.bubbles[0].text
     prefs = {**service.preferences(), "enabled": True, "has_api_key": True}
     monkeypatch.setattr(service, "preferences", lambda: prefs)
     prompts: list[str] = []
@@ -192,7 +195,7 @@ def test_conversation_from_question_to_saved_answer(window, monkeypatch):
 
     monkeypatch.setattr(service, "prepare_generate", prepare)
     page.refresh()
-    assert page.chat_card.isVisibleTo(page)
+    assert page.composer.isVisibleTo(page) and not page.connect_card.isVisibleTo(page)
     page.mode_buttons["simulator"].click()
     page.question.setPlainText("Uma bicicleta de 500 €")
     page.send()

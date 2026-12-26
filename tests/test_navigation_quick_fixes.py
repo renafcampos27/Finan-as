@@ -47,7 +47,7 @@ SEARCH_CASES = [
     ("hábitos", "simulacoes"),
     ("simulador de decisões", "simulador"),
     ("juros compostos", "juros"),
-    ("assistente", "assistente"),
+    ("assistente", "ia"),
     ("ia", "ia"),
     ("gemini", "ia"),
     ("definições", "definicoes"),

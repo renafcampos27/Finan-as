@@ -782,7 +782,7 @@ class SmartImportPage(BasePage):
             EmptyStateWidget(
                 "📥",
                 "Importa o extrato do teu banco",
-                "Aceita CSV, OFX e QIF. Vês tudo antes de gravar.",
+                "Aceita Excel, CSV, OFX e QIF. Vês tudo antes de gravar.",
                 "Abrir extrato",
                 self.open_csv,
             )
@@ -852,7 +852,7 @@ class SmartImportPage(BasePage):
             self,
             "Abrir extrato bancário",
             str(Path.home()),
-            "Extratos (*.csv *.ofx *.qfx *.qif);;CSV (*.csv);;OFX (*.ofx *.qfx);;QIF (*.qif);;Todos os ficheiros (*.*)",
+            "Extratos (*.xlsx *.xls *.csv *.ofx *.qfx *.qif);;Excel (*.xlsx *.xls);;CSV (*.csv);;OFX (*.ofx *.qfx);;QIF (*.qif);;Todos os ficheiros (*.*)",
         )
         if not path:
             return
@@ -1332,10 +1332,10 @@ class SimulatorPage(BasePage):
             self.kpi_summary, max_columns=3, min_column_width=190
         )
 
-        self.result = QTextEdit()
+        self.result = QLabel()
         self.out = self.result
-        self.result.setReadOnly(True)
-        self.result.setMinimumHeight(170)
+        self.result.setObjectName("TodayName")
+        self.result.setWordWrap(True)
         result_card = GlassCard("Impacto estimado", strong=True)
         result_card.v.addLayout(self.kpi_summary)
         result_card.v.addWidget(self.result)
@@ -1448,25 +1448,21 @@ class SimulatorPage(BasePage):
             self.kpi_summary.addWidget(card, 0, idx)
         self.reflow_responsive_grid(self.kpi_summary)
 
-        lines = [
-            "RESULTADO DO CENÁRIO",
-            "",
-            f"Poupança mensal atual estimada: {eur(before, privacy)}",
-            f"Poupança mensal no cenário: {eur(monthly, privacy)}",
-            f"Melhoria mensal antes de investimento extra: {eur(gain, privacy)}",
-            f"Investimento extra mensal: {eur(self.extra_invest.value(), privacy)}",
-            f"Impacto anual depois da compra única: {eur(annual, privacy)}",
-            "",
-        ]
-        if annual > 0:
-            lines.append(
-                "Conclusão: o cenário aumenta a folga anual e pode acelerar objetivos."
-            )
-        else:
-            lines.append(
-                "Conclusão: o cenário cria pressão no saldo anual; revê compra única, gastos ou rendimento."
-            )
-        self.result.setPlainText("\n".join(lines))
+        yearly_change = round(annual - before * 12, 2)
+        self.result.setText(
+            self._conclusion(yearly_change, annual, eur(abs(yearly_change), privacy))
+        )
+
+    @staticmethod
+    def _conclusion(change: float, annual: float, amount: str) -> str:
+        """Compare with today: a positive balance alone is not an improvement."""
+        if abs(change) < 0.01:
+            return "Muda um valor em cima para veres a diferença ao fim de um ano."
+        better = change > 0
+        text = f"Ficas com {'mais' if better else 'menos'} {amount} ao fim de um ano"
+        if annual >= 0:
+            return f"{text}."
+        return f"{text}, {'mas o ano continua' if better else 'e o ano fecha'} negativo."
 
 
 class CompoundInterestPage(BasePage):

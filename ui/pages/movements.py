@@ -80,6 +80,7 @@ from ui.core.smart_table import SmartTableWidgetItem as QTableWidgetItem
 from ui.dialogs import TransactionDialog
 from ui.models import MovementCategoryDelegate, MovementsTableModel
 from ui.components.cards import EmptyStateWidget
+from ui.components.month_tabs import ahead_note
 from ui.components.movement_editor import MovementEditor
 from ui.movement_expansion import MovementExpansion
 from services.export_documents import (
@@ -182,6 +183,7 @@ class MovementsPage(BasePage):
         self.delete_btn = QPushButton("Eliminar")
         self.delete_btn.setObjectName("Danger")
         self.attach_btn = QPushButton("Anexar fatura")
+        self.split_btn = QPushButton("Dividir por categorias")
         self.duplicate_btn = QPushButton("Duplicar")
         self.bulk_btn = QPushButton("Ações em lote")
         self.rules_btn = QPushButton("Aplicar regras")
@@ -283,6 +285,7 @@ class MovementsPage(BasePage):
         for sec_btn in (
             self.duplicate_btn,
             self.attach_btn,
+            self.split_btn,
             self.bulk_btn,
             self.rules_btn,
             self.duplicates_btn,
@@ -488,12 +491,13 @@ class MovementsPage(BasePage):
         self.edit_btn.clicked.connect(self.edit_selected)
         self.delete_btn.clicked.connect(self.delete_selected)
         self.attach_btn.clicked.connect(self.attach_to_selected)
+        self.split_btn.clicked.connect(self.open_selected_in_splitter)
         self.duplicate_btn.clicked.connect(self.duplicate_selected)
         self.enable_with_selection(
             self.table,
             self.edit_btn,
             self.delete_btn,
-            in_menus=(self.attach_btn, self.duplicate_btn),
+            in_menus=(self.attach_btn, self.split_btn, self.duplicate_btn),
         )
         self.bulk_btn.clicked.connect(self.open_bulk_menu)
         self.rules_btn.clicked.connect(self.apply_rules_to_current_scope)
@@ -1367,7 +1371,7 @@ class MovementsPage(BasePage):
         self.search.clear()
         self.period.setCurrentText("Mês atual")
         self.start.setDate(to_qdate(date.today().replace(day=1)))
-        self.end.setDate(QDate.currentDate())
+        self.end.setDate(to_qdate(parse_date(start_end_for_period("Mês atual")[1])))
         self.category.setCurrentText("Todas")
         self.kind.setCurrentText("Todos")
         self.attach_filter.setCurrentText("Todos")
@@ -1476,7 +1480,11 @@ class MovementsPage(BasePage):
     @staticmethod
     def _filtered_day_count(rows: list[Any], start: str = "", end: str = "") -> int:
         if start and end:
-            return max(1, (parse_date(end) - parse_date(start)).days + 1)
+            first, last = parse_date(start), parse_date(end)
+            today = date.today()
+            if first <= today < last:
+                last = today  # An average per day counts only the days gone by.
+            return max(1, (last - first).days + 1)
         financial_dates = [
             parse_date(str(row_get(row, "payment_date") or row_get(row, "date"))[:10])
             for row in rows
@@ -1485,6 +1493,19 @@ class MovementsPage(BasePage):
         if not financial_dates:
             return 1
         return max(1, (max(financial_dates) - min(financial_dates)).days + 1)
+
+    @staticmethod
+    def _dated_ahead(rows: list[Any], end: str) -> tuple[float, float]:
+        """Money in and out of the listed movements that are still to come."""
+        today = date.today().isoformat()
+        if not end or end <= today:
+            return 0.0, 0.0
+        ahead = [
+            safe_float(row_get(row, "amount"))
+            for row in rows
+            if str(row_get(row, "payment_date") or row_get(row, "date"))[:10] > today
+        ]
+        return sum(a for a in ahead if a > 0), -sum(a for a in ahead if a < 0)
 
     @classmethod
     def _summary_from_rows(cls, rows: list[Any]) -> dict[str, Any]:
@@ -1531,18 +1552,19 @@ class MovementsPage(BasePage):
                 days = max(1, (last - first).days + 1)
             except (AttributeError, TypeError, ValueError):
                 days = self._filtered_day_count(rows)
+        ahead_in, ahead_out = self._dated_ahead(rows, e)
         metrics = [
             (
                 "Entradas",
                 eur(income, self.app.theme.privacy),
-                "",
+                ahead_note(ahead_in, self.app.theme.privacy),
                 GREEN,
                 "↓",
             ),
             (
                 "Saídas",
                 eur(expenses, self.app.theme.privacy),
-                "",
+                ahead_note(ahead_out, self.app.theme.privacy),
                 RED,
                 "↑",
             ),

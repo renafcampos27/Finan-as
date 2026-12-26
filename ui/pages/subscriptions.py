@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import sys
 from datetime import date
-from typing import TYPE_CHECKING, Optional
+from typing import TYPE_CHECKING, Any, Optional
 
 from utils.qt_runtime import configure_qt_runtime, is_qt_valid
 
@@ -35,10 +35,12 @@ except Exception as exc:  # pragma: no cover - PySide6 missing on the user's PC.
     sys.exit(1)
 
 from ui.components import GlassCard, MetricCard
+from ui.components.item_cards import CardView, ItemSpec
 from ui.core import BasePage
 from ui.core.smart_table import SmartTableWidgetItem as QTableWidgetItem
 from ui.dialogs import SubscriptionDialog
 from services.subscription_matching import subscription_history_linkage
+from utils.category_style import category_color, category_icon
 from utils.helpers import (
     decimal_comma,
     APP_TITLE,
@@ -162,7 +164,6 @@ class SubscriptionsPage(BasePage):
         self.table.setSelectionBehavior(QTableWidget.SelectRows)
         self.table.verticalHeader().setVisible(False)
         self.list_card = GlassCard("Lista", strong=True)
-        self.list_card.setMinimumHeight(560)
         self.table.setMinimumHeight(500)
         self.list_card.v.addLayout(tools)
         self.list_card.v.addWidget(self.table)
@@ -175,6 +176,7 @@ class SubscriptionsPage(BasePage):
             "+ Nova subscrição",
             self.add_subscription,
         )
+        self.card_view = CardView(self, self.list_card, self.table, "subscriptions_view")
         self.status_label = QLabel()
         self.status_label.setObjectName("Subtle")
         self.status_label.setWordWrap(True)
@@ -298,8 +300,10 @@ class SubscriptionsPage(BasePage):
         self._refresh_summary(rows, active, monthly, income)
         self.table.clearContents()
         self.table.setRowCount(len(rows))
-        self.show_empty_state(
-            self.empty_state, self.table, not rows and not self.repo.subscriptions()
+        nothing = not rows and not self.repo.subscriptions()
+        self.show_empty_state(self.empty_state, self.table, nothing)
+        self.card_view.set_items(
+            [self._subscription_card(row) for row in rows], nothing=nothing
         )
         for row_index, row in enumerate(rows):
             monthly_amount = _monthly_subscription_amount(row)
@@ -336,6 +340,37 @@ class SubscriptionsPage(BasePage):
                         self.ink(GREEN if value == "Ativa" else self.app.theme.muted)
                     )
                 self.table.setItem(row_index, column, item)
+
+    def _subscription_card(self, row: Any) -> ItemSpec:
+        privacy = self.app.theme.privacy
+        category = str(row["category"] or "Subscrições")
+        active = bool(int(row["active"] or 0))
+        period = str(row["period"] or "Mensal")
+        due = self.payments_service.next_subscription_due_date(row)
+        days = (due - date.today()).days
+        when = {0: "hoje", 1: "amanhã"}.get(days, f"a {due:%d/%m}")
+        unit = {
+            "Mensal": "por mês",
+            "Anual": "por ano",
+            "Trimestral": "por trimestre",
+            "Semestral": "por semestre",
+        }.get(period, period.casefold())
+        return ItemSpec(
+            int(row["id"]),
+            category_icon(category),
+            category_color(category),
+            str(row["name"] or "Subscrição"),
+            f"{eur(row['amount'], privacy)} {unit}",
+            detail=f"Renova {when}" if active else "Parada",
+            status="" if active else "Inativa",
+            primary=("Pagar agora", self.pay_now_selected) if active and days <= 7 else None,
+            actions=[
+                ("Editar…", self.edit_selected),
+                ("Pagar agora", self.pay_now_selected),
+                ("Desativar" if active else "Ativar", self.toggle_selected),
+                ("Eliminar…", self.delete_selected),
+            ],
+        )
 
     def selected_id(self) -> Optional[int]:
         row = self.table.currentRow()

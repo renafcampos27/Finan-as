@@ -71,7 +71,7 @@ def _load_movements(win):
 
 def test_every_page_is_one_click_from_a_single_menu_entry() -> None:
     entries = [item.key for group in NAVIGATION_GROUPS for item in group.items]
-    assert len(entries) == 12 and len(NAVIGATION_GROUPS) == 3
+    assert len(entries) == 11 and len(NAVIGATION_GROUPS) == 3
     homes = [key for space in WORKSPACES for key in space.page_keys]
     assert len(homes) == len(set(homes))
     assert all(space.primary_key in entries for space in WORKSPACES)

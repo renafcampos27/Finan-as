@@ -13,7 +13,6 @@ from typing import Any
 
 _EXPORTS = {
     "AIAssistantPage": ("ui.pages.ai", "AIAssistantPage"),
-    "AssistantPage": ("ui.pages.ai", "AssistantPage"),
     "BudgetsPage": ("ui.pages.planning", "BudgetsPage"),
     "CompoundInterestPage": ("ui.pages.tools", "CompoundInterestPage"),
     "DataManagementPage": ("ui.pages.data_management", "DataManagementPage"),

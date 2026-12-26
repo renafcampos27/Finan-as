@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import sys
 from datetime import date
-from typing import TYPE_CHECKING, Optional
+from typing import TYPE_CHECKING, Any, Optional
 
 from utils.qt_runtime import configure_qt_runtime
 
@@ -29,6 +29,8 @@ except Exception as exc:  # pragma: no cover - PySide6 missing on the user's PC.
     sys.exit(1)
 
 from ui.components import GlassCard, MetricCard
+from ui.components.item_cards import CardView, ItemSpec
+from ui.components.linked_tabs import LinkedTabs
 from ui.core import BasePage, clear_layout_recursive
 from ui.core.smart_table import SmartTableWidgetItem as QTableWidgetItem
 from ui.dialogs import PlannedPurchaseDialog
@@ -101,9 +103,11 @@ class PlanningPage(BasePage):
             self.add_purchase,
         )
         self.add_page_actions(top)
+        self.body.addWidget(LinkedTabs(self, "goals", "planeador"))
         self.body.addLayout(self.summary)
         self.body.addWidget(card)
         self.body.addWidget(self.scenarios)
+        self.card_view = CardView(self, card, self.table, "purchases_view")
         self.add_btn.clicked.connect(self.add_purchase)
         self.edit_btn.clicked.connect(self.edit_selected)
         self.bought_btn.clicked.connect(self.mark_as_bought)
@@ -177,10 +181,12 @@ class PlanningPage(BasePage):
 
         self.table.setRowCount(len(rows))
         self.show_empty_state(self.empty_state, self.table, not rows)
+        specs: list[ItemSpec] = []
         for row_index, row in enumerate(rows):
             target = safe_float(row["target_amount"])
             saved = safe_float(row["saved_amount"])
             progress = saved / target * 100 if target else 0
+            specs.append(self._purchase_card(row, target, saved, progress))
             values = [
                 row["id"],
                 row["name"],
@@ -219,6 +225,8 @@ class PlanningPage(BasePage):
                     )
                 self.table.setItem(row_index, column, item)
 
+        self.card_view.set_items(specs, nothing=not rows)
+
         self.clear(self.scenarios.v)
         self.scenarios.v.addWidget(QLabel("Cenários rápidos"))
         for monthly_change in (25, 50, 100, 150):
@@ -231,6 +239,34 @@ class PlanningPage(BasePage):
             )
             label.setWordWrap(True)
             self.scenarios.v.addWidget(label)
+
+    def _purchase_card(
+        self, row: Any, target: float, saved: float, progress: float
+    ) -> ItemSpec:
+        privacy = self.app.theme.privacy
+        wanted = table_date(row["desired_date"])
+        missing = max(0.0, target - saved)
+        details = [f"Faltam {eur(missing, privacy)}" if missing else "Já tens o dinheiro"]
+        if wanted:
+            details.append(f"para {wanted}")
+        priority = str(row["priority"] or "")
+        return ItemSpec(
+            int(row["id"]),
+            "🛒",
+            GREEN if progress >= 100 else BLUE,
+            str(row["name"] or "Compra"),
+            eur(target, privacy),
+            detail=" · ".join(details),
+            progress=progress,
+            progress_text=percent(progress),
+            status=f"Prioridade {priority.casefold()}" if priority else "",
+            status_colour={"Alta": RED, "Média": ORANGE}.get(priority, GREEN),
+            primary=("✓ Já comprei", self.mark_as_bought),
+            actions=[
+                ("Editar…", self.edit_selected),
+                ("Eliminar…", self.delete_selected),
+            ],
+        )
 
     def add_purchase(self) -> None:
         dialog = PlannedPurchaseDialog(self.app)
