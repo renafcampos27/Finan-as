@@ -122,19 +122,9 @@ def test_bug_combobox_crash_001_safe_year_from_combo_unit():
 
 
 def test_bug_combobox_crash_001_reports_page_ym_resilience():
-    """MonthlyReviewPage and ScoreDetailsPage .ym() must never raise ValueError on empty year."""
-    from ui.pages.reports import MonthlyReviewPage, ScoreDetailsPage
+    """ScoreDetailsPage .ym() must never raise ValueError on empty year."""
+    from ui.pages.reports import ScoreDetailsPage
 
-    # MonthlyReviewPage
-    m_page = MagicMock(spec=MonthlyReviewPage)
-    m_page.year = MagicMock()
-    m_page.year.currentText.return_value = ""
-    m_page.month = MagicMock()
-    m_page.month.currentIndex.return_value = 0  # Janeiro
-    ym = MonthlyReviewPage.ym(m_page)
-    assert ym == f"{date.today().year:04d}-01"
-
-    # ScoreDetailsPage
     s_page = MagicMock(spec=ScoreDetailsPage)
     s_page.year = MagicMock()
     s_page.year.currentText.return_value = "   "

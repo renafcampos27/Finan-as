@@ -15,7 +15,6 @@ from database.repo import Repo
 from ui.components.chat import ChatInput, ChatView, safe_markdown
 from ui.components.month_review import (
     ReviewPointsCard,
-    TopCategoriesCard,
     review_points,
 )
 from ui.components.month_tabs import MonthTabs
@@ -96,22 +95,18 @@ def test_empty_pages_say_how_to_start(window):
 
 
 def test_month_pages_are_one_tab_and_share_the_month(window):
-    space = workspace_for_page("revisao")
+    space = workspace_for_page("historico")
     assert space.primary_key == "analises"
     assert {item.key for item in space.items if item.inside == "panorama"} == {
-        "revisao", "historico",
+        "historico",
     }
     window.repo.add_transaction("2026-03-05", "Café", -4, "Restaurantes", "Conta principal")
     window.goto("panorama")
     page = window.pages["panorama"]
-    for combo in (page.year, window.pages["revisao"].year):
-        if combo.findText("2026") < 0:
-            combo.addItem("2026")
+    if page.year.findText("2026") < 0:
+        page.year.addItem("2026")
     page.show_month("2026-03")
-    page.section_bar.buttons["revisao"].click()
-    review = window.pages["revisao"]
-    assert (window._current_page_key, review.shown_month()) == ("revisao", "2026-03")
-    review.findChild(MonthTabs).buttons["historico"].click()
+    page.section_bar.buttons["historico"].click()
     notes = window.pages["historico"]
     assert (window._current_page_key, notes.shown_month()) == ("historico", "2026-03")
     assert notes.findChild(MonthTabs).active == "historico"
@@ -132,17 +127,6 @@ def test_review_lists_only_what_needs_a_look(qapp):
     card.buttons["duplicates"].click()
     assert opened == ["duplicates"]
     assert points[0].text == "movimento sem categoria certa"
-
-
-def test_review_hides_names_in_privacy_mode(qapp):
-    card = TopCategoriesCard(lambda _name: None)
-    card.set_categories([("Saúde", 30.0)], 60.0, privacy=True)
-    texts = [
-        card.grid.itemAt(i).widget().text()
-        for i in range(card.grid.count())
-        if hasattr(card.grid.itemAt(i).widget(), "text")
-    ]
-    assert not any("Saúde" in text or "30" in text for text in texts)
 
 
 def test_answers_cannot_load_files_or_links():

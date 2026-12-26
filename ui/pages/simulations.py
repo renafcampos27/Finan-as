@@ -68,6 +68,7 @@ from ui.core import (
 from ui.core.smart_table import SmartTableWidgetItem as QTableWidgetItem
 from utils.helpers import (
     decimal_comma,
+    decimal_commas,
     BLUE,
     GREEN,
     ORANGE,
@@ -137,19 +138,19 @@ class HabitSimulationsPage(BasePage):
         view_layout.setSpacing(4)
         self.view_group = QButtonGroup(self)
         self.view_group.setExclusive(True)
-        self.simulate_view_btn = QPushButton("🧪 Simular Hábitos")
+        self.simulate_view_btn = QPushButton("Simular Hábitos")
         self.simulate_view_btn.setCheckable(True)
         self.simulate_view_btn.setProperty("viewKey", "simulate")
         self.simulate_view_btn.setObjectName("SectionTab")
-        self.plans_view_btn = QPushButton("📈 Planos (0)")
+        self.plans_view_btn = QPushButton("Planos (0)")
         self.plans_view_btn.setCheckable(True)
         self.plans_view_btn.setProperty("viewKey", "plans")
         self.plans_view_btn.setObjectName("SectionTab")
-        self.fire_view_btn = QPushButton("🔥 Independência FIRE")
+        self.fire_view_btn = QPushButton("Viver do que tenho")
         self.fire_view_btn.setCheckable(True)
         self.fire_view_btn.setProperty("viewKey", "fire")
         self.fire_view_btn.setObjectName("SectionTab")
-        self.crisis_view_btn = QPushButton("⚡ Crises passadas")
+        self.crisis_view_btn = QPushButton("Crises passadas")
         self.crisis_view_btn.setCheckable(True)
         self.crisis_view_btn.setProperty("viewKey", "crisis")
         self.crisis_view_btn.setObjectName("SectionTab")
@@ -201,7 +202,7 @@ class HabitSimulationsPage(BasePage):
         self.real_data_preview_btn.setAccessibleName(
             "Pré-visualizar valores calculados a partir dos meus movimentos"
         )
-        self.audit_movements_btn = QPushButton("🔍 Rever movimentos")
+        self.audit_movements_btn = QPushButton("Rever movimentos")
         self.audit_movements_btn.setObjectName("CardAction")
         self.audit_movements_btn.setToolTip(
             "Escolher os movimentos usados para calcular a média real deste hábito"
@@ -290,13 +291,13 @@ class HabitSimulationsPage(BasePage):
         self.apply_preview_btn = QPushButton("Aplicar ao cenário")
         self.apply_preview_btn.setObjectName("Primary")
         self.apply_preview_btn.hide()
-        self.save_plan_btn = QPushButton("🎯 Guardar como plano")
-        self.save_plan_btn.setObjectName("Primary")
+        self.save_plan_btn = QPushButton("Guardar como plano")
+        self.save_plan_btn.setObjectName("Secondary")
         self.save_plan_btn.setToolTip(
             "Guardar este cenário e acompanhar o custo planeado face ao custo real"
         )
         self.save_plan_btn.hide()
-        self.reset_preset_btn = QPushButton("↺ Repor")
+        self.reset_preset_btn = QPushButton("Repor")
         self.reset_preset_btn.setToolTip("Voltar aos valores iniciais deste hábito")
         self.reset_preset_btn.setObjectName("CardAction")
         for button in (
@@ -481,17 +482,18 @@ class HabitSimulationsPage(BasePage):
         # FIRE Planning Card (Visual Lab 2.0)
         # -------------------------------------------------------------
         self.fire_card = GlassCard(
-            "🔥 Quando podes viver do que tens",
+            "🏖️ Viver do que tenho",
             strong=True,
             accent="#FF9500",
         )
         self.fire_card.setProperty("pageCardKey", "fire_planning")
         self.fire_card.set_note(
             "method",
-            "Modela os 5 marcos FIRE (Coast, Barista, Lean, Standard e Fat), analisa a matriz "
-            "de sensibilidade SWR e compara visualmente 30 anos de levantamentos sob crises históricas.",
+            "Compara cinco formas de viver do que tens, "
+            "quanto podes levantar por ano e 30 anos com crises como as do passado.",
         )
 
+        self._fire_edited = False
         self.fire_capital_spin = EuroSpinBox(self)
         self.fire_capital_spin.setRange(0.0, 50_000_000.0)
         self.fire_capital_spin.setSingleStep(5_000.0)
@@ -523,7 +525,7 @@ class HabitSimulationsPage(BasePage):
         self.fire_scenario_combo = QComboBox(self)
         for label, key in (
             ("Todos os cenários", "all"),
-            ("Guyton-Klinger (Dinâmico)", "guyton_klinger"),
+            ("Ajustado ano a ano", "guyton_klinger"),
             ("Dot-com (2000)", "dotcom_2000"),
             ("Crise 2008 (GFC)", "gfc_2008"),
             ("Estagflação (1973)", "stagflation_1973"),
@@ -723,6 +725,7 @@ class HabitSimulationsPage(BasePage):
             # instead of recomputing milestones and both 30-year simulations
             # on every tick (main-thread lock-up).
             spin.valueChanged.connect(self._queue_fire_recalc)
+            spin.valueChanged.connect(self._fire_was_edited)
         self.fire_scenario_combo.currentIndexChanged.connect(self._queue_fire_recalc)
         self.crisis_scenario_combo.currentIndexChanged.connect(
             lambda _i: self._update_crisis_backtest()
@@ -1023,6 +1026,7 @@ class HabitSimulationsPage(BasePage):
         if selected == "plans":
             self.plans_card.refresh()
         elif selected == "fire":
+            self._fill_fire_from_profile()
             self._update_fire_calculations()
         elif selected == "crisis":
             self._update_crisis_backtest()
@@ -1178,7 +1182,7 @@ class HabitSimulationsPage(BasePage):
         lower_text = percent(swr_lower_trigger, fire_privacy) if swr_lower_trigger is not None else "—"
         activation_text = "•••" if fire_privacy else str(gk_activations)
         self.fire_gk_label.setText(
-            f"<b>Simulação Guyton-Klinger (30 anos, retorno real {growth:g}%/ano · inflação {assumed_inflation_pct:g}%):</b> "
+            f"<b>Levantar e ajustar ano a ano (30 anos, retorno real {decimal_commas(f"{growth:g}")}%/ano · inflação {assumed_inflation_pct:g}%):</b> "
             f"{gk_status} · Saldo nominal final: <b>{eur(gk_final, fire_privacy)}</b> · "
             f"Levantamento ajustado em {activation_text} ano(s)."
         )
@@ -1220,7 +1224,7 @@ class HabitSimulationsPage(BasePage):
         self.fire_srr_label.setText(" · ".join(summary_parts))
         self._explain(
             self.fire_srr_label,
-            "Saldos em euros de hoje (poder de compra constante). A curva Guyton-Klinger "
+            "Saldos em euros de hoje (poder de compra constante). A curva «ajustado ano a ano» "
             "mostra saldo nominal, com losangos nos anos em que o levantamento muda "
             "(↑ Prosperidade +10% / ↓ Preservação −10%).",
         )
@@ -1299,7 +1303,7 @@ class HabitSimulationsPage(BasePage):
             )
 
     def _plan_count_changed(self, count: int) -> None:
-        self.plans_view_btn.setText(f"📈 Planos ({max(0, int(count))})")
+        self.plans_view_btn.setText(f"Planos ({max(0, int(count))})")
 
     def apply_card_preferences(self) -> None:
         super().apply_card_preferences()
@@ -1614,7 +1618,7 @@ class HabitSimulationsPage(BasePage):
         self.real_data_preview_btn.setVisible(available)
         if available:
             count = int(data.get("transaction_count", 0) or 0)
-            self.audit_movements_btn.setText(f"🔍 Rever {count} usados")
+            self.audit_movements_btn.setText(f"Rever {count} usados")
             active = int(data.get("active_months", 0) or 0)
             coverage = int(data.get("coverage_months", 0) or 0)
             frequency = safe_float(data.get("suggested_frequency"))
@@ -1644,7 +1648,7 @@ class HabitSimulationsPage(BasePage):
                 f"{self._month_span_label(str(data.get('period_end') or ''))}{revised}."
             )
         else:
-            self.audit_movements_btn.setText("🔍 Rever movimentos")
+            self.audit_movements_btn.setText("Rever movimentos")
             coverage = int(data.get("coverage_months", 0) or 0)
             self.calibration_title.setText(
                 "📚 Ainda não há movimentos teus deste hábito"
@@ -1682,6 +1686,36 @@ class HabitSimulationsPage(BasePage):
         self._average_savings = safe_float(context.get("average_savings"))
         self._income_reference_name = str(context.get("reference_name") or "salário")
         self._context_months = int(context.get("context_months", 0) or 0)
+
+    def _fire_was_edited(self, _value: float) -> None:
+        self._fire_edited = True
+
+    def _fill_fire_from_profile(self) -> None:
+        """Start from what the user has and spends, until a value is changed."""
+        if self._fire_edited:
+            return
+        worth = self.analytics_service.net_worth_snapshot()
+        months = [
+            row
+            for row in self.analytics_service.monthly_summary(13)
+            if not row.get("partial")
+            and (safe_float(row.get("income")) > 0 or safe_float(row.get("expenses")) > 0)
+        ][-12:]
+        if not months:
+            return
+        capital = sum(safe_float(worth.get(key)) for key in ("liquid_assets", "investment_assets"))
+        yearly = {
+            key: sum(safe_float(row.get(key)) for row in months) / len(months) * 12
+            for key in ("expenses", "savings")
+        }
+        for spin, value in (
+            (self.fire_capital_spin, capital - safe_float(worth.get("total_liabilities"))),
+            (self.fire_expenses_spin, yearly["expenses"]),
+            (self.fire_savings_spin, yearly["savings"]),
+        ):
+            spin.blockSignals(True)
+            spin.setValue(max(0.0, round(value)))
+            spin.blockSignals(False)
 
     def _load_goals(self) -> None:
         rows = [dict(row) for row in self.repo.goals()]
@@ -1840,6 +1874,7 @@ class HabitSimulationsPage(BasePage):
         self._recalculate(persist=False)
         self.plans_card.refresh()
         if self._current_view == "fire":
+            self._fill_fire_from_profile()
             self._update_fire_calculations()
         elif self._current_view == "crisis":
             self._update_crisis_backtest()

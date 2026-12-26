@@ -19,6 +19,7 @@ from PySide6.QtWidgets import (
 )
 
 from ui.core.theme import Theme
+from services.payments import next_business_day
 from utils.helpers import PT_MONTHS, eur, row_get, safe_float
 
 
@@ -55,8 +56,10 @@ def build_monthly_bill_events(
     month: int,
     scheduled_payments: Iterable[Any],
     subscriptions: Iterable[Any],
+    paid: Iterable[tuple[str, int]] = (),
 ) -> dict[int, list[dict[str, Any]]]:
     """Map day-of-month (1..31) -> list of recurring bills & subscriptions due in (year, month)."""
+    paid = set(paid)
     _, days_in_month = calendar.monthrange(int(year), int(month))
     month_first = date(int(year), int(month), 1)
     month_last = date(int(year), int(month), days_in_month)
@@ -70,14 +73,21 @@ def build_monthly_bill_events(
         if start_d is not None and start_d > month_last:
             continue
         months_total = int(row_get(row, "months_total", 0) or 0)
-        if months_total > 0 and start_d is not None:
+        interval = max(1, int(row_get(row, "interval_months", 1) or 1))
+        if start_d is not None:
             elapsed = (year - start_d.year) * 12 + (month - start_d.month)
-            if elapsed < 0 or elapsed >= months_total:
+            if elapsed < 0 or elapsed % interval:
+                continue
+            if 0 < months_total <= elapsed // interval:
                 continue
         raw_day = int(row_get(row, "debit_day", 1) or 1)
         due_day = max(1, min(days_in_month, raw_day))
         if start_d is not None and date(year, month, due_day) < start_d:
             continue
+        # The bank moves a weekend debit to the next working day.
+        shifted = next_business_day(date(year, month, due_day))
+        due_day = shifted.day if shifted.month == month else due_day
+        payment_id = int(row_get(row, "id", 0) or 0)
         income = str(row_get(row, "flow_kind", "expense") or "expense") == "income"
         by_day.setdefault(due_day, []).append(
             {
@@ -88,6 +98,8 @@ def build_monthly_bill_events(
                 "category": str(row_get(row, "category") or "Compromissos"),
                 "method": str(row_get(row, "payment_method") or ""),
                 "day": due_day,
+                "id": payment_id,
+                "paid": ("scheduled", payment_id) in paid,
             }
         )
 
@@ -116,6 +128,8 @@ def build_monthly_bill_events(
                 "category": str(row_get(row, "category") or "Subscrições"),
                 "method": str(row_get(row, "payment_method") or ""),
                 "day": due_day,
+                "id": int(row_get(row, "id", 0) or 0),
+                "paid": ("subscription", int(row_get(row, "id", 0) or 0)) in paid,
             }
         )
 
@@ -259,7 +273,8 @@ class _CalendarDayCell(QFrame):
                     pill_bg = "rgba(34, 197, 94, 0.24)" if dark else "rgba(34, 197, 94, 0.16)"
                     pill_fg = "#BBF7D0" if dark else "#166534"
                 label_txt = "Débito" if privacy else str(ev.get("name") or "")[:15]
-                pill = QLabel(f"{'↻ ' if is_sub else '• '}{label_txt}")
+                mark = "✓ " if ev.get("paid") else "↻ " if is_sub else "• "
+                pill = QLabel(f"{mark}{label_txt}")
                 pill.setStyleSheet(
                     f"background: {pill_bg}; color: {pill_fg}; border-radius: 5px; "
                     "padding: 1px 5px; font-size: 10px; font-weight: 600;"
@@ -279,6 +294,7 @@ class BillCalendarWidget(QFrame):
     """Interactive 7x5 monthly visual calendar for scheduled payments and subscriptions."""
 
     day_selected = Signal(int, int, int)
+    settle_requested = Signal(str, int)
 
     def __init__(
         self,
@@ -294,6 +310,7 @@ class BillCalendarWidget(QFrame):
         self.selected_day: Optional[int] = today.day
         self._scheduled_rows: list[Any] = []
         self._subscription_rows: list[Any] = []
+        self._paid_in: Callable[[int, int], Iterable[tuple[str, int]]] | None = None
         self._events_by_day: dict[int, list[dict[str, Any]]] = {}
         self._cells: list[_CalendarDayCell] = []
 
@@ -367,6 +384,9 @@ class BillCalendarWidget(QFrame):
         self.detail_body.setWordWrap(True)
         detail_lay.addWidget(self.detail_title)
         detail_lay.addWidget(self.detail_body)
+        self.settle_row = QHBoxLayout()
+        self.settle_row.setSpacing(8)
+        detail_lay.addLayout(self.settle_row)
         root.addWidget(self.detail_frame)
 
         self.prev_btn.clicked.connect(self.prev_month)
@@ -378,7 +398,9 @@ class BillCalendarWidget(QFrame):
         self,
         scheduled_payments: Iterable[Any],
         subscriptions: Iterable[Any],
+        paid_in: Callable[[int, int], Iterable[tuple[str, int]]] | None = None,
     ) -> None:
+        self._paid_in = paid_in
         self._scheduled_rows = list(scheduled_payments or [])
         self._subscription_rows = list(subscriptions or [])
         self._rebuild()
@@ -427,6 +449,7 @@ class BillCalendarWidget(QFrame):
             self.current_month,
             self._scheduled_rows,
             self._subscription_rows,
+            self._paid_in(self.current_year, self.current_month) if self._paid_in else (),
         )
 
         month_name = PT_MONTHS[self.current_month - 1].capitalize()
@@ -435,12 +458,24 @@ class BillCalendarWidget(QFrame):
             f"font-size: 16px; font-weight: 800; color: {text_col};"
         )
 
-        month_events = [ev for day in self._events_by_day.values() for ev in day]
+        today = date.today()
+        over = (self.current_year, self.current_month) < (today.year, today.month)
+        month_events = [
+            ev
+            for day in self._events_by_day.values()
+            for ev in day
+            if over or not ev.get("paid")
+        ]
         to_receive = _total(month_events, income=True)
         badge_bg = "rgba(37, 99, 235, 0.22)" if dark else "rgba(219, 234, 254, 0.85)"
         self.month_total_badge.setText(
-            f"A pagar {eur(_total(month_events, income=False), privacy)}"
-            + (f"  ·  A receber {eur(to_receive, privacy)}" if to_receive else "")
+            f"{'Contas' if over else 'Falta pagar'} "
+            f"{eur(_total(month_events, income=False), privacy)}"
+            + (
+                f"  ·  {'Receitas' if over else 'Falta receber'} {eur(to_receive, privacy)}"
+                if to_receive
+                else ""
+            )
         )
         self.month_total_badge.setStyleSheet(
             f"background: {badge_bg}; color: {'#93C5FD' if dark else '#1D4ED8'}; "
@@ -453,7 +488,6 @@ class BillCalendarWidget(QFrame):
             )
 
         first_wd, days_in_month = calendar.monthrange(self.current_year, self.current_month)
-        today = date.today()
         needs_sixth_row = (first_wd + days_in_month) > 35
 
         for idx, cell in enumerate(self._cells):
@@ -508,12 +542,36 @@ class BillCalendarWidget(QFrame):
                 cat_txt = "—" if privacy else str(ev["category"])
                 icon = {"subscription": "🟣", "income": "🟢"}.get(ev["kind"], "🔵")
                 parts.append(
-                    f"{icon} <b>{name_txt}</b> ({ev['badge']} · {cat_txt}) — <b>{eur(ev['amount'], privacy)}</b>"
+                    f"{'✓' if ev.get('paid') else icon} <b>{name_txt}</b> ({ev['badge']} · {cat_txt}) — <b>{eur(ev['amount'], privacy)}</b>"
                 )
             self.detail_body.setText("<br>".join(parts))
+        self._offer_to_settle([] if privacy or over else day_events)
         self.detail_body.setStyleSheet(
             f"font-size: 12px; color: {text_col}; background: transparent;"
         )
+
+
+    def _offer_to_settle(self, events: list[dict[str, Any]]) -> None:
+        """One button for each bill of the day that is still to be paid."""
+        while self.settle_row.count():
+            old = self.settle_row.takeAt(0).widget()
+            if old is not None:
+                old.hide()
+                old.deleteLater()
+        for ev in events:
+            if ev.get("paid") or not ev.get("id") or self._paid_in is None:
+                continue
+            words = "Já recebi" if ev["kind"] == "income" else "Já paguei"
+            button = QPushButton(f"{words} · {ev['name']}" if len(events) > 1 else words)
+            button.setObjectName("DecisionAction")
+            button.setCursor(Qt.PointingHandCursor)
+            button.setAccessibleName(f"{words}: {ev['name']}")
+            kind = "subscription" if ev["kind"] == "subscription" else "scheduled"
+            button.clicked.connect(
+                lambda _checked=False, kind=kind, key=ev["id"]: self.settle_requested.emit(kind, key)
+            )
+            self.settle_row.addWidget(button)
+        self.settle_row.addStretch(1)
 
 
 __all__ = ["BillCalendarWidget", "build_monthly_bill_events"]

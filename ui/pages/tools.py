@@ -19,7 +19,7 @@ from utils.qt_runtime import configure_qt_runtime
 configure_qt_runtime()
 
 try:
-    from PySide6.QtCore import Qt
+    from PySide6.QtCore import Qt, QTimer
     from PySide6.QtWidgets import (
         QCheckBox,
         QComboBox,
@@ -65,6 +65,7 @@ from ui.core.page import BasePage
 from ui.core.form_accessibility import bind_field
 from ui.core.smart_table import SmartTableWidgetItem as QTableWidgetItem
 from ui.core.widgets import EuroSpinBox, busy_cursor
+from ui.components.category_picker import fill_categories
 from ui.components.cards import EmptyStateWidget, GlassCard, MetricCard
 from ui.components.charts import CompoundInterestChart, DonutChart
 from services.finance_math import (
@@ -88,6 +89,8 @@ _FALLBACK_MONTH_OFFSETS = (1, 2, 3)
 
 
 class SplitsPage(BasePage):
+    NEEDS_MOVEMENTS = True
+
     """Smart transaction splitting focused purely on splitting a single expense."""
 
     def __init__(self, app: "LiquidFinanceApp"):
@@ -659,12 +662,15 @@ class SmartImportPage(BasePage):
         self._review_dialog = None
         self.account_nature = "bank"
         self._existing_rows = 0
+        self._review_base: ImportReviewBatch | None = None
+        self._chosen_categories: dict[str, str] = {}
+        self._dates_unclear = False
         top = QGridLayout()
         self.open_btn = QPushButton("Abrir extrato")
         self.open_btn.setObjectName("Primary")
         self.import_btn = QPushButton("Importar movimentos")
         self.import_btn.setEnabled(False)
-        self.review_btn = QPushButton("Rever categorias e linhas…")
+        self.review_btn = QPushButton("Rever linha a linha")
         self.review_btn.setEnabled(False)
         self.review_btn.setAccessibleName("Rever todas as linhas e sugestões do lote")
         self.ignore_dup = QCheckBox("Ignorar apenas duplicados certos")
@@ -682,13 +688,30 @@ class SmartImportPage(BasePage):
         self.account_nature_label = QLabel("Conta: bancária / não identificada")
         self.account_nature_label.setWordWrap(True)
         self.account_nature_label.setMinimumWidth(0)
+        self.into_account = QComboBox()
+        self.into_account.setAccessibleName("Conta onde entram os movimentos")
+        into = QWidget()
+        into_line = QHBoxLayout(into)
+        into_line.setContentsMargins(0, 0, 0, 0)
+        into_line.addWidget(QLabel("Para a conta"))
+        into_line.addWidget(self.into_account, 1)
+        self.into_box = into
+        self.options_btn = QPushButton("Colunas e opções")
+        self.options_btn.setCheckable(True)
+        self.open_btn.setObjectName("Secondary")
+        self.import_btn.setObjectName("Primary")
         for index, control in enumerate([
-            self.open_btn, self.ignore_dup, self.apply_rules, self.is_credit_card,
-            self.account_nature_label, self.review_btn, self.import_btn,
+            into, self.review_btn, self.options_btn, self.open_btn, self.import_btn,
         ]):
-            top.addWidget(control, index // 4, index % 4)
-        self.register_responsive_grid(top, max_columns=4, min_column_width=220)
+            top.addWidget(control, 0, index)
+        self.register_responsive_grid(top, max_columns=5, min_column_width=180)
         map_card = GlassCard("Colunas do ficheiro", strong=True)
+        switches = QHBoxLayout()
+        for control in (
+            self.ignore_dup, self.apply_rules, self.is_credit_card, self.account_nature_label,
+        ):
+            switches.addWidget(control)
+        map_card.v.addLayout(switches)
         grid = QGridLayout()
         map_card.v.addLayout(grid)
         self.map_date = QComboBox()
@@ -795,11 +818,19 @@ class SmartImportPage(BasePage):
         steps = QVBoxLayout(self.steps_panel)
         steps.setContentsMargins(0, 0, 0, 0)
         steps.setSpacing(self.body.spacing())
-        steps.addWidget(map_card)
         steps.addWidget(card)
+        # Its own host: the card also follows the page's show/hide preferences.
+        self.options_panel = QWidget()
+        options_line = QVBoxLayout(self.options_panel)
+        options_line.setContentsMargins(0, 0, 0, 0)
+        options_line.addWidget(map_card)
+        steps.addWidget(self.options_panel)
         self.body.addWidget(self.steps_panel)
         self._show_import_steps()
         self.open_btn.clicked.connect(self.open_csv)
+        self.options_btn.toggled.connect(lambda _shown: self._show_import_steps())
+        self.into_account.currentIndexChanged.connect(self.populate_preview)
+        self.preview.cellClicked.connect(self._edit_category)
         self.import_btn.clicked.connect(self.import_rows)
         self.review_btn.clicked.connect(self.review_rows)
         for c in [
@@ -839,6 +870,7 @@ class SmartImportPage(BasePage):
         self.broker_import_status.setText(
             "\n".join(lines) or "Corretoras · sem movimentos importados confirmados"
         )
+        self.broker_import_status.setVisible(bool(lines))
 
     def _show_import_steps(self) -> None:
         """Ask for the file first; its options only make sense afterwards."""
@@ -846,6 +878,47 @@ class SmartImportPage(BasePage):
         self.start_card.setVisible(not loaded)
         self.controls_panel.setVisible(loaded)
         self.steps_panel.setVisible(loaded)
+        needed = not self.map_date.currentText() or not self.map_desc.currentText()
+        self.options_panel.setVisible(self.options_btn.isChecked() or needed or self._dates_unclear)
+        # A file that says the account of each line decides by itself.
+        self.into_box.setVisible(not self.map_account.currentText())
+
+    def _fill_accounts(self) -> None:
+        names = [str(row["name"]) for row in self.repo.financial_accounts()]
+        if "Conta principal" not in names:
+            names.insert(0, "Conta principal")
+        chosen = self.into_account.currentText() or str(self.import_service.last_account())
+        self.into_account.blockSignals(True)
+        self.into_account.clear()
+        self.into_account.addItems(names)
+        self.into_account.setCurrentIndex(max(0, self.into_account.findText(chosen)))
+        self.into_account.blockSignals(False)
+
+    def _edit_category(self, row: int, column: int) -> None:
+        """Choose the category in the table; equal descriptions follow it."""
+        batch = self._review_batch
+        if column != 3 or batch is None or self.app.theme.privacy:
+            return
+        shown = [entry for entry in batch.rows if entry.decision != "exclude"]
+        if row >= len(shown):
+            return
+        entry = shown[row].effective
+        kind = "income" if entry.amount > 0 else "expense"
+        combo = QComboBox(self.preview)
+        fill_categories(combo, [r["name"] for r in self.repo.category_rows(kind)])
+        combo.setCurrentIndex(combo.findText(entry.category))
+        self.preview.setCellWidget(row, column, combo)
+
+        def choose(_index: int) -> None:
+            name = combo.currentText()
+            self._chosen_categories[entry.description] = name
+            self._review_batch = self.import_service.choose_category(
+                self._review_batch, entry.description, name
+            )
+            QTimer.singleShot(0, self, self.populate_preview)
+
+        combo.activated.connect(choose)
+        combo.showPopup()
 
     def open_csv(self):
         path, _ = QFileDialog.getOpenFileName(
@@ -926,6 +999,8 @@ class SmartImportPage(BasePage):
         finally:
             for combo in mapping_combos:
                 combo.blockSignals(False)
+        self._chosen_categories = {}
+        self._fill_accounts()
         self.populate_preview()
         return True
 
@@ -941,11 +1016,13 @@ class SmartImportPage(BasePage):
             "method": self.map_method.currentText(),
             "merchant": self.map_merchant.currentText(),
             "reference": self.map_reference.currentText(),
+            "into_account": self.into_account.currentText(),
         }
 
     def save_import_mapping(self) -> None:
         try:
             self.import_service.save_mapping(self.import_mapping())
+            self.import_service.remember_account(self.into_account.currentText())
         except Exception as exc:
             log_exception("Failed to save smart import mapping", exc)
 
@@ -1053,12 +1130,16 @@ class SmartImportPage(BasePage):
         reviewer = getattr(type(self.import_service), "review_batch", None)
         if callable(reviewer):
             fresh = self.import_service.review_batch(self.rows, self.import_mapping(), **self._review_options())
-            previous = self._review_batch
+            previous = self._review_base if self._review_batch is not None else None
             if previous is None or any(getattr(previous, key) != getattr(fresh, key) for key in (
                 "source_rows_json", "mapping_json", "options_json", "rules_fingerprint",
                 "catalogue_fingerprint", "snapshot_fingerprint",
             )):
-                self._review_batch = fresh
+                self._review_base = fresh
+                chosen = fresh.suggestions_accepted()
+                for description, category in self._chosen_categories.items():
+                    chosen = self.import_service.choose_category(chosen, description, category)
+                self._review_batch = chosen
             result = self.import_service.review_preview(self._review_batch, limit=80)
             self.review_btn.setEnabled(True)
         else:
@@ -1073,6 +1154,9 @@ class SmartImportPage(BasePage):
                 invert_signs=self.is_credit_card.isChecked(),
                 date_format=str(self.date_format.currentData() or ""),
             )
+        self._dates_unclear = bool(result.ambiguous_dates)
+        self._show_import_steps()
+        self.preview.clearContents()
         self.preview.setRowCount(len(result.rows))
         for i, preview_row in enumerate(result.rows):
             transaction = preview_row.transaction
@@ -1115,12 +1199,18 @@ class SmartImportPage(BasePage):
             if getattr(self, "detected_bank", None)
             else ""
         )
-        summary = (
-            f"{bank_badge}<b>{result.total}</b> linha(s) validadas · a apresentar {len(result.rows)} "
-            f"· certos {result.certain_duplicates} · prováveis {result.probable_duplicates} "
-            f"· possíveis {result.possible_duplicates} · a rever {result.invalid}"
+        repeated = (
+            result.certain_duplicates + result.probable_duplicates + result.possible_duplicates
         )
-        context_line = f"<br>Ficheiro: {html_text(self.csv_encoding)}" if self.csv_encoding else ""
+        summary = f"{bank_badge}<b>{result.total}</b> movimento(s)"
+        for count, text in (
+            (repeated, "já registado(s) ou repetido(s)"),
+            (result.invalid, "a rever"),
+            (result.total - len(result.rows), "não mostrado(s) aqui"),
+        ):
+            if count > 0:
+                summary += f" · {count} {text}"
+        context_line = ""
 
         warning_line = (
             "<br>⚠️ " + " · ".join(html_text(str(warning)) for warning in self.csv_warnings) if self.csv_warnings else ""
@@ -1141,11 +1231,8 @@ class SmartImportPage(BasePage):
         self.import_btn.setEnabled(not result.ambiguous_dates)
         if self._review_batch is not None:
             pending = self._review_batch.pending_count
-            summary += (
-                f"<br>Revisão do lote completo: {pending} sugestão(ões) pendente(s) "
-                f"· {self._review_batch.excluded_count} linha(s) excluída(s). "
-                "Abre a revisão para aceitar, rejeitar ou excluir; nenhuma regra nova será criada."
-            )
+            if self._review_batch.excluded_count:
+                summary += f" · {self._review_batch.excluded_count} excluída(s)"
             self.import_btn.setEnabled(
                 not result.ambiguous_dates and not pending and result.total > result.invalid
             )
@@ -1270,15 +1357,18 @@ class SmartImportPage(BasePage):
             self.import_status.setText(
                 self.import_status.text() + "<br>⚠️ " + html_text(left_out).replace("\n", "<br>")
             )
-        message = (
-            f"Importação concluída.\nCriados: {result.created}\n"
-            f"Ignorados: {result.skipped}"
-        )
         if left_out:
             # The reasons quote the file, so they are escaped as rich text.
-            message = html_text(f"{message}\n\n{left_out}").replace("\n", "<br>")
-        QMessageBox.information(self, APP_TITLE, message)
-        self.app.notify_data_changed()
+            message = (
+                f"Importação concluída.\nCriados: {result.created}\n"
+                f"Ignorados: {result.skipped}\n\n{left_out}"
+            )
+            QMessageBox.information(
+                self, APP_TITLE, html_text(message).replace("\n", "<br>")
+            )
+        self.app.notify_data_changed(
+            f"{result.created} movimento(s) importado(s), {result.skipped} ignorado(s)."
+        )
 
 
 class SimulatorPage(BasePage):
@@ -1622,7 +1712,7 @@ class CompoundInterestPage(BasePage):
                 "🏛️",
             ),
             MetricCard(
-                "Total investido (aportes)",
+                "Total investido (reforços)",
                 eur(invested, privacy),
                 f"Inicial: {eur(p, privacy)} + {eur(pmt, privacy)}/mês",
                 BLUE,

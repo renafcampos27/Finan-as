@@ -667,7 +667,7 @@ class TransactionsRepoMixin:
         attachments: str, limit: Optional[int], offset: int,
         after: tuple[str, int] | None = None,
     ) -> tuple[str, tuple[Any, ...], str, tuple[Any, ...]]:
-        source = contributions(scope.group, scope.basis, scope.kind)
+        source = contributions(self, scope.group, scope.basis, scope.kind)
         keys = ",".join("?" for _ in scope.keys)
         where, filters, _ = self._transaction_filter_parts(
             "", "", search, "Todas", "Todos", None, None, attachments
@@ -2143,6 +2143,29 @@ class TransactionsRepoMixin:
             (str(description or "").strip(), int(bool(income))),
         )
         return str(rows[0]["category"]) if rows else ""
+
+    def known_tags(self) -> list[str]:
+        """Every tag in use, the most used first."""
+        counts: dict[str, int] = {}
+        for row in self.q("SELECT tags FROM transaction_meta WHERE TRIM(IFNULL(tags,''))<>''"):
+            for tag in str(row["tags"]).split(","):
+                if tag.strip():
+                    counts[tag.strip()] = counts.get(tag.strip(), 0) + 1
+        return sorted(counts, key=lambda tag: (-counts[tag], tag.casefold()))
+
+    def last_categories_by_description(self) -> dict[tuple[str, bool], str]:
+        """The latest category of every description, for a whole statement."""
+        rows = self.q(
+            "SELECT TRIM(description) AS description, amount>0 AS income, category, "
+            "MAX(date || printf('%012d', id)) AS latest FROM transactions "
+            "WHERE COALESCE(category,'') NOT IN ('','Outros','Diversos') "
+            "AND COALESCE(transfer_group_id,'')='' "
+            "GROUP BY LOWER(TRIM(description)), amount>0"
+        )
+        return {
+            (str(row["description"]).casefold(), bool(row["income"])): str(row["category"])
+            for row in rows
+        }
 
     def transaction_splits(self, tx_id: int) -> list[Any]:
         return self.q(

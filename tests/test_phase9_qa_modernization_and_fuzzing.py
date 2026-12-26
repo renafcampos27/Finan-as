@@ -71,7 +71,7 @@ def test_leap_year_and_month_end_date_transitions():
 
     # Rolling 12-month window boundary calculation
     window_start, window_end, days_count = rolling_month_window(date(2026, 8, 15), 6)
-    assert window_start == date(2026, 2, 16)
+    assert window_start == date(2026, 3, 1)  # whole months, never half of one
     assert window_end == date(2026, 8, 15)
     assert days_count > 150
 

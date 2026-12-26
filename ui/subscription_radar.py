@@ -48,7 +48,7 @@ class SubscriptionRadarDialog(ReleasedAfterExec, QDialog):
         self._candidates: list[RadarCandidate] = []
         self._history: list[dict[str, Any]] = []
         self._private = bool(self.theme.privacy)
-        self.setWindowTitle("Radar de aumentos — Subscrições")
+        self.setWindowTitle("Aumentos das subscrições")
         self.setModal(True)
         self.setMinimumSize(320, 280)
         self.setStyleSheet(self.theme.stylesheet())

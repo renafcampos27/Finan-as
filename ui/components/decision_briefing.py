@@ -188,7 +188,7 @@ class DecisionBriefingCard(GlassCard):
         review = dict(self._data.get("review_queue") or {})
         review_total = max(0, int(safe_float(review.get("total"))))
         self._review_primary_page = str(review.get("primary_page") or "movimentos")
-        self.review_queue_btn.setText(f"📋 Por rever ({review_total})  →")
+        self.review_queue_btn.setText(f"Por rever ({review_total})  →")
         self.review_queue_btn.setToolTip(
             " · ".join(
                 f"{int(item.get('count', 0))} {str(item.get('label', '')).lower()}"

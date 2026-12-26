@@ -9,6 +9,7 @@ from PySide6.QtWidgets import QWidget
 from ui.components.charts.base import StableChart
 from ui.components.charts.financial_health import ResilienceScenarioChart
 from ui.components.charts.utils import (
+    draw_chart_surface,
     _chart_accent,
     _chart_bg,
     _chart_grid,
@@ -181,7 +182,7 @@ class BudgetVarianceHeatmapChart(StableChart):
 
     def render_chart(self, painter: QPainter) -> None:
         theme = self.theme_provider()
-        painter.fillRect(self.rect(), _chart_bg(theme))
+        draw_chart_surface(painter, self.rect(), theme)
         self._hits.clear()
         if not self.rows or not self.months or not self.categories:
             self.draw_empty(painter, "Sem orçamentos ou despesas para comparar")
@@ -325,7 +326,7 @@ class RecurringCommitmentsTimelineChart(StableChart):
 
     def render_chart(self, painter: QPainter) -> None:
         theme = self.theme_provider()
-        painter.fillRect(self.rect(), _chart_bg(theme))
+        draw_chart_surface(painter, self.rect(), theme)
         self._hits.clear()
         if not self.rows or not any(
             safe_float(row.get("total")) > 0 for row in self.rows
@@ -472,7 +473,7 @@ class DataQualityTrendChart(StableChart):
 
     def render_chart(self, painter: QPainter) -> None:
         theme = self.theme_provider()
-        painter.fillRect(self.rect(), _chart_bg(theme))
+        draw_chart_surface(painter, self.rect(), theme)
         if not self.rows:
             self.draw_empty(painter, "Sem meses ativos para avaliar a qualidade")
             return

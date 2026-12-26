@@ -17,6 +17,7 @@ from PySide6.QtWidgets import QWidget
 
 from ui.components.charts.base import StableChart
 from ui.components.charts.utils import (
+    draw_chart_surface,
     _chart_accent,
     _chart_bg,
     _chart_grid,
@@ -471,7 +472,6 @@ class BalanceChart(StableChart):
             painter.setFont(QFont("Segoe UI", 8))
 
     def render_chart(self, painter: QPainter) -> None:
-        from ui.components.charts.utils import draw_chart_surface
 
         self.update_accessible_description()
         theme = self.theme_provider()

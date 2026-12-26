@@ -144,9 +144,40 @@ def _classify_efatura_expense(category: str, description: str) -> str:
             "metro",
             "livraria",
             "museu",
+            "livro",
+            "teatro",
+            "concerto",
+            "espetaculo",
+            "exposicao",
+            "exposicoes",
         ),
     ):
         return "iva_fatura"
+    if _has_word(
+        combined,
+        (
+            "levantamento",
+            "multibanco atm",
+            "comissao",
+            "comissoes",
+            "imposto",
+            "imi",
+            "iuc",
+            "irs",
+            "coima",
+            "multa",
+            "prestacao",
+            "prestacoes",
+            "credito habitacao",
+            "emprestimo",
+            "juro",
+            "transferencia",
+            "mb way",
+            "mbway",
+            "donativo",
+        ),
+    ):
+        return ""
     return "gerais"
 
 
@@ -162,7 +193,8 @@ def build_efatura_deductions_summary(
 ) -> dict[str, Any]:
     """Compute Portuguese e-Fatura 2025/2026 deduction progress from local expense transactions."""
     year = int(fiscal_year)
-    rent_cap = 900.0 if year >= 2026 else 700.0
+    # Art. 78.º-E n.º 10 CIRS: 900 € in 2026 and 1 000 € from 2027 on.
+    rent_cap = 1_000.0 if year >= 2027 else 900.0 if year == 2026 else 700.0
     dgf_rate = 45.0 if monoparental else 35.0
     dgf_cap = 335.0 if monoparental else 250.0
     edu_cap = 1_100.0 if displaced_student else 800.0

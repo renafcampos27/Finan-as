@@ -20,7 +20,7 @@ from database.validation import (
     sql_external_financial_flow,
     sql_transactions_dated_between,
 )
-from utils.helpers import decimal_comma, add_months, cached_repo_read, eur, parse_month_key, row_get, safe_float, strict_float
+from utils.helpers import decimal_comma, decimal_commas, add_months, cached_repo_read, eur, parse_month_key, row_get, safe_float, strict_float
 
 if TYPE_CHECKING:
     from database.repo import Repo
@@ -328,10 +328,10 @@ class FinancialHealthService:
         else:
             execution = max(0.0, 60.0 - (utilisation - 100.0) * 3.0)
         raw = execution * 0.75 + _clamp(coverage) * 0.25
-        reading = (
+        reading = decimal_commas(
             f"{decimal_comma(utilisation)}% do orçamento usado; "
             f"{coverage:.1f}% das despesas estão cobertas por limites."
-        ).replace(".", ",")
+        )
         res = (
             _clamp(raw),
             reading,
@@ -406,10 +406,10 @@ class FinancialHealthService:
         categorized_pct = (total - uncategorized) / total * 100.0
         duplicate_penalty = min(35.0, duplicate_groups / total * 180.0)
         raw = _clamp(categorized_pct - duplicate_penalty)
-        reading = (
+        reading = decimal_commas(
             f"{decimal_comma(categorized_pct)}% categorizados; "
             f"{duplicate_groups} grupo(s) potencialmente duplicado(s)."
-        ).replace(".", ",")
+        )
         res = (
             raw,
             reading,
@@ -493,9 +493,9 @@ class FinancialHealthService:
             liquid_assets / average_expenses if average_expenses > 0 else 0.0
         )
         liquidity_raw = _clamp(emergency_months / 6.0 * 100.0)
-        liquidity_reading = (
+        liquidity_reading = decimal_commas(
             f"Reserva líquida para {emergency_months:.1f} meses; objetivo recomendado: 3–6."
-        ).replace(".", ",")
+        )
 
         net_worth_value = safe_float(net_worth.get("net_worth"))
         annual_exp = average_expenses * 12.0
@@ -508,16 +508,16 @@ class FinancialHealthService:
         if average_income <= 0 or not saving_rates:
             if coverage_years >= 5.0:
                 savings_raw = 100.0
-                savings_reading = (
+                savings_reading = decimal_commas(
                     f"Sem rendimento ativo registado; cobertura patrimonial de {decimal_comma(coverage_years)} anos "
                     f"(independência financeira / reforma assegurada)."
-                ).replace(".", ",")
+                )
             elif coverage_years >= 1.0:
                 savings_raw = _clamp(coverage_years / 5.0 * 100.0)
-                savings_reading = (
+                savings_reading = decimal_commas(
                     f"Sem rendimento ativo registado; património cobre {decimal_comma(coverage_years)} anos "
                     f"de despesas ({savings_raw:.0f}/100)."
-                ).replace(".", ",")
+                )
             else:
                 savings_raw = 0.0
                 savings_reading = "Sem rendimento ativo e cobertura patrimonial inferior a 1 ano."
@@ -527,10 +527,10 @@ class FinancialHealthService:
                 + positive_ratio * 20.0
                 + rate_stability * 10.0
             )
-            savings_reading = (
+            savings_reading = decimal_commas(
                 f"Taxa média {decimal_comma(average_rate)}%; poupança positiva em "
                 f"{positive_ratio * 100:.0f}% dos meses com rendimento."
-            ).replace(".", ",")
+            )
 
         budget_raw, budget_reading, budget_metrics = self._budget_metrics(
             key, totals["expenses"]
@@ -577,7 +577,7 @@ class FinancialHealthService:
                 f"Prestações representam {decimal_comma(debt_service_ratio)}% do rendimento médio; "
                 f"dívida equivale a {decimal_comma(debt_ratio)}% dos ativos."
             )
-        debt_reading = debt_reading.replace(".", ",")
+        debt_reading = decimal_commas(debt_reading)
 
         subscriptions_available = bool(net_worth.get("subscriptions_available"))
         if subscriptions_available:
@@ -669,9 +669,9 @@ class FinancialHealthService:
                 concentration_score = _clamp((1.0 - max_share) / 0.75 * 100.0)
                 diversification_raw = class_score * 0.55 + concentration_score * 0.45
                 active_class_count = len([v for v in classes.values() if v > 0])
-                diversification_reading = (
+                diversification_reading = decimal_commas(
                     f"{active_class_count} classe(s); maior concentração: {concentration_pct:.1f}%."
-                ).replace(".", ",")
+                )
 
 
         quality_raw, quality_reading, quality_metrics = self._quality_metrics(key)
@@ -700,6 +700,17 @@ class FinancialHealthService:
             "diversification": diversification_reading,
             "data_quality": quality_reading,
         }
+        # A neutral score stands in for what is not known: it cannot be compared.
+        known = {
+            "liquidity": bool(baseline_rows),
+            "savings": bool(baseline_rows),
+            "budget": safe_float(budget_metrics.get("total_budget")) > 0,
+            "debt": liabilities_available and (bool(baseline_rows) or total_liabilities <= 0),
+            "fixed_costs": bool(baseline_rows)
+            and (subscriptions_available or subscriptions > 0),
+            "diversification": holdings_detail_available and investment_total > 0,
+            "data_quality": True,
+        }
         dimensions: list[dict[str, Any]] = []
         for dimension_key, weight in self.WEIGHTS.items():
             raw = _clamp(raw_values[dimension_key])
@@ -715,6 +726,7 @@ class FinancialHealthService:
                     "points": points,
                     "max_points": weight,
                     "reading": readings[dimension_key],
+                    "known": bool(known[dimension_key]),
                     "tone": tone,
                     "status": status,
                     "marker": marker,
@@ -817,13 +829,25 @@ class FinancialHealthService:
         previous = self._score_snapshot(previous_key)
         previous_by_key = {row["key"]: row for row in previous["dimensions"]}
         for row in current["dimensions"]:
-            row["delta"] = safe_float(row["score"]) - safe_float(
-                previous_by_key.get(row["key"], {}).get("score")
+            before = previous_by_key.get(row["key"], {})
+            row["comparable"] = bool(
+                previous["available"] and row["known"] and before.get("known")
+            )
+            row["delta"] = (
+                safe_float(row["score"]) - safe_float(before.get("score"))
+                if row["comparable"]
+                else 0.0
             )
 
-        current["previous_available"] = bool(previous["available"])
-        current["delta_1m"] = (
-            current["score"] - previous["score"] if previous["available"] else 0
+        comparable = [row for row in current["dimensions"] if row["comparable"]]
+        # Knowing more than last month is not doing better than last month.
+        current["previous_available"] = bool(comparable)
+        current["delta_1m"] = round(
+            sum(
+                safe_float(row["points"])
+                - safe_float(previous_by_key[row["key"]]["points"])
+                for row in comparable
+            )
         )
         current["previous_score"] = previous["score"]
         current["trend"] = []
@@ -843,7 +867,7 @@ class FinancialHealthService:
             )
 
         changes = sorted(
-            current["dimensions"],
+            (row for row in comparable if abs(row["delta"]) >= 1.0),
             key=lambda row: abs(safe_float(row["delta"])),
             reverse=True,
         )
@@ -859,7 +883,6 @@ class FinancialHealthService:
                 ),
             }
             for row in changes[:3]
-            if previous["available"]
         ]
         weakest = sorted(
             current["dimensions"], key=lambda row: safe_float(row["score"])

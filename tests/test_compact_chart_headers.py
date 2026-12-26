@@ -117,7 +117,6 @@ def test_audited_card_headers_and_descriptions_stay_compact(
         QTest.qWait(300)
         checks = (
             ("dinamica", dynamic_page.results_card),
-            ("historico", history_page.monthly_distribution_card),
             ("historico", history_page.comparison_card),
             ("panorama", panorama_page.payment),
             ("panorama", panorama_page.diagnostic),
@@ -206,7 +205,6 @@ def test_audited_card_headers_and_descriptions_stay_compact(
                 assert abs(label.height() - _expected_label_height(label)) <= 2
 
         assert dynamic_page.chart.height() >= dynamic_page.chart.minimumHeight()
-        assert history_page.bar.height() >= history_page.bar.minimumHeight()
     finally:
         window.auto_backup_timer.stop()
         window.pages["dashboard"].shutdown_workers()

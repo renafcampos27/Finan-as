@@ -8,7 +8,13 @@ Mantém a base de dados e a app clássica intactas; esta é apenas uma camada vi
 
 from __future__ import annotations
 
+import json
 from typing import Any, Optional
+
+from utils.helpers import require_iso_date
+
+
+WARRANTIES_KEY = "document_warranties"
 
 
 class DocumentsRepoMixin:
@@ -129,6 +135,43 @@ class DocumentsRepoMixin:
         except Exception:
             self.db.conn.rollback()
             raise
+
+    # -- warranties ---------------------------------------------------------
+    def warranties(self) -> dict[int, str]:
+        """Until when each kept invoice covers what was bought."""
+        try:
+            stored = json.loads(self.setting(WARRANTIES_KEY, "{}") or "{}")
+        except (TypeError, ValueError):
+            return {}
+        if not isinstance(stored, dict):
+            return {}
+        return {int(key): str(day) for key, day in stored.items() if str(key).isdigit()}
+
+    def set_warranty(self, attachment_id: int, until: str) -> None:
+        """Keep the last day covered; an empty text removes it."""
+        stored = self.warranties()
+        if until:
+            stored[int(attachment_id)] = require_iso_date(until, field_name="fim da garantia")
+        else:
+            stored.pop(int(attachment_id), None)
+        self.set_setting(
+            WARRANTIES_KEY, json.dumps({str(key): day for key, day in stored.items()})
+        )
+
+    def warranties_ending(self, start: str, end: str) -> list[dict[str, Any]]:
+        """Documents whose warranty ends in a period, the soonest first."""
+        due = {key: day for key, day in self.warranties().items() if start <= day <= end}
+        if not due:
+            return []
+        marks = ",".join("?" for _ in due)
+        rows = self.q(
+            "SELECT a.id, COALESCE(NULLIF(t.description,''),a.file_name) AS name "
+            "FROM transaction_attachments a LEFT JOIN transactions t ON t.id=a.transaction_id "
+            f"WHERE a.id IN ({marks})",
+            tuple(due),
+        )
+        found = [{"id": int(r["id"]), "name": str(r["name"]), "until": due[int(r["id"])]} for r in rows]
+        return sorted(found, key=lambda item: item["until"])
 
     def document_attachments(
         self,

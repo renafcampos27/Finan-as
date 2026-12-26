@@ -19,12 +19,10 @@ try:
         QFileDialog,
         QGridLayout,
         QHBoxLayout,
-        QHeaderView,
         QLabel,
         QMessageBox,
         QPushButton,
         QSizePolicy,
-        QTableWidget,
         QTextEdit,
     )
 except Exception as exc:  # pragma: no cover - PySide6 missing on the user's PC.
@@ -32,14 +30,16 @@ except Exception as exc:  # pragma: no cover - PySide6 missing on the user's PC.
     print(exc)
     sys.exit(1)
 
-from ui.components import BarChart, GlassCard, MetricCard
+from ui.components import GlassCard, MetricCard
+from ui.components.month_review import ReviewPointsCard, review_points
 from ui.components.month_tabs import MonthTabs
-from ui.chart_detail_support import movement_detail_payload, open_movements_view
+from ui.chart_detail_support import card_opens_movements, open_movements_view
 from ui.core import BasePage
-from ui.core.smart_table import SmartTableWidgetItem as QTableWidgetItem
 from utils.app_logging import log_exception
 from utils.output_security import privacy_export_cell
 from utils.helpers import (
+    decimal_comma,
+    period_so_far,
     format_iso_date,
     month_label,
     APP_TITLE,
@@ -58,11 +58,13 @@ if TYPE_CHECKING:
 
 
 class HistoryPage(BasePage):
+    NEEDS_MOVEMENTS = True
+
     def __init__(self, app: "LiquidFinanceApp"):
         super().__init__(
             app,
             "Mês",
-            "Compara meses, categorias, notas, poupança e evolução face a meses anteriores",
+            "O que rever antes de fechar o mês",
         )
         row = QHBoxLayout()
         self.month = QComboBox()
@@ -95,7 +97,7 @@ class HistoryPage(BasePage):
         self._loading_notes = False
         self.notes.textChanged.connect(self._remember_note_draft)
         self.save_notes_btn = QPushButton("Guardar notas do mês")
-        self.save_notes_btn.setObjectName("Primary")
+        self.save_notes_btn.setObjectName("Secondary")
         notes_card = GlassCard("Notas do mês", strong=True)
         self.notes_privacy_hint = QLabel("Notas ocultas no modo privado.")
         notes_card.v.addWidget(self.notes_privacy_hint)
@@ -119,56 +121,20 @@ class HistoryPage(BasePage):
         )
         self.comparison_card.v.addWidget(self.comparison_label)
 
-        self.bar = BarChart(lambda: self.app.theme)
-        self.bar.setAccessibleName("Distribuição mensal por categoria")
-        self.bar.configure_details(
-            self._category_detail_payload,
-            action_label="Abrir movimentos",
-            action_handler=self._open_category_movements,
-        )
-        self.table = QTableWidget(0, 5)
-        self.table.setProperty("columnPersistenceId", "history.changes")
-        self.table.setHorizontalHeaderLabels(
-            ["Categoria", "Gasto", "Orçamento", "% usado", "Diferença"]
-        )
-        self.table.horizontalHeader().setSectionResizeMode(0, QHeaderView.Stretch)
-        self.table.verticalHeader().setVisible(False)
-        self.table.setAlternatingRowColors(True)
-        self.table.setMinimumHeight(300)
-        self.table.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
-        self.table.setHorizontalScrollBarPolicy(Qt.ScrollBarAsNeeded)
-        self.table.setVerticalScrollBarPolicy(Qt.ScrollBarAsNeeded)
-        for column in range(1, 5):
-            self.table.horizontalHeader().setSectionResizeMode(
-                column,
-                QHeaderView.ResizeToContents,
-            )
-        category_card = GlassCard("Resumo por categoria", strong=True)
-        category_card.setMinimumHeight(340)
-        category_card.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
-        category_card.v.addWidget(self.table)
-        self.monthly_distribution_card = GlassCard("Distribuição mensal")
-        self.monthly_distribution_card.setMinimumHeight(340)
-        self.monthly_distribution_card.setSizePolicy(
-            QSizePolicy.Expanding,
-            QSizePolicy.Expanding,
-        )
-        self.monthly_distribution_card.set_compact_header()
-        self.bar.setMinimumHeight(300)
-        self.monthly_distribution_card.v.addWidget(self.bar)
-
-        history_blocks = QHBoxLayout()
-        history_blocks.setSpacing(12)
-        history_blocks.addWidget(category_card, 1)
-        history_blocks.addWidget(self.monthly_distribution_card, 1)
+        self.points_card = ReviewPointsCard(self._open_point, self)
+        self.goal_btn = QPushButton("Pôr o que sobrou num objetivo")
+        self.goal_btn.setObjectName("Secondary")
+        self.goal_btn.clicked.connect(lambda: self.app.goto("objetivos"))
+        self.points_card.v.addWidget(self.goal_btn, 0, Qt.AlignLeft)
         details = QHBoxLayout()
         details.setSpacing(12)
+        details.addWidget(self.points_card, 1)
         details.addWidget(notes_card, 1)
-        details.addWidget(self.comparison_card, 1)
         self.body.addWidget(MonthTabs(self, "historico"))
         self.body.addLayout(self.summary)
         self.body.addLayout(details)
-        self.body.addLayout(history_blocks)
+        self.body.addWidget(self.comparison_card)
+        self.body.addStretch(1)
 
         self.month.currentTextChanged.connect(self.refresh)
         self.close_btn.clicked.connect(self.save_snapshot)
@@ -234,43 +200,39 @@ class HistoryPage(BasePage):
         month = self.selected_month() or date.today().strftime("%Y-%m")
         return self._period_for_ym(month)
 
-    @staticmethod
-    def _bar_category(item: dict) -> str:
-        category = str(item.get("label") or "")
-        return "" if category.startswith("Outros (") else category
-
-    def _category_detail_payload(self, item: dict) -> dict:
-        start, end = self.period()
-        category = self._bar_category(item)
-        return movement_detail_payload(
-            self.repo,
-            self.app.theme,
-            title="Distribuição mensal",
-            item=item,
-            start=start,
-            end=end,
-            category=category,
-            kind="Despesas",
-            subtitle=str(item.get("label") or ""),
-            explanation=(
-                "A barra apresenta a despesa da categoria no mês selecionado."
-                if category
-                else (
-                    "Esta barra agrega as categorias que ficaram fora das oito "
-                    "maiores; a lista apresenta os maiores movimentos do mês."
-                )
-            ),
-        )
-
-    def _open_category_movements(self, item: dict) -> None:
-        start, end = self.period()
+    def _open_point(self, key: str) -> None:
+        if key == "invalid":
+            self.app.goto("gestao_dados")
+            return
+        start, end = self._data["start"], self._data["end"]
+        if key == "duplicates":
+            first = self._data["duplicates"][0]
+            open_movements_view(
+                self.app, start=start, end=end, search_text=str(first["description"])
+            )
+            return
         open_movements_view(
             self.app,
             start=start,
             end=end,
-            kind="Despesas",
-            category=self._bar_category(item),
+            kind="Despesas" if key == "no_attachment" else "Todos",
+            category=self._loosest_category() if key == "uncategorized" else "",
         )
+        page = self.app.pages.get("movimentos")
+        if key == "no_attachment" and page is not None:
+            page.attach_filter.setCurrentText("Sem anexos")
+
+    def _loosest_category(self) -> str:
+        """The generic category with more movements to sort in this month."""
+        rows = self.repo.q(
+            "SELECT t.category, COUNT(*) AS total FROM transactions t "
+            "LEFT JOIN transaction_meta m ON m.transaction_id=t.id "
+            "WHERE COALESCE(NULLIF(m.payment_date,''),t.date) BETWEEN ? AND ? "
+            "AND t.category IN ('Outros','Diversos') "
+            "GROUP BY t.category ORDER BY total DESC LIMIT 1",
+            (self._data["start"], self._data["end"]),
+        )
+        return str(rows[0]["category"]) if rows else ""
 
     def clear_summary(self) -> None:
         while self.summary.count():
@@ -348,10 +310,17 @@ class HistoryPage(BasePage):
 
     def _comparison_html(self) -> str:
         month = self.selected_month() or date.today().strftime("%Y-%m")
-        start, end = self._period_for_ym(month)
+        start, whole_end = self._period_for_ym(month)
+        start, end = period_so_far(start, whole_end)
+
+        def same_days(other: str) -> tuple[str, str]:
+            """All of a month, or its first days when this one is not over."""
+            first, last = self._period_for_ym(other)
+            return (first, last) if end == whole_end else (first, min(last, other + end[7:]))
+
         current = self.analytics_service.totals_for_period(start, end)
         previous_month = self._shift_month(month, -1)
-        previous_start, previous_end = self._period_for_ym(previous_month)
+        previous_start, previous_end = same_days(previous_month)
         previous = self.analytics_service.totals_for_period(
             previous_start,
             previous_end,
@@ -359,7 +328,7 @@ class HistoryPage(BasePage):
         previous_totals = []
         for offset in (-1, -2, -3):
             compared_month = self._shift_month(month, offset)
-            compared_start, compared_end = self._period_for_ym(compared_month)
+            compared_start, compared_end = same_days(compared_month)
             previous_totals.append(
                 self.analytics_service.totals_for_period(
                     compared_start,
@@ -376,6 +345,8 @@ class HistoryPage(BasePage):
         privacy = self.app.theme.privacy
 
         def compared(difference: float, against: str, good_when_higher: bool) -> str:
+            if abs(difference) < 0.005:
+                return ""
             colour = GREEN if (difference >= 0) == good_when_higher else RED
             sign = "+" if difference >= 0 and not privacy else ""
             return (
@@ -406,20 +377,23 @@ class HistoryPage(BasePage):
             income = safe_float(item.get("income"))
             return safe_float(item.get("savings")) / income * 100 if income else 0.0
 
+        def points(change: float) -> str:
+            return "•••" if privacy else f"{decimal_comma(change, sign=True)} p.p."
+
         rate = saved_rate(current)
         rate_text = f"<b>Taxa de poupança:</b> {percent(rate, privacy)}"
         if comparable:
             change = rate - saved_rate(previous)
             colour = self.ink(GREEN if change >= 0 else RED).name()
             rate_text += (
-                f" <span style='color:{colour}'>({percent(change, privacy)} "
+                f" <span style='color:{colour}'>({points(change)} "
                 f"vs {month_label(previous_month)})</span>"
             )
         blocks = [
             "<br>".join(
                 (
                     line("Receitas", "income", True),
-                    line("Gastos", "expenses", False),
+                    line("Despesas", "expenses", False),
                     line("Poupança", "savings", True),
                     rate_text,
                 )
@@ -442,7 +416,7 @@ class HistoryPage(BasePage):
                 f"<b>{title}</b><br>"
                 + "<br>".join(
                     (
-                        average_line("Gastos", "expenses", False),
+                        average_line("Despesas", "expenses", False),
                         average_line("Poupança", "savings", True),
                     )
                 )
@@ -462,7 +436,7 @@ class HistoryPage(BasePage):
             finally:
                 self.month.blockSignals(False)
             # Retain the draft while applying privacy to read-only panels.
-        start, end = self.period()
+        start, end = period_so_far(*self.period())
         totals = self.analytics_service.totals_for_period(start, end)
         income = safe_float(totals["income"])
         expenses = safe_float(totals["expenses"])
@@ -474,7 +448,7 @@ class HistoryPage(BasePage):
         self.clear_summary()
         metrics = [
             ("Receitas", eur(income, self.app.theme.privacy), "", GREEN, "↓"),
-            ("Gastos", eur(expenses, self.app.theme.privacy), "", RED, "↑"),
+            ("Despesas", eur(expenses, self.app.theme.privacy), "", RED, "↑"),
             (
                 "Poupança",
                 eur(savings, self.app.theme.privacy),
@@ -499,33 +473,19 @@ class HistoryPage(BasePage):
             ),
         ]
         for index, metric in enumerate(metrics):
-            self.summary.addWidget(MetricCard(*metric), 0, index)
+            card = MetricCard(*metric)
+            if index < 3:
+                kind = ("Receitas", "Despesas", "Todos")[index]
+                first, last = self.period()
+                card_opens_movements(card, self.app, start=first, end=last, kind=kind)
+            self.summary.addWidget(card, 0, index)
         self.reflow_responsive_grid(self.summary)
 
-        categories = self.analytics_service.category_totals(start, end)
-        self.bar.set_items(categories)
-        month_key = self.selected_month() or date.today().strftime("%Y-%m")
-        budgets = self.repo.category_budgets(month=month_key)
-        self.table.setRowCount(len(categories))
-        for row, (name, value, _colour) in enumerate(categories):
-            budget = budgets.get(name, 0)
-            used = value / budget * 100 if budget else 0
-            difference = budget - value if budget else 0
-            values = [
-                (name, name),
-                (eur(value, self.app.theme.privacy), value),
-                (eur(budget, self.app.theme.privacy), budget),
-                (percent(used, self.app.theme.privacy), used),
-                (eur(difference, self.app.theme.privacy), difference),
-            ]
-            for column, (text, sort_val) in enumerate(values):
-                item = QTableWidgetItem(str(text))
-                item.set_sort_value(sort_val)
-                if column in {1, 2, 4}:
-                    item.setTextAlignment(Qt.AlignRight | Qt.AlignVCenter)
-                if column == 4:
-                    item.setForeground(self.ink(GREEN if difference >= 0 else RED))
-                self.table.setItem(row, column, item)
+        self._data = self.analytics_service.monthly_review_data(
+            self.selected_month() or date.today().strftime("%Y-%m")
+        )
+        self.points_card.set_points(review_points(self._data), privacy=privacy)
+        self.goal_btn.setVisible(savings > 0 and rate >= 20 and not privacy)
         if reload_notes:
             self._load_notes()
         self.comparison_label.setText(self._comparison_html())

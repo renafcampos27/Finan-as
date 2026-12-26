@@ -34,6 +34,7 @@ except Exception as exc:  # pragma: no cover - PySide6 missing on the user's PC.
     print(exc)
     sys.exit(1)
 
+from ui.components.icon_text import show_search_icon
 from ui.components import GlassCard, MetricCard
 from ui.components.item_cards import CardView, ItemSpec
 from ui.core import BasePage
@@ -96,13 +97,14 @@ class SubscriptionsPage(BasePage):
         )
         top = QHBoxLayout()
         self.search_input = QLineEdit()
-        self.search_input.setPlaceholderText("🔍 Pesquisar subscrição...")
+        show_search_icon(self.search_input)
+        self.search_input.setPlaceholderText("Pesquisar subscrição...")
         self.search_input.setClearButtonEnabled(True)
         self.search_input.setMinimumWidth(190)
         self.search_input.setMaximumWidth(260)
         self.search_input.textChanged.connect(self.refresh)
 
-        self.detect_btn = QPushButton("🔍 Detetar recorrentes")
+        self.detect_btn = QPushButton("Detetar recorrentes")
         self.detect_btn.setObjectName("Secondary")
         self.detect_btn.setToolTip(
             "Analisa extratos para encontrar possíveis assinaturas ou despesas recorrentes não registadas"
@@ -182,7 +184,7 @@ class SubscriptionsPage(BasePage):
         self.status_label.setWordWrap(True)
         self.list_card.v.addWidget(self.status_label)
         self.add_page_actions(top)
-        self.radar_btn = QPushButton("Radar de aumentos")
+        self.radar_btn = QPushButton("Ver aumentos")
         self.radar_btn.setAccessibleName("Rever possíveis aumentos de subscrições")
         self.radar_btn.clicked.connect(self.open_price_radar)
         top.insertWidget(1, self.radar_btn)
@@ -531,6 +533,9 @@ class SubscriptionsPage(BasePage):
                 "Seleciona primeiro a subscrição que queres pagar.",
             )
             return
+        self.pay_now(subscription_id)
+
+    def pay_now(self, subscription_id: int) -> None:
         subscription = self.repo.subscription_by_id(subscription_id)
         if not subscription:
             return

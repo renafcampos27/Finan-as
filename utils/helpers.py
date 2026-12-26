@@ -212,6 +212,11 @@ def decimal_comma(value: Any, digits: int = 1, *, sign: bool = False) -> str:
     return f"{float(value or 0):{'+' if sign else ''}.{digits}f}".replace(".", ",")
 
 
+def decimal_commas(text: str) -> str:
+    """Put the decimal comma in a sentence and leave its full stops alone."""
+    return re.sub(r"(?<=\d)\.(?=\d)", ",", text)
+
+
 def file_size(size: Any) -> str:
     """Return a file size with the Portuguese decimal comma."""
     kilobytes = safe_float(size) / 1024.0
@@ -521,11 +526,23 @@ def add_months(base: date, months: int, preferred_day: Optional[int] = None) -> 
 
 
 def rolling_month_window(reference: date, months: int) -> tuple[date, date, int]:
-    """Return an inclusive rolling window measured in real calendar months."""
+    """The last ``months`` calendar months, the current one up to ``reference``.
+
+    A month is never cut in the middle: half a month without its salary would
+    look like a loss.
+    """
     count = max(1, int(months or 1))
-    end = reference
-    start = add_months(end, -count) + timedelta(days=1)
-    return start, end, (end - start).days + 1
+    start = add_months(reference.replace(day=1), 1 - count)
+    return start, reference, (reference - start).days + 1
+
+
+def period_so_far(start: str, end: str, today: Optional[date] = None) -> tuple[str, str]:
+    """Stop a period at today, so that every page counts the same money.
+
+    A period that is still to come stays whole: there is nothing else to show.
+    """
+    day = (today or date.today()).isoformat()
+    return (start, day) if start <= day < end else (start, end)
 
 
 def cached_repo_read(repo: Any, key: Any, loader: Any) -> Any:

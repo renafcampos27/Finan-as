@@ -136,22 +136,23 @@ def test_bugdlg02_transfer_dialog_lists_accountless_accounts(
     assert "Poupança" in dest_items
     assert "Conta principal" in source_items
     assert source_items.count("Poupança") == 1
-    assert dialog.source.isEditable()
-    assert dialog.dest.isEditable()
+    # A closed list: a typo in the name must not create an account.
+    assert not dialog.source.isEditable()
+    assert not dialog.dest.isEditable()
 
     warnings_seen: list = []
     monkeypatch.setattr(
         QMessageBox, "warning", lambda *args: warnings_seen.append(args)
     )
     dialog.source.setCurrentText("Conta principal")
-    dialog.dest.setCurrentText("Nova Conta Sem Movimentos")
+    dialog.dest.setCurrentText("Poupança")
     dialog.amount.setValue(15.0)
     dialog.accept()
     assert len(warnings_seen) == 0
     assert dialog.result() == QDialog.Accepted
     data = dialog.get_data()
     assert data["source"] == "Conta principal"
-    assert data["dest"] == "Nova Conta Sem Movimentos"
+    assert data["dest"] == "Poupança"
     assert data["amount"] == 15.0
     dialog.close()
 

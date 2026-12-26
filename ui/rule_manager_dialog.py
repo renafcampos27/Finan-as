@@ -134,7 +134,7 @@ class CategoryRuleManagerDialog(LiquidSheetDialog):
                 "scoped",
             )
             self.scope_combo.setCurrentIndex(1)
-        self.preview_btn = QPushButton("🔍 Ver o que muda")
+        self.preview_btn = QPushButton("Ver o que muda")
         self.preview_btn.setObjectName("Secondary")
         self.preview_btn.setMinimumHeight(36)
         self.preview_summary = QLabel()
@@ -168,7 +168,7 @@ class CategoryRuleManagerDialog(LiquidSheetDialog):
         # Footer action buttons
         footer = QHBoxLayout()
         footer.setSpacing(8)
-        self.apply_btn = QPushButton("✅ Aplicar alterações (com Desfazer)")
+        self.apply_btn = QPushButton("Aplicar alterações (com Desfazer)")
         self.apply_btn.setObjectName("Primary")
         self.apply_btn.setMinimumHeight(38)
         self.close_btn = QPushButton("Fechar")

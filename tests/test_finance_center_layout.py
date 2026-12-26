@@ -6,14 +6,12 @@ from datetime import date, timedelta
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 import pytest
-from PySide6.QtCore import QPoint, Qt
+from PySide6.QtCore import QPoint
 from PySide6.QtWidgets import (
     QApplication,
     QFrame,
-    QHeaderView,
     QLabel,
     QPushButton,
-    QTableView,
 )
 
 from ui.core import Theme
@@ -120,58 +118,32 @@ def _process_layout(qapp: QApplication, page: FinanceCenterPage) -> None:
         qapp.processEvents()
 
 
-def test_finance_center_calendar_and_treasury_stay_compact_at_narrow_width(qapp):
+def test_finance_center_forecast_and_events_fit_narrow_and_wide(qapp):
     page = FinanceCenterPage(_App())
-    page.show_section("next")
+    # One calendar is enough: it lives in "A pagar e receber".
+    assert not hasattr(page, "calendar")
+    page.show_section("forecast")
     page.show()
     qapp.processEvents()
     page.resize(560, 1_500)
     _process_layout(qapp, page)
 
-    calendar_view = page.calendar.findChild(QTableView, "qt_calendar_calendarview")
-    assert calendar_view is not None
-    widths = [
-        calendar_view.columnWidth(column)
-        for column in range(calendar_view.model().columnCount())
-    ]
-
     assert page.minimumSizeHint().width() <= 560
-    assert page.calendar.height() == 320
-    assert page.calendar_card.height() <= 378
     assert page.forecast.height() <= 260
-    assert page.forecast.v.spacing() == 5
-    assert page.forecast.title_label is not None
-    assert page.forecast.title_label.geometry().top() <= 12
-    assert page.forecast.geometry().top() > page.calendar_card.geometry().bottom()
-    assert len(widths) == 7
-    assert min(widths) >= 60
-    assert sum(widths) >= calendar_view.viewport().width() - 7
-    assert all(
-        calendar_view.horizontalHeader().sectionResizeMode(column)
-        == QHeaderView.ResizeMode.Stretch
-        for column in range(7)
-    )
-    assert calendar_view.textElideMode() == Qt.TextElideMode.ElideNone
-
     event_row = page.recurring.findChild(QFrame, "CashflowEventRow")
     assert event_row is not None
     event_text = " ".join(label.text() for label in event_row.findChildren(QLabel))
-    event_actions = event_row.findChildren(QPushButton)
     assert "Ginásio" in event_text
     assert "Subscrição" in event_text
     assert "33 €" in event_text
-    assert [button.text() for button in event_actions] == ["Abrir"]
-    assert "→" not in event_text
+    assert [b.text() for b in event_row.findChildren(QPushButton)] == ["Abrir"]
 
     page.resize(1_280, 1_500)
     _process_layout(qapp, page)
-    calendar_position = page.calendar_card.mapTo(page, QPoint(0, 0))
-    recurring_position = page.recurring.mapTo(page, QPoint(0, 0))
-    forecast_position = page.forecast.mapTo(page, QPoint(0, 0))
-
-    assert recurring_position.x() > calendar_position.x()
-    assert abs(recurring_position.y() - calendar_position.y()) <= 2
-    assert forecast_position.y() > (calendar_position.y() + page.calendar_card.height())
+    recurring = page.recurring.mapTo(page, QPoint(0, 0))
+    forecast = page.forecast.mapTo(page, QPoint(0, 0))
+    assert recurring.x() > forecast.x()
+    assert abs(recurring.y() - forecast.y()) <= 2
     assert page.recurring.width() <= 520
 
     page.close()

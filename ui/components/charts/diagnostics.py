@@ -10,6 +10,7 @@ from PySide6.QtWidgets import QWidget
 
 from ui.components.charts.base import StableChart
 from ui.components.charts.utils import (
+    draw_chart_surface,
     _chart_accent,
     _chart_bg,
     _chart_grid,
@@ -134,7 +135,7 @@ class ForecastAccuracyChart(StableChart):
 
     def render_chart(self, painter: QPainter) -> None:
         theme = self.theme_provider()
-        painter.fillRect(self.rect(), _chart_bg(theme))
+        draw_chart_surface(painter, self.rect(), theme)
         if not self.rows:
             self.draw_empty(
                 painter,
@@ -371,7 +372,7 @@ class CategoryForecastAccuracyChart(StableChart):
 
     def render_chart(self, painter: QPainter) -> None:
         theme = self.theme_provider()
-        painter.fillRect(self.rect(), _chart_bg(theme))
+        draw_chart_surface(painter, self.rect(), theme)
         self._row_rects = []
         if not self.rows:
             self.draw_empty(
@@ -552,7 +553,7 @@ class ForecastErrorCausesChart(StableChart):
 
     def render_chart(self, painter: QPainter) -> None:
         theme = self.theme_provider()
-        painter.fillRect(self.rect(), _chart_bg(theme))
+        draw_chart_surface(painter, self.rect(), theme)
         self._row_rects = []
         if not self.rows:
             self.draw_empty(
@@ -716,7 +717,7 @@ class SpendingSeasonalityChart(StableChart):
 
     def render_chart(self, painter: QPainter) -> None:
         theme = self.theme_provider()
-        painter.fillRect(self.rect(), _chart_bg(theme))
+        draw_chart_surface(painter, self.rect(), theme)
         self._cell_rects = []
         if not self.cells or self.total <= 0:
             self.draw_empty(
@@ -888,7 +889,7 @@ class MerchantParetoChart(StableChart):
 
     def render_chart(self, painter: QPainter) -> None:
         theme = self.theme_provider()
-        painter.fillRect(self.rect(), _chart_bg(theme))
+        draw_chart_surface(painter, self.rect(), theme)
         self._row_rects = []
         if not self.rows:
             self.draw_empty(painter, "Sem comerciantes no período selecionado")

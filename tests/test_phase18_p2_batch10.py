@@ -294,7 +294,8 @@ def test_dialogs_strip_whitespace_in_get_data(qapp):
     spd = ScheduledPaymentDialog(repo, parent)
     spd.name.setText("  Seguro Auto  ")
     spd.subcategory.setText("  Allianz  ")
-    spd.account.setText("  Conta BCP  ")
+    spd.account.addItem("  Conta BCP  ")
+    spd.account.setCurrentText("  Conta BCP  ")
     spd.amount.setValue(250.0)
     spd_data = spd.get_data()
     assert spd_data["name"] == "Seguro Auto"

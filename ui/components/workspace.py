@@ -14,6 +14,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from ui.components.icon_text import IconButton
 from ui.core.layouts import FlowLayout
 from ui.core.theme import apply_menu_theme
 
@@ -53,7 +54,7 @@ class WorkspaceSwitcher(QWidget):
         for item in workspace.items:
             if item.inside:
                 continue
-            button = QPushButton(item.label.replace("&", "&&"))
+            button = IconButton(item.label.replace("&", "&&"))
             button.setObjectName("WorkspaceTab")
             button.setCursor(Qt.PointingHandCursor)
             button.setMinimumHeight(32)

@@ -18,7 +18,7 @@ from PySide6.QtWidgets import QApplication
 
 from services.bank_parsers import OFXParser
 from ui.pages.movements import MovementsPage
-from ui.pages.reports import MonthlyReviewPage, PdfReportsPage
+from ui.pages.reports import PdfReportsPage
 from utils.helpers import parse_date, parse_flexible_date
 from utils.output_security import spreadsheet_safe_cell, spreadsheet_safe_row
 
@@ -165,25 +165,6 @@ def test_sec_exp_03_movements_export_csv_permission_error(qapp, tmp_path: Path):
                 title, msg = mock_critical.call_args[0][1], mock_critical.call_args[0][2]
                 assert title == "Ficheiro em Uso"
                 assert "locked_movements.csv" in msg
-
-
-def test_sec_exp_03_reports_export_review_permission_error(qapp, tmp_path: Path):
-    """MonthlyReviewPage.export_month_pdf catches PermissionError on locked PDF."""
-    app = make_mock_app(tmp_path)
-    with patch.object(MonthlyReviewPage, "refresh", lambda self: None):
-        page = MonthlyReviewPage(app)
-    page.text = MagicMock()
-    page.text.toPlainText.return_value = "Relatório de Teste"
-    locked_pdf = str(tmp_path / "locked_revisao.pdf")
-
-    with patch("PySide6.QtWidgets.QFileDialog.getSaveFileName", return_value=(locked_pdf, "PDF (*.pdf)")):
-        with patch("builtins.open", side_effect=PermissionError("Permission denied")):
-            with patch("PySide6.QtWidgets.QMessageBox.critical") as mock_critical:
-                page.export_month_pdf()
-                mock_critical.assert_called_once()
-                title, msg = mock_critical.call_args[0][1], mock_critical.call_args[0][2]
-                assert title == "Ficheiro em Uso"
-                assert "locked_revisao.pdf" in msg
 
 
 def test_sec_exp_03_pdf_reports_page_export_pdf_permission_error(qapp, tmp_path: Path):

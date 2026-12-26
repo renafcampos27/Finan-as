@@ -373,6 +373,24 @@ def more_details_button() -> QPushButton:
     return button
 
 
+def focus_first_field(dialog: QDialog, preferred: QWidget | None = None) -> None:
+    """Put the cursor where the answer starts, so typing works at once."""
+    current = dialog.focusWidget()
+    if isinstance(current, (QLineEdit, QAbstractSpinBox)) and current.isVisible():
+        return
+    fields = [preferred] if preferred is not None else dialog.findChildren(QWidget)
+    for field in fields:
+        if (
+            isinstance(field, (QLineEdit, QAbstractSpinBox))
+            and field.isVisible()
+            and field.isEnabled()
+            and field.focusPolicy() != Qt.NoFocus
+            and not isinstance(field.parentWidget(), (QAbstractSpinBox, QComboBox))
+        ):
+            field.setFocus(Qt.TabFocusReason)
+            return
+
+
 class LiquidSheetDialog(ReleasedAfterExec, QDialog):
     # The sheet is frameless, so the window title is repeated inside it. Forms
     # that build their own heading turn this off.
@@ -475,6 +493,7 @@ class LiquidSheetDialog(ReleasedAfterExec, QDialog):
         content.setObjectName("LiquidSheetScrollContent")
         content.setLayout(layout)
         scroll.setWidget(content)
+        scroll.setFocusPolicy(Qt.NoFocus)
         self._content_scroll = scroll
         self.sheet_layout.addWidget(scroll, 1)
 
@@ -524,6 +543,7 @@ class LiquidSheetDialog(ReleasedAfterExec, QDialog):
     def showEvent(self, event):
         super().showEvent(event)
         prepare_form_fields(self.sheet)
+        QTimer.singleShot(0, self, lambda: focus_first_field(self))
         if self.parent():
             # The sheet covers its parent widget.  When the parent is a plain
             # child page (e.g. an inner QStackedWidget page) its geometry() is

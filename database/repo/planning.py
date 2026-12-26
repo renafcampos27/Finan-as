@@ -44,6 +44,20 @@ def _valuation_provenance(source: str, as_of: str) -> tuple[str, str]:
 
 
 # What a scheduled entry is follows its category: "income" is money to receive.
+# Kept beside the profile's settings, like the kind of each account.
+SCHEDULED_INTERVALS_KEY = "scheduled_intervals"
+SCHEDULED_INTERVALS = (1, 3, 6, 12)
+LOAN_PAYMENTS_KEY = "loan_payments"
+_INTERVAL_SQL = (
+    "COALESCE((SELECT CAST(json_extract(s.value,'$.\"'||p.id||'\"') AS INTEGER) "
+    "FROM settings s WHERE s.key='scheduled_intervals' AND json_valid(s.value)),1) "
+    "AS interval_months"
+)
+_LOAN_SQL = (
+    "COALESCE((SELECT CAST(json_extract(s.value,'$.\"'||p.id||'\"') AS INTEGER) "
+    "FROM settings s WHERE s.key='loan_payments' AND json_valid(s.value)),0) "
+    "AS liability_id"
+)
 _FLOW_KIND_SQL = (
     "COALESCE((SELECT c.kind FROM categories c WHERE c.stable_id=p.category_id),'expense')"
     " AS flow_kind"
@@ -359,6 +373,15 @@ class PlanningRepoMixin:
         with self._planning_write("set_account_reference") as connection:
             # Inside the block: a new account opens a transaction of its own.
             account = self.canonical_account_name(name)
+            source = "manual" if balance_known else ""
+            if balance_known and day == date.today().isoformat():
+                # The day is not over: keep the balance it opened with, so what
+                # is registered from now on still counts.
+                confirmed_balance = round(
+                    confirmed_balance - self._account_flow_on(account, day), 2
+                )
+                day = (date.today() - timedelta(days=1)).isoformat()
+                source = "manual_today"
             connection.execute(
                 """
                 UPDATE financial_accounts
@@ -370,10 +393,25 @@ class PlanningRepoMixin:
                     confirmed_balance,
                     day,
                     1 if balance_known else 0,
-                    "manual" if balance_known else "",
+                    source,
                     account,
                 ),
             )
+
+    def _account_flow_on(self, account: str, day: str) -> float:
+        """What one day's movements add to an account."""
+        return float(
+            self.scalar(
+                "SELECT COALESCE(SUM(t.amount),0) FROM transactions t "
+                "LEFT JOIN transaction_meta m ON m.transaction_id=t.id "
+                "JOIN financial_accounts a ON a.name=? AND (a.stable_id=t.account_id OR "
+                "(COALESCE(t.account_id,'')='' AND t.account=a.name COLLATE NOCASE)) "
+                "WHERE COALESCE(NULLIF(m.payment_date,''),t.date)=? "
+                f"AND {sql_finite_number('t.amount')}",
+                (account, day),
+                default=0.0,
+            )
+        )
 
     def holding_by_id(self, holding_id: int) -> Optional[Any]:
         rows = self.q("SELECT * FROM holdings WHERE id=?", (int(holding_id),))
@@ -1288,16 +1326,54 @@ class PlanningRepoMixin:
 
     def scheduled_payments(self) -> list[Any]:
         return self.q(
-            f"SELECT p.*, {_FLOW_KIND_SQL} FROM scheduled_payments p "
+            f"SELECT p.*, {_FLOW_KIND_SQL}, {_INTERVAL_SQL}, {_LOAN_SQL} FROM scheduled_payments p "
             "ORDER BY p.active DESC, p.start_date DESC, p.id DESC"
         )
 
     def scheduled_payment_by_id(self, payment_id: int) -> Optional[Any]:
         rows = self.q(
-            f"SELECT p.*, {_FLOW_KIND_SQL} FROM scheduled_payments p WHERE p.id=?",
+            f"SELECT p.*, {_FLOW_KIND_SQL}, {_INTERVAL_SQL}, {_LOAN_SQL} FROM scheduled_payments p WHERE p.id=?",
             (int(payment_id),),
         )
         return rows[0] if rows else None
+
+    def set_scheduled_interval(self, payment_id: int, months: int) -> None:
+        """How many months go by between two payments (1 is every month)."""
+        if int(months) not in SCHEDULED_INTERVALS:
+            raise ValueError("Repetição inválida.")
+        self._note_on_payment(SCHEDULED_INTERVALS_KEY, payment_id, int(months), empty=1)
+
+    def set_loan_payment(self, payment_id: int, liability_id: int) -> None:
+        """Which debt goes down when this payment is made (0 for none)."""
+        self._note_on_payment(LOAN_PAYMENTS_KEY, payment_id, int(liability_id or 0), empty=0)
+
+    def _note_on_payment(self, setting: str, payment_id: int, value: int, *, empty: int) -> None:
+        try:
+            stored = json.loads(self.setting(setting, "{}") or "{}")
+        except (TypeError, ValueError):
+            stored = {}
+        stored = stored if isinstance(stored, dict) else {}
+        key = str(int(payment_id))
+        if value == stored.get(key, empty):
+            return
+        if value == empty:
+            stored.pop(key, None)
+        else:
+            stored[key] = value
+        self.set_setting(setting, json.dumps(stored))
+
+    def _pay_off_loan(self, payment_id: int, amount: float) -> None:
+        """Take the part of the instalment that is not interest off the debt."""
+        payment = self.scheduled_payment_by_id(payment_id)
+        loan = self.liability_by_id(int(payment["liability_id"])) if payment else None
+        if loan is None:
+            return
+        owed = float(loan["balance"] or 0)
+        interest = owed * float(loan["interest_rate"] or 0) / 1200 * int(payment["interval_months"])
+        self.db.conn.execute(
+            "UPDATE liabilities SET balance=?, updated_at=CURRENT_TIMESTAMP WHERE id=?",
+            (round(max(0.0, owed - max(0.0, amount - interest)), 2), int(loan["id"])),
+        )
 
     def _scheduled_months_total(self, months_total: int) -> int:
         try:
@@ -1519,8 +1595,11 @@ class PlanningRepoMixin:
         purchase_date: str = "",
         merchant: str = "",
         income: bool = False,
+        paid_on: str = "",
     ) -> Optional[int]:
         """Create one scheduled movement inside an existing transaction."""
+
+        day = str(paid_on or due_date or "")[:10]
 
         scheduled_id = int(scheduled_id)
         due_date = str(due_date or "")[:10]
@@ -1547,7 +1626,7 @@ class PlanningRepoMixin:
                 require_nonzero_eur(amount, field_name="valor do pagamento")
             )
             transaction_id = self._insert_transaction(
-                due_date,
+                day,
                 description,
                 normalized_amount if income else -normalized_amount,
                 category or "Outros",
@@ -1559,8 +1638,8 @@ class PlanningRepoMixin:
                 transaction_id,
                 payment_method=payment_method,
                 subcategory=subcategory,
-                purchase_date=purchase_date or due_date,
-                payment_date=due_date,
+                purchase_date=purchase_date or day,
+                payment_date=day,
                 merchant=merchant,
             )
         except Exception:
@@ -1581,6 +1660,8 @@ class PlanningRepoMixin:
             "WHERE id=?",
             (int(transaction_id), int(placeholder.lastrowid)),
         )
+        if not income:
+            self._pay_off_loan(scheduled_id, normalized_amount)
         return transaction_id
 
     def scheduled_payment_occurrence_count(self, scheduled_id: int) -> int:

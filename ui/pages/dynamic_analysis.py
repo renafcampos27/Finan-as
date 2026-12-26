@@ -51,6 +51,8 @@ if TYPE_CHECKING:
 
 
 class DynamicAnalysisPage(BasePage):
+    NEEDS_MOVEMENTS = True
+
     def __init__(self, app: "LiquidFinanceApp"):
         super().__init__(
             app,
@@ -71,6 +73,7 @@ class DynamicAnalysisPage(BasePage):
                 "Comerciante",
                 "Forma de pagamento",
                 "Conta",
+                "Etiqueta",
                 "Mês",
             ]
         )
@@ -134,6 +137,7 @@ class DynamicAnalysisPage(BasePage):
         self.body.addLayout(body_grid)
         self.refresh_btn.clicked.connect(self.refresh)
         self.export_btn.clicked.connect(self.export_csv)
+        self.group.currentTextChanged.connect(self._show_all_dates_for_tags)
         for w in [self.basis, self.group, self.kind, self.start, self.end]:
             text_changed = getattr(w, "currentTextChanged", None)
             if text_changed is not None:
@@ -212,6 +216,17 @@ class DynamicAnalysisPage(BasePage):
             return
         open_movements_view(self.app, start=scope.start, end=scope.end,
                             kind=scope.kind, scope=scope)
+
+    def _show_all_dates_for_tags(self, group: str) -> None:
+        """A trip or a project is asked for as a whole, not for this month."""
+        if group != "Etiqueta":
+            return
+        first = self.repo.q("SELECT MIN(date) AS day FROM transactions")[0]["day"]
+        day = QDate.fromString(str(first or "")[:10], "yyyy-MM-dd")
+        if day.isValid() and day < self.start.date():
+            self.start.blockSignals(True)
+            self.start.setDate(day)
+            self.start.blockSignals(False)
 
     def _reset_page_filters(self) -> None:
         controls = [self.basis, self.group, self.kind, self.start, self.end]

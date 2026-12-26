@@ -17,6 +17,7 @@ from PySide6.QtWidgets import QWidget
 
 from ui.components.charts.base import StableChart
 from ui.components.charts.utils import (
+    draw_chart_surface,
     _chart_accent,
     _chart_bg,
     _chart_grid,
@@ -29,7 +30,7 @@ from ui.components.charts.utils import (
 )
 from ui.core.theme import Theme
 from ui.components.charts.presentation import format_axis_money
-from utils.helpers import decimal_comma, eur, safe_float
+from utils.helpers import decimal_comma, decimal_commas, eur, safe_float
 
 
 def _percentage(value: float, signed: bool = False) -> str:
@@ -39,7 +40,7 @@ def _percentage(value: float, signed: bool = False) -> str:
 
 def _percentage_points(value: float, signed: bool = False) -> str:
     prefix = "+" if signed and value > 0 else ""
-    return f"{prefix}{value:.1f} p.p.".replace(".", ",")
+    return decimal_commas(f"{prefix}{value:.1f} p.p.")
 
 
 def _display_date(value: str, compact: bool = False) -> str:
@@ -420,7 +421,7 @@ class PortfolioContributionChart(StableChart):
 
     def render_chart(self, painter: QPainter) -> None:
         theme = self.theme_provider()
-        painter.fillRect(self.rect(), _chart_bg(theme))
+        draw_chart_surface(painter, self.rect(), theme)
         self._row_rects = []
         if not self.rows:
             self.draw_empty(

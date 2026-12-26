@@ -18,7 +18,7 @@ from utils.qt_runtime import configure_qt_runtime
 configure_qt_runtime()
 
 try:
-    from PySide6.QtCore import QTimer
+    from PySide6.QtCore import Qt, QTimer
     from PySide6.QtWidgets import (
         QCheckBox,
         QComboBox,
@@ -213,7 +213,7 @@ class SettingsPage(BasePage):
         # the security envelope owns the credentials (LGBK2), so inline
         # password rows in Settings could silently ignore explicit values.
         self.encrypt_backups = QCheckBox(
-            "🔐 Cifrar backups com a segurança de arranque"
+            "🔐 Proteger os backups com o meu PIN ou palavra-passe"
         )
         self.encrypt_backups.setChecked(
             bool(backup_prefs.get("backup_encryption_enabled", False))
@@ -221,8 +221,8 @@ class SettingsPage(BasePage):
         self.encrypt_backups.setEnabled(self.backup_service.encryption_available())
         encryption_row = FlowLayout(hspacing=8, vspacing=8)
         encryption_row.addWidget(self.encrypt_backups)
-        self.change_credential_button = QPushButton("Alterar credencial…")
-        self.change_credential_button.setObjectName("Primary")
+        self.change_credential_button = QPushButton("Mudar PIN ou palavra-passe…")
+        self.change_credential_button.setObjectName("Secondary")
         self.change_credential_button.setAccessibleName(
             "Alterar credencial de segurança"
         )
@@ -230,7 +230,8 @@ class SettingsPage(BasePage):
             "Abre o diálogo para mudar o PIN ou a palavra-passe que protege a "
             "aplicação e os backups portáteis."
         )
-        encryption_row.addWidget(self.change_credential_button)
+        security_card = GlassCard("🔒 Segurança", strong=True)
+        security_card.v.addWidget(self.change_credential_button, 0, Qt.AlignLeft)
         backup_card.v.addLayout(encryption_row)
         self.encryption_status = QLabel()
         self.encryption_status.setObjectName("Subtle")
@@ -404,12 +405,10 @@ class SettingsPage(BasePage):
         ai_card.v.addLayout(ai_actions)
         ai_card.v.addWidget(self.ai_status)
 
-        maintenance_card = GlassCard("🧹 Gestão dos movimentos", strong=True)
+        maintenance_card = GlassCard("🧹 Recomeçar", strong=True)
         maintenance_card.v.setSpacing(7)
         maintenance_note = QLabel(
-            "Remove todos os movimentos e respetivos metadados/anexos ligados, "
-            "sem apagar categorias, contas, orçamentos, subscrições, objetivos "
-            "ou investimentos. Antes da limpeza é criado e validado um backup completo."
+            "Apaga só os movimentos e os seus anexos. Antes, é feito um backup completo."
         )
         maintenance_note.setObjectName("Subtle")
         maintenance_note.setWordWrap(True)
@@ -435,7 +434,7 @@ class SettingsPage(BasePage):
         )
         self._update_ai_status()
 
-        paths = GlassCard("Localização dos dados")
+        paths = GlassCard("📁 Pastas")
         paths.v.setSpacing(5)
         database_location = Path(self.repo.db.path)
         attachments_location = Path(self.app.document_service.attachments_directory)
@@ -466,37 +465,12 @@ class SettingsPage(BasePage):
         )
         protection_label.setObjectName("Subtle")
         protection_label.setWordWrap(True)
-        protection_status = QLabel(
-            "🛡️ Proteção de versões ativa: antes da primeira escrita de cada "
-            "nova versão é criada e verificada uma cópia dos movimentos, "
-            "documentos, histórico e preferências."
-        )
-        protection_status.setObjectName("MetricStatus")
-        protection_status.setProperty("tone", "positive")
-        protection_status.setWordWrap(True)
-        shutdown_status = QLabel(
-            "✅ Encerramento protegido: a app aguarda tarefas, guarda alterações "
-            "pendentes, valida e sincroniza a base de dados e fecha a ligação "
-            "explicitamente. Se alguma etapa falhar, a janela permanece aberta."
-        )
-        shutdown_status.setObjectName("MetricStatus")
-        shutdown_status.setProperty("tone", "positive")
-        shutdown_status.setWordWrap(True)
-        note = QLabel(
-            "Os dados ficam separados dos ficheiros do programa e sobrevivem à "
-            "substituição ou extração de uma nova versão. A app continua local/offline."
-        )
-        note.setObjectName("Subtle")
-        note.setWordWrap(True)
         paths.v.addWidget(db_label)
         paths.v.addWidget(self.backup_location_label)
         paths.v.addWidget(attachments_label)
         paths.v.addWidget(history_label)
         paths.v.addWidget(preferences_label)
         paths.v.addWidget(protection_label)
-        paths.v.addWidget(protection_status)
-        paths.v.addWidget(shutdown_status)
-        paths.v.addWidget(note)
 
         bottom = QHBoxLayout()
         bottom.setContentsMargins(0, 0, 0, 0)
@@ -509,7 +483,7 @@ class SettingsPage(BasePage):
         paths.v.addLayout(bottom)
 
         updater = getattr(self.app, "app_updates", None)
-        general = [prefs]
+        general = [prefs, security_card]
         if isinstance(updater, AppUpdateController):
             general.append(updater.make_card())
         self.body.addWidget(
@@ -518,8 +492,8 @@ class SettingsPage(BasePage):
                 [
                     ("general", "🎨 Geral", tuple(general)),
                     ("backup", "🛡️ Backups", (backup_card,)),
-                    ("ai", "✨ IA", (ai_card,)),
-                    ("data", "🗂️ Dados", (maintenance_card, paths)),
+                    ("ai", "💡 Assistente", (ai_card,)),
+                    ("data", "⚠️ Avançado", (paths, maintenance_card)),
                 ],
                 family="settings",
             )
@@ -528,8 +502,8 @@ class SettingsPage(BasePage):
             self.body.addWidget(card)
         self.body.addWidget(backup_card)
         self.body.addWidget(ai_card)
-        self.body.addWidget(maintenance_card)
         self.body.addWidget(paths)
+        self.body.addWidget(maintenance_card)
         self.body.addStretch(1)
 
         self.dark.toggled.connect(

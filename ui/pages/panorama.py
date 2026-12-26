@@ -31,6 +31,7 @@ from ui.components.month_story import MonthStoryCard
 from ui.components.month_tabs import ahead_note, show_month_in
 from ui.components.charts import SankeyChart
 from ui.chart_detail_support import (
+    card_opens_movements,
     movement_detail_payload,
     open_movements_view,
     period_for_chart_item,
@@ -40,6 +41,7 @@ from ui.dialogs import BudgetBucketDialog
 from utils.output_security import html_text, safe_hex_colour
 from utils.app_logging import log_exception
 from utils.helpers import (
+    period_so_far,
     APP_TITLE,
     safe_float,
     iso,
@@ -61,6 +63,8 @@ if TYPE_CHECKING:
 
 
 class PanoramaPage(BasePage):
+    NEEDS_MOVEMENTS = True
+
     def __init__(self, app: "LiquidFinanceApp"):
         super().__init__(
             app,
@@ -76,7 +80,7 @@ class PanoramaPage(BasePage):
         self.year = QComboBox()
         self.year.addItems([str(y) for y in self.repo.available_years()])
         self.year.setCurrentText(str(date.today().year))
-        self.target_btn = QPushButton("🎯 Meta de gastos")
+        self.target_btn = QPushButton("Meta de gastos")
         self.target_btn.setObjectName("Secondary")
         self.target_btn.setToolTip("Definir quanto queres gastar no máximo neste mês")
         self.export_btn = QPushButton("Exportar")
@@ -97,6 +101,7 @@ class PanoramaPage(BasePage):
         self.payment = GlassCard("Distribuição por forma de pagamento", strong=True)
         self.diagnostic.set_compact_header()
         self.payment.set_compact_header()
+        self.payment_known = True
         self.evolution = MonthlyEvolutionChart(lambda: self.app.theme)
         self.composition = StackedExpenseChart(lambda: self.app.theme)
         self._period_highlight_timer = QTimer(self)
@@ -173,9 +178,10 @@ class PanoramaPage(BasePage):
         )
         width = max(self.width(), viewport_w, 0)
         columns = 3 if width >= 900 else (2 if width >= 620 else 1)
-        if getattr(self, "_last_layout_columns", None) == columns:
+        layout = (columns, self.payment_known)
+        if getattr(self, "_last_layout", None) == layout:
             return
-        self._last_layout_columns = columns
+        self._last_layout = layout
 
         cards = (
             self.diagnostic,
@@ -190,8 +196,11 @@ class PanoramaPage(BasePage):
         if columns == 3:
             self.content_grid.addWidget(self.diagnostic, 0, 0, 1, 2)
             self.content_grid.addWidget(self.fifty, 0, 2)
-            self.content_grid.addWidget(self.sankey_card, 1, 0, 1, 2)
-            self.content_grid.addWidget(self.payment, 1, 2)
+            if self.payment_known:
+                self.content_grid.addWidget(self.sankey_card, 1, 0, 1, 2)
+                self.content_grid.addWidget(self.payment, 1, 2)
+            else:
+                self.content_grid.addWidget(self.sankey_card, 1, 0, 1, 3)
             self.content_grid.addWidget(self.evo_card, 2, 0, 1, 3)
             self.content_grid.addWidget(self.comp_card, 3, 0, 1, 3)
         elif columns == 2:
@@ -430,30 +439,22 @@ class PanoramaPage(BasePage):
         targets = self.repo.month_target(ym)
         self._refresh_story()
         limit = safe_float(targets.get("expense_target", 0.0))
-        self.target_btn.setText(
-            f"🎯 Meta: {eur(limit, self.app.theme.privacy)}"
-            if targets.get("has_row") or limit > 0
-            else "🎯 Meta de gastos"
-        )
+        # Limits are set in Orçamentos; one set here before can still be changed.
+        self.target_btn.setVisible(limit > 0)
+        self.target_btn.setText(f"Meta: {eur(limit, self.app.theme.privacy)}")
+        whole_end, e = e, period_so_far(s, e)[1]
         totals = self.repo.totals_for_payment_period(s, e)
         income = totals["income"]
         expenses = totals["expenses"]
         savings = totals["savings"]
         tomorrow = iso(date.today() + timedelta(days=1))
         ahead = (
-            self.repo.totals_for_payment_period(tomorrow, e)
-            if s < tomorrow <= e
+            self.repo.totals_for_payment_period(tomorrow, whole_end)
+            if s < tomorrow <= whole_end
             else {"income": 0.0, "expenses": 0.0}
         )
-        # BUG-PAN-01: without income but with expenses, the month is in
-        # deficit; showing 0% would hide it. Meta 0 configured is distinct
-        # from no meta at all.
-        if income:
-            rate = savings / income * 100
-        elif expenses > 0:
-            rate = -100.0
-        else:
-            rate = 0.0
+        # Without income there is no rate; the savings beside it are negative.
+        rate = savings / income * 100 if income else 0.0
         target = targets.get("expense_target", 0.0)
         target_used = expenses / target * 100 if target else 0
         self.clear_metrics()
@@ -475,13 +476,13 @@ class PanoramaPage(BasePage):
                 "Pela data de pagamento",
             ),
             (
-                "Saldo",
+                "Poupança",
                 eur(savings, self.app.theme.privacy),
                 "",
                 BLUE,
                 "✓",
             ),
-            ("Taxa de poupança", percent(rate), "", PURPLE, "◎"),
+            ("Taxa de poupança", percent(rate) if income else "—", "", PURPLE, "◎"),
         ]
         if target:
             cards.append(
@@ -506,7 +507,11 @@ class PanoramaPage(BasePage):
                 )
             )
         for i, c in enumerate(cards):
-            self.metrics.addWidget(MetricCard(*c), 0, i)
+            card = MetricCard(*c)
+            if i < 3:
+                kind = ("Receitas", "Despesas", "Todos")[i]
+                card_opens_movements(card, self.app, start=s, end=whole_end, kind=kind)
+            self.metrics.addWidget(card, 0, i)
         self.reflow_responsive_grid(self.metrics)
         if self.should_compute_card(self.diagnostic):
             self.refresh_diagnostic(s, e, ym, totals, target)
@@ -522,6 +527,11 @@ class PanoramaPage(BasePage):
             self.sankey.set_data(self.analytics_service.category_totals(s, e))
         self.apply_card_preferences()
 
+    def apply_card_preferences(self) -> None:
+        super().apply_card_preferences()
+        if not self.payment_known:
+            self.payment.hide()
+
     def card_preferences_changed(self) -> None:
         self.refresh()
 
@@ -529,18 +539,7 @@ class PanoramaPage(BasePage):
         self, s: str, e: str, ym: str, totals: dict[str, float], target: float
     ) -> None:
         self.wipe_card(self.diagnostic)
-        income, expenses, savings = (
-            totals["income"],
-            totals["expenses"],
-            totals["savings"],
-        )
-        # BUG-PAN-01: same deficit rule as the summary cards.
-        if income:
-            rate = savings / income * 100
-        elif expenses > 0:
-            rate = -100.0
-        else:
-            rate = 0.0
+        expenses = totals["expenses"]
         score_data = self.analytics_service.detailed_financial_score(ym)
         score = int(score_data.get("score", 0) or 0)
         score_confidence = int(score_data.get("confidence", 0) or 0)
@@ -564,34 +563,7 @@ class PanoramaPage(BasePage):
         if graded:
             gauge = ScoreGauge(lambda: self.app.theme, score)
             self.diagnostic.v.addWidget(gauge, alignment=Qt.AlignCenter)
-        lines = []
-        if graded:
-            lines.append(
-                f"{score_data.get('marker', '')} Nota: <b>{score}/100 · "
-                f"{score_data.get('grade', '—')} · {score_data.get('status', '')}</b> · "
-                f"Confiança: <b>{score_confidence}% "
-                f"({score_data.get('confidence_label', '')})</b> · "
-                f"dados até <b>{data_date}</b>"
-            )
-        if expenses or income:
-            lines.append(
-                f"Custo do mês: <b>{eur(expenses, self.app.theme.privacy)}</b> · "
-                f"Valor poupado: <b>{eur(savings, self.app.theme.privacy)}</b> · "
-                f"Taxa: <b>{percent(rate)}</b>"
-            )
-        summary = QLabel(
-            "<br>".join(lines)
-            or "Regista o que recebes e gastas para veres o diagnóstico."
-        )
-        summary.setWordWrap(True)
-        self.diagnostic.v.addWidget(summary)
         if top:
-            positive_vals = [float(v) for _, v, _ in top if v > 0]
-            if positive_vals:
-                maxv = max(positive_vals)
-            else:
-                maxv = max(abs(float(v)) for _, v, _ in top)
-            maxv = max(1.0, maxv)
             cat_grid = QGridLayout()
             cat_grid.setContentsMargins(0, 6, 0, 0)
             cat_grid.setHorizontalSpacing(10)
@@ -599,7 +571,7 @@ class PanoramaPage(BasePage):
             cols = 3
             for idx, (name, val, color) in enumerate(top):
                 f_val = float(val)
-                progress = max(0.0, min(1.0, f_val / maxv)) if f_val > 0 else 0.0
+                progress = max(0.0, min(1.0, f_val / expenses)) if expenses else 0.0
                 pill = CompactProgressPill(
                     name,
                     eur(val, self.app.theme.privacy),
@@ -612,7 +584,7 @@ class PanoramaPage(BasePage):
                 cat_grid.setColumnStretch(col, 1)
             self.diagnostic.v.addLayout(cat_grid)
         else:
-            self.diagnostic.v.addWidget(QLabel("Sem gastos registados neste mês."))
+            self.diagnostic.v.addWidget(QLabel("Sem despesas neste mês."))
 
     def refresh_503020(
         self,
@@ -623,31 +595,25 @@ class PanoramaPage(BasePage):
         self.wipe_card(self.fifty)
         analysis = self.analytics_service.budget_rule_503020(start, end)
         income = float(analysis.get("income") or 0)
-        self.fifty.v.addWidget(
-            QLabel(f"Base: <b>{eur(income, self.app.theme.privacy)}</b>")
-        )
         colors = {"Necessidades": GREEN, "Desejos": BLUE, "Poupança": PURPLE}
         for row in analysis.get("rows", []):
             bucket = str(row.get("bucket") or "Desejos")
             value = float(row.get("actual") or 0)
             share = float(row.get("actual_pct") or 0) / 100.0
             target_pct = float(row.get("target_pct") or 0)
-            variance = float(row.get("variance") or 0)
-            self.fifty.v.addWidget(
-                ProgressPill(
-                    f"{bucket} · real {percent(share * 100)} / meta {percent(target_pct)}",
-                    eur(value, self.app.theme.privacy),
-                    max(0.0, min(1.0, share)),
-                    colors[bucket],
-                    lambda: self.app.theme,
-                )
+            over = value > float(row.get("target") or 0) + 0.005
+            missed = over if bucket != "Poupança" else share * 100 < target_pct
+            pill = ProgressPill(
+                bucket,
+                eur(value, self.app.theme.privacy),
+                share,
+                ORANGE if missed and income else colors[bucket],
+                lambda: self.app.theme,
+                target=target_pct / 100.0,
             )
-            variance_label = QLabel(
-                f"Diferença: <b>{eur(variance, self.app.theme.privacy)}</b> face à meta."
-            )
-            variance_label.setObjectName("Subtle")
-            self.fifty.v.addWidget(variance_label)
-        classify = QPushButton("⚙ Classificar categorias")
+            pill.setToolTip(f"Meta: {percent(target_pct)} do que recebes")
+            self.fifty.v.addWidget(pill)
+        classify = QPushButton("Escolher grupos")
         classify.setObjectName("Secondary")
         classify.clicked.connect(self.edit_budget_buckets)
         self.fifty.v.addWidget(classify, alignment=Qt.AlignRight)
@@ -664,16 +630,18 @@ class PanoramaPage(BasePage):
     def refresh_payment(self, s: str, e: str) -> None:
         self.wipe_card(self.payment)
         rows = self.analytics_service.payment_method_totals(s, e)
-        if not rows:
-            self.payment.v.addWidget(QLabel("Sem formas de pagamento neste período."))
+        # One line saying "Não definido 100%" tells nothing.
+        self.payment_known = any(str(method) != "Não definido" for method, *_ in rows)
+        self._layout_content_cards()
+        if not self.payment_known:
             return
-        maxv = max(v for _, v, _ in rows) or 1
+        spent = sum(value for _, value, _ in rows) or 1
         for method, total, color in rows:
             self.payment.v.addWidget(
                 ProgressPill(
                     method,
                     eur(total, self.app.theme.privacy),
-                    total / maxv,
+                    total / spent,
                     color,
                     lambda: self.app.theme,
                 )

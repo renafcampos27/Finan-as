@@ -220,6 +220,7 @@ class RadarChart(StableChart):
                 data_poly.lineTo(x, y)
         data_poly.closeSubpath()
         from ui.components.charts.utils import (
+    draw_chart_surface,
             _chart_accent,
             _chart_secondary,
             draw_chart_tooltip,

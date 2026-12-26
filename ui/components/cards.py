@@ -61,6 +61,7 @@ from utils.qt_runtime import is_qt_valid as _is_qt_valid
 
 
 from ui.core.theme import Theme, apply_menu_theme, theme_for_widget  # noqa: E402
+from ui.components.icon_text import IconTitle, SymbolLabel  # noqa: E402
 
 
 _UNSET = object()
@@ -241,7 +242,7 @@ class GlassCard(QFrame):
         self._original_title: str = str(title or "").strip()
         self.title_label: Optional[QLabel] = None
         if title:
-            self.title_label = QLabel(title)
+            self.title_label = IconTitle(title)
             self.title_label.setObjectName("SectionTitle")
             self.v.addWidget(self.title_label)
             # A title must follow the width assigned by the responsive grid.
@@ -1738,7 +1739,7 @@ class MetricCard(GlassCard):
         self.title_label.setWordWrap(True)
         self.title_label.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
 
-        self.icon_badge = QLabel(str(icon or ""))
+        self.icon_badge = SymbolLabel(str(icon or ""), safe_accent.name(), 17)
         self.icon_badge.setObjectName("MetricIconBadge")
         self.icon_badge.setAlignment(Qt.AlignCenter)
         self.icon_badge.setFixedSize(30, 30)
@@ -2262,8 +2263,7 @@ class EmptyStateWidget(QFrame):
         # Labels take the whole width: centring the layout itself would fix their
         # height before the text wraps, and cut the last line with large text.
 
-        self.icon_label = QLabel(str(icon or ""))
-        self.icon_label.setAlignment(Qt.AlignCenter)
+        self.icon_label = SymbolLabel(str(icon or ""), "#0A84FF", 34)
         self.icon_label.setStyleSheet("font-size: 28px; background: transparent;")
         layout.addWidget(self.icon_label)
 

@@ -30,6 +30,8 @@ if TYPE_CHECKING:
 
 
 class RiskResiliencePage(BasePage):
+    NEEDS_MOVEMENTS = True
+
     """Interactive household stress-test and resilience cockpit."""
 
     def __init__(self, app: "LiquidFinanceApp") -> None:
@@ -104,8 +106,8 @@ class RiskResiliencePage(BasePage):
         self.horizon.addItem("24 meses", 24)
         self.horizon.setCurrentIndex(1)
 
-        self.reset_scenario_btn = QPushButton("↺ Repor cenário")
-        self.reset_scenario_btn.setObjectName("Primary")
+        self.reset_scenario_btn = QPushButton("Repor cenário")
+        self.reset_scenario_btn.setObjectName("Secondary")
         self.reset_scenario_btn.clicked.connect(self._reset_page_filters)
 
         self._add_field(fields, 0, 0, self.income_cut_label, self.income_cut_slider)

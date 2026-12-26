@@ -238,7 +238,7 @@ class ImportPreviewRow:
             return self.transaction.validation_message
         if self.duplicate_reason:
             return self.duplicate_reason
-        return self.transaction.category_note or "Pronto para importar."
+        return self.transaction.category_note
 
 
 @dataclass(slots=True, frozen=True)
@@ -303,6 +303,13 @@ class ImportReviewBatch:
             raise ValueError("A linha não tem uma sugestão de categoria.")
         return replace(self, rows=tuple(
             replace(row, decision=decision) if row is selected else row for row in self.rows
+        ))
+
+    def suggestions_accepted(self) -> ImportReviewBatch:
+        """What the app recognised is used unless somebody says otherwise."""
+        return replace(self, rows=tuple(
+            replace(row, decision="accept") if row.decision == "pending" else row
+            for row in self.rows
         ))
 
     def choose_all(self, decision: str) -> ImportReviewBatch:
@@ -912,6 +919,12 @@ class ImportService:
             return bool(_revolut_columns(tuple(headers)))
         return False
 
+    def last_account(self) -> str:
+        return str(self.repo.setting("smart_import_account", "") or "")
+
+    def remember_account(self, name: str) -> None:
+        self.repo.set_setting("smart_import_account", str(name or ""))
+
     def load_mapping(self) -> dict[str, str]:
         try:
             payload = json.loads(self.repo.setting("smart_import_mapping", "{}"))
@@ -1194,7 +1207,10 @@ class ImportService:
                     category = base_category
                 else:
                     issues.append(str(exc))
-        account = clean_account_name(self._mapped_value(raw, mapping, "account"))
+        account = clean_account_name(
+            self._mapped_value(raw, mapping, "account").strip()
+            or mapping.get("into_account", "")
+        )
         return NormalizedImportRow(
             date=parsed_date.isoformat() if parsed_date else "",
             description=description,
@@ -1492,6 +1508,8 @@ class ImportService:
         effective_format = date_format or detect_date_format_globally(rows, str(mapping.get("date", "")))
         reviewed = []
         usable: dict[tuple[str, bool], str] = {}
+        latest = getattr(type(self.repo), "last_categories_by_description", None)
+        habits = latest(self.repo) if apply_rules and callable(latest) else {}
 
         def usable_category(name: str, amount: float) -> str:
             """The category a suggestion can really be saved with, or nothing."""
@@ -1521,13 +1539,21 @@ class ImportService:
                 or not self._mapped_value(raw, mapping, "category").strip()
             ):
                 target, source, keyword = self._review_rule_match(original.description, rules)
+                habit = habits.get(
+                    (original.description.strip().casefold(), original.amount > 0), ""
+                )
+                if habit and source != "local_rule":
+                    # What this movement was filed under last time beats a guess.
+                    target, source, keyword = habit, "local_history", original.description
                 if target:
                     # A suggestion that cannot be saved would cost the movement.
                     target = usable_category(target, original.amount)
                 if target and target != original.category:
                     proposed = replace(original, category=target)
-                    label = "Regra local" if source == "local_rule" else "Sugestão local por termo"
-                    reason = f"{label} «{keyword}»: {original.category} → {target}. Requer uma escolha."
+                    label = {
+                        "local_rule": "Regra local", "local_history": "Usada da última vez",
+                    }.get(source, "Sugestão local por termo")
+                    reason = f"{label} «{keyword}»: {original.category} → {target}."
             entry = ImportReviewRow(original, proposed, reason, source, keyword)
             reviewed.append(replace(entry, decision="pending") if entry.has_suggestion else entry)
         options = dict(apply_rules=apply_rules, amount_locale=amount_locale,
@@ -1540,6 +1566,32 @@ class ImportService:
             self._review_json(mapping), self._review_json(options),
             self._review_rules_digest(rules), self._review_catalogue(), self._review_snapshot(result),
         )
+
+    def choose_category(
+        self, batch: ImportReviewBatch, description: str, category: str
+    ) -> ImportReviewBatch:
+        """Give a category to every line with this description that can take it."""
+        wanted = description.strip().casefold()
+        rows = []
+        for row in batch.rows:
+            if row.original.description.strip().casefold() == wanted:
+                try:
+                    name = str(self.repo.validate_transaction_category(category, row.original.amount))
+                except ValueError:
+                    name = ""
+                if name:
+                    proposed = replace(row.original, category=name)
+                    row = replace(
+                        row, proposed=proposed, reason="Categoria escolhida por ti.",
+                        source="user", rule_keyword="",
+                        decision=(
+                            "exclude" if row.decision == "exclude"
+                            else "accept" if name != row.original.category else "keep"
+                        ),
+                    )
+            rows.append(row)
+        chosen = tuple(rows)
+        return replace(batch, rows=chosen, snapshot_fingerprint=self._review_snapshot(chosen))
 
     def review_preview(self, batch: ImportReviewBatch, *, limit: int = 80) -> ImportPreview:
         return self._preview_normalized(

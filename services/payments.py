@@ -345,7 +345,13 @@ class PaymentsService:
             debit_day = (
                 _anchor_from_date_value(row_get(row, "start_date")) or start.day
             )
-        return add_months(start, int(index), debit_day)
+        step = PaymentsService.interval_months(row)
+        return add_months(start, int(index) * step, debit_day)
+
+    @staticmethod
+    def interval_months(row: Any) -> int:
+        """Months between two payments: 1, or 3, 6 and 12 for insurance or IUC."""
+        return max(1, int(row_get(row, "interval_months", 1) or 1))
 
     @classmethod
     def next_due_after_payment(cls, row: Any, paid_on: date) -> date:
@@ -383,8 +389,10 @@ class PaymentsService:
         first = self.due_date_for_payment(row, 0)
         started = parse_flexible_date(row_get(row, "start_date"))
 
+        step = self.interval_months(row)
+
         def month_index(value: date) -> int:
-            return (value.year - first.year) * 12 + value.month - first.month
+            return ((value.year - first.year) * 12 + value.month - first.month) // step
 
         settled: set[int] = set()
         moved: list[date] = []
@@ -555,6 +563,117 @@ class PaymentsService:
         """
         return next_business_day(cls.due_date_for_payment(row, index))
 
+    def paid_in_month(self, year: int, month: int) -> set[tuple[str, int]]:
+        """Which subscriptions and scheduled entries of a month are settled."""
+        first = date(year, month, 1)
+        last = add_months(first, 1) - timedelta(days=1)
+        paid = {
+            ("subscription", int(row["subscription_id"]))
+            for row in self.repo.q(
+                "SELECT subscription_id FROM subscription_occurrences "
+                "WHERE subscription_id IS NOT NULL AND due_date BETWEEN ? AND ?",
+                (first.isoformat(), last.isoformat()),
+            )
+        }
+        for row in self.repo.scheduled_payments():
+            start = self.due_date_for_payment(row, 0)
+            distance = (year - start.year) * 12 + month - start.month
+            if distance < 0 or distance % self.interval_months(row):
+                continue
+            index = distance // self.interval_months(row)
+            due = self.effective_due_date_for_payment(row, index)
+            if index not in self.unpaid_payment_indexes(row, due, first=index):
+                paid.add(("scheduled", int(row["id"])))
+        return paid
+
+    def yearly_bills(self) -> list[dict[str, Any]]:
+        """Bills that do not come every month and what each takes from a month."""
+        bills = []
+        for row in self.repo.subscriptions(active_only=True):
+            every = self.subscription_interval_months(row)
+            if every > 1:
+                bills.append((row, every))
+        for row in self.repo.scheduled_payments():
+            every = self.interval_months(row)
+            if every > 1 and int(row_get(row, "active", 1) or 0) and not self.is_income(row):
+                bills.append((row, every))
+        found = [
+            {
+                "name": str(row["name"]),
+                "amount": abs(safe_float(row["amount"])),
+                "monthly": abs(safe_float(row["amount"])) / every,
+            }
+            for row, every in bills
+        ]
+        return sorted(found, key=lambda bill: -bill["amount"])
+
+    @staticmethod
+    def _undo_targets(rows: list[Any]) -> dict[str, dict[str, Any]]:
+        """What a payment changes besides the movement, so that undo restores it."""
+        targets: dict[str, dict[str, Any]] = {
+            "scheduled_payments": {
+                "ids": [int(row["id"]) for row in rows],
+                "columns": ("months_paid", "active"),
+            }
+        }
+        loans = sorted({int(row_get(row, "liability_id", 0) or 0) for row in rows} - {0})
+        if loans:
+            targets["liabilities"] = {"ids": loans, "columns": ("balance",)}
+        return targets
+
+    def next_unpaid(self, row: Any, *, within_days: int = 366) -> Optional[tuple[int, date]]:
+        """The next instalment to settle: its number and its date."""
+        last = date.today() + timedelta(days=within_days)
+        pending = self.unpaid_payment_indexes(row, last)
+        if not pending:
+            return None
+        return pending[0], self.effective_due_date_for_payment(row, pending[0])
+
+    def settle_next(self, payment_id: int, paid_on: Optional[date] = None) -> Optional[int]:
+        """Record the next instalment as paid (or received) today."""
+        row = self.repo.scheduled_payment_by_id(payment_id)
+        following = self.next_unpaid(row) if row is not None else None
+        if following is None:
+            return None
+        index, due = following
+        day = (paid_on or date.today()).isoformat()
+        total = self._months_total(row)
+
+        def settle() -> list[int]:
+            created = self.repo._create_scheduled_payment_charge_uncommitted(
+                int(payment_id),
+                due.isoformat(),
+                f"{row['name']} ({index + 1}/{total})" if total > 1 else str(row["name"]),
+                abs(float(row["amount"] or 0)),
+                row["category"] or "Outros",
+                row["account"] or "Conta principal",
+                row["notes"] or "",
+                payment_method=row["payment_method"] or "",
+                subcategory=row["subcategory"] or "",
+                merchant=row["name"] or "",
+                income=self.is_income(row),
+                paid_on=day,
+            )
+            count = self.repo.scheduled_payment_occurrence_count(int(payment_id))
+            self.repo._update_scheduled_payment_progress_uncommitted(
+                int(payment_id), count, 0 if 0 < total <= count else 1
+            )
+            self.repo._capture_planning_state(commit=False)
+            return [created] if created is not None else []
+
+        if self.change_journal_service is None:
+            created_ids = settle()
+            self.repo.commit()
+        else:
+            created_ids = self.change_journal_service.run_with_created_transactions(
+                settle,
+                label=("Recebido" if self.is_income(row) else "Pago") + f" · {row['name']}",
+                action_type="automatic_payment",
+                state_targets=self._undo_targets([row]),
+                delete_linked_occurrences=True,
+            )
+        return created_ids[0] if created_ids else None
+
     def generate_due_scheduled_payments(
         self,
         until: Optional[date] = None,
@@ -566,8 +685,8 @@ class PaymentsService:
 
         until = until or date.today()
         if self.change_journal_service is not None:
-            active_ids = [
-                int(row["id"])
+            active = [
+                row
                 for row in self.repo.scheduled_payments()
                 if int(row_get(row, "active", 1) or 0) == 1
             ]
@@ -580,12 +699,7 @@ class PaymentsService:
                 ),
                 label=lambda ids: f"Pagamentos automáticos · {len(ids)} movimento(s)",
                 action_type="automatic_payment",
-                state_targets={
-                    "scheduled_payments": {
-                        "ids": active_ids,
-                        "columns": ("months_paid", "active"),
-                    }
-                },
+                state_targets=self._undo_targets(active),
                 delete_linked_occurrences=True,
             )
             return len(created_ids)
@@ -626,13 +740,10 @@ class PaymentsService:
                     continue
                 total = self._months_total(row)
                 first_due = self.due_date_for_payment(row, 0)
-                elapsed_months = max(
-                    0,
-                    (until.year - first_due.year) * 12
-                    + until.month
-                    - first_due.month
-                    + 1,
+                distance = (
+                    (until.year - first_due.year) * 12 + until.month - first_due.month
                 )
+                elapsed_months = max(0, distance // self.interval_months(row) + 1)
                 maximum_months = (
                     min(total, elapsed_months) if total > 0 else elapsed_months
                 )

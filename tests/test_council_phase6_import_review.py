@@ -325,7 +325,7 @@ def test_bulk_decisions_require_explicit_confirmation(qapp, service, monkeypatch
         dispose(dialog)
 
 
-def test_main_page_blocks_pending_then_commits_exact_rejection(
+def test_main_page_uses_suggestions_and_commits_exact_rejection(
     qapp, service, monkeypatch
 ):
     from ui.pages import tools
@@ -336,7 +336,7 @@ def test_main_page_blocks_pending_then_commits_exact_rejection(
         analytics_service=None,
         payments_service=None,
         theme=SimpleNamespace(privacy=False),
-        notify_data_changed=lambda: None,
+        notify_data_changed=lambda *_: None,
     )
     page = tools.SmartImportPage(app)
     try:
@@ -352,7 +352,9 @@ def test_main_page_blocks_pending_then_commits_exact_rejection(
             combo.setCurrentText(header)
             combo.blockSignals(False)
         page.populate_preview()
-        assert page.review_btn.isEnabled() and not page.import_btn.isEnabled()
+        # What the app recognises is ready to import; it can still be refused.
+        assert page.review_btn.isEnabled() and page.import_btn.isEnabled()
+        assert page._review_batch.pending_count == 0
         page._review_batch = page._review_batch.choose_all("reject")
         page.populate_preview()
         assert page.import_btn.isEnabled()
@@ -394,7 +396,7 @@ def test_changed_file_on_disk_is_refused_before_any_import(
         analytics_service=None,
         payments_service=None,
         theme=SimpleNamespace(privacy=False),
-        notify_data_changed=lambda: None,
+        notify_data_changed=lambda *_: None,
     )
     page = tools.SmartImportPage(app)
     source = tmp_path / "statement.csv"
@@ -628,7 +630,7 @@ def test_page_forwards_privacy_immediately_and_refuses_private_commit(
         analytics_service=None,
         payments_service=None,
         theme=Theme(privacy=False),
-        notify_data_changed=lambda: None,
+        notify_data_changed=lambda *_: None,
     )
     page = tools.SmartImportPage(app)
     dialog = None

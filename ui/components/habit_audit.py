@@ -113,7 +113,7 @@ class HabitAuditDialog(ReleasedAfterExec, QDialog):
         self.summary = QLabel()
         self.summary.setObjectName("SimulationControlValue")
         bottom.addWidget(self.summary, 0, 0)
-        self.reset_btn = QPushButton("↺ Repor deteção automática")
+        self.reset_btn = QPushButton("Repor deteção automática")
         self.reset_btn.setObjectName("CardAction")
         bottom.addWidget(self.reset_btn, 0, 1, Qt.AlignRight)
         root.addLayout(bottom)

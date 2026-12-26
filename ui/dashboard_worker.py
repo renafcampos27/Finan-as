@@ -11,6 +11,7 @@ from typing import Any
 
 from PySide6.QtCore import QThread, Signal
 
+from services.alert_center import alert_count
 from services.dashboard_metrics import (
     DEFAULT_WEEKLY_WORK_HOURS,
     emergency_reserve_snapshot,
@@ -559,6 +560,11 @@ class DashboardWorker(QThread):
             "decision_briefing": decision_briefing,
             "budget_forecast": budget_forecast,
             "cashflow_forecast": cashflow_forecast,
+            "alert_count": (
+                alert_count(repo, analytics, today, cashflow_forecast)
+                if self.module_enabled("insights")
+                else 0
+            ),
             "burn_rate": burn_rate,
             "forecast_end_month": burn_rate * days_in_month,
             "days_passed": days_passed,

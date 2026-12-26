@@ -6,7 +6,7 @@ from PySide6.QtWidgets import QWidget
 
 from ui.components.charts.base import StableChart
 from ui.components.charts.utils import (
-    _chart_bg,
+    draw_chart_surface,
     _chart_grid,
     _chart_muted,
     _chart_text,
@@ -124,7 +124,11 @@ class BarChart(StableChart):
                 _chart_text(theme) if i == self.hover_index else _chart_muted(theme)
             )
             p.setFont(chart_font(11, bold=(i == self.hover_index)))
-            p.drawText(left, int(y + bar_h - 3), label[:22])
+            p.drawText(
+                QRectF(left, y, 126, bar_h),
+                Qt.AlignLeft | Qt.AlignVCenter,
+                p.fontMetrics().elidedText(label, Qt.ElideRight, 126),
+            )
             bx = left + 132
             bw = max(40, self.width() - bx - 96)
             track = QPainterPath()
@@ -137,7 +141,9 @@ class BarChart(StableChart):
             p.setPen(_chart_text(theme))
             p.setFont(chart_font(11, bold=True))
             p.drawText(
-                int(bx + bw + 10), int(y + bar_h - 3), eur(value, theme.privacy)
+                QRectF(bx + bw + 10, y, 86, bar_h),
+                Qt.AlignLeft | Qt.AlignVCenter,
+                eur(value, theme.privacy),
             )
 
         if self.hover_index is not None and 0 <= self.hover_index < len(self.items):
@@ -494,7 +500,7 @@ class StackedExpenseChart(StableChart):
 
     def render_chart(self, p: QPainter) -> None:
         theme = self.theme_provider()
-        p.fillRect(self.rect(), _chart_bg(theme))
+        draw_chart_surface(p, self.rect(), theme)
         if not self.rows or not self.categories:
             self.draw_empty(p, "Sem composição de despesas")
             return

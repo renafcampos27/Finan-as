@@ -17,6 +17,7 @@ from PySide6.QtWidgets import QWidget
 
 from ui.components.charts.base import StableChart
 from ui.components.charts.utils import (
+    draw_chart_surface,
     _chart_accent,
     _chart_bg,
     _chart_grid,
@@ -51,7 +52,7 @@ class CashflowTimelineChart(StableChart):
         self._hover_pos = QPointF()
         self._event_hits: list[tuple[dict[str, Any], QRectF]] = []
         self.setMinimumHeight(390)
-        self.setAccessibleName("Linha temporal da tesouraria futura")
+        self.setAccessibleName("Linha temporal do saldo previsto")
         self.setAccessibleDescription(
             "Passa o rato para explorar o saldo e clica num evento para abrir os detalhes."
         )
@@ -386,10 +387,10 @@ class CashflowTimelineChart(StableChart):
 
     def render_chart(self, painter: QPainter) -> None:
         theme = self.theme_provider()
-        painter.fillRect(self.rect(), _chart_bg(theme))
+        draw_chart_surface(painter, self.rect(), theme)
         self._event_hits.clear()
         if len(self.points) < 2:
-            self.draw_empty(painter, "Sem dados suficientes para prever a tesouraria")
+            self.draw_empty(painter, "Sem dados suficientes para prever o saldo")
             return
 
         plot = self._plot_rect()

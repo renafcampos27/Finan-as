@@ -72,7 +72,7 @@ def _safe_date(year: int, month: int, day: int) -> date | None:
 def _take_date(text: str, today: date) -> tuple[date | None, str]:
     """Return the day mentioned and the text without it."""
     folded = _fold(text)
-    for word, back in (("anteontem", 2), ("ontem", 1), ("hoje", 0)):
+    for word, back in (("anteontem", 2), ("ontem", 1), ("hoje", 0), ("amanha", -1)):
         found = re.search(rf"\b{word}\b", folded)
         if found:
             return today - timedelta(days=back), _cut(text, found.span())
@@ -96,6 +96,8 @@ def _take_date(text: str, today: date) -> tuple[date | None, str]:
             return day, _cut(text, found.span())
     found = re.search(
         rf"\b(?:na|no|esta|este|ultim[ao])\s+({'|'.join(_WEEKDAYS)})(?:-feira)?\b", folded
+    ) or re.search(  # Alone only at the end: "Quinta da Rosa" is a place.
+        rf"\b({'|'.join(_WEEKDAYS)})(?:-feira)?\s*$", folded
     )
     if found:
         back = (today.weekday() - _WEEKDAYS.index(found[1])) % 7 or 7

@@ -223,13 +223,6 @@ def test_c_rep_01_reports_source_delegates_to_render_html_to_pdf():
     assert "from PySide6.QtPrintSupport import QPrinter" not in source
 
 
-def test_c_rep_02_monthly_review_html_has_pre_wrap():
-    """Monthly review HTML payload must use white-space: pre-wrap and word-wrap."""
-    source = (ROOT / "ui" / "pages" / "reports.py").read_text(encoding="utf-8")
-    assert "white-space:pre-wrap" in source
-    assert "word-wrap:break-word" in source
-
-
 # ============================================================================
 # 7. BUG-REP-03: export_txt Parent Dir, Permission Handling & Privacy Masking
 # ============================================================================

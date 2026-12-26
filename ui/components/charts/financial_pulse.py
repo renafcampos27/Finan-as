@@ -17,6 +17,7 @@ from PySide6.QtWidgets import QWidget
 
 from ui.components.charts.base import StableChart
 from ui.components.charts.utils import (
+    draw_chart_surface,
     _chart_accent,
     _chart_grid,
     _chart_muted,
@@ -365,7 +366,6 @@ class CumulativeCashflowChart(StableChart):
             )
 
     def render_chart(self, painter: QPainter) -> None:
-        from ui.components.charts.utils import draw_chart_surface
 
         theme = self.theme_provider()
         draw_chart_surface(painter, self.rect(), theme=theme, radius=12.0)
@@ -734,7 +734,6 @@ class SavingsEfficiencyChart(StableChart):
     def render_chart(self, painter: QPainter) -> None:
         from ui.components.charts.utils import (
             build_smooth_bezier_path,
-            draw_chart_surface,
         )
 
         theme = self.theme_provider()

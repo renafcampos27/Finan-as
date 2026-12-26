@@ -345,7 +345,7 @@ class DashboardPage(BasePage):
             lambda checked: self.show_section("all" if checked else "today")
         )
 
-        self.retry_btn = QPushButton("↻ Tentar novamente")
+        self.retry_btn = QPushButton("Tentar novamente")
         self.retry_btn.setObjectName("Primary")
         self.retry_btn.setCursor(Qt.PointingHandCursor)
         self.retry_btn.clicked.connect(self.refresh)
@@ -539,7 +539,7 @@ class DashboardPage(BasePage):
 
         self.cashflow_chart = CashflowTimelineChart(lambda: self.app.theme)
         self.cashflow_chart.event_clicked.connect(self._on_cashflow_event)
-        self.cashflow_card = GlassCard("🗓️ Tesouraria futura · 60 dias", strong=True)
+        self.cashflow_card = GlassCard("🗓️ Saldo previsto · 60 dias", strong=True)
         self.cashflow_card.set_compact_header(
             word_wrap=True,
             top_margin=7,
@@ -550,7 +550,7 @@ class DashboardPage(BasePage):
         self.cashflow_card.set_confidence_badge("Confiança · a calcular", "neutral")
         self.cashflow_card.setMinimumHeight(535)
         self.cashflow_status_label = QLabel("A calcular compromissos futuros…")
-        self.cashflow_status_label.setAccessibleName("Estado da tesouraria futura")
+        self.cashflow_status_label.setAccessibleName("Estado do saldo previsto")
         self.cashflow_status_label.setSizePolicy(
             QSizePolicy.Expanding, QSizePolicy.Preferred
         )
@@ -1296,7 +1296,7 @@ class DashboardPage(BasePage):
             "treemap": "Peso das categorias",
             "bubble": "Categorias por volume",
             "sankey": "Distribuição das despesas",
-            "cashflow_future": "Tesouraria futura",
+            "cashflow_future": "Saldo previsto",
             "heatmap": "Ritmo diário de gastos",
         }
         selected_label = str(
@@ -2399,14 +2399,14 @@ class DashboardPage(BasePage):
 
         if hasattr(self.cashflow_card, "set_card_title"):
             self.cashflow_card.set_card_title(
-                f"🗓️ Tesouraria futura · {self.cashflow_horizon} dias"
+                f"🗓️ Saldo previsto · {self.cashflow_horizon} dias"
             )
         elif self.cashflow_card.title_label is not None and self._qt_object_is_valid(
             self.cashflow_card.title_label
         ):
             try:
                 self.cashflow_card.title_label.setText(
-                    f"🗓️ Tesouraria futura · {self.cashflow_horizon} dias"
+                    f"🗓️ Saldo previsto · {self.cashflow_horizon} dias"
                 )
             except RuntimeError:
                 pass
@@ -3731,16 +3731,7 @@ class DashboardPage(BasePage):
         self._show_today_blocks()
         refresh_alerts = getattr(self.app, "refresh_alert_badge", None)
         if callable(refresh_alerts):
-            review_total = int(
-                (briefing_data.get("review_queue") or {}).get("total", 0) or 0
-            )
-            urgent_priorities = sum(
-                1
-                for item in (briefing_data.get("priorities") or [])
-                if isinstance(item, dict)
-                and str(item.get("tone") or "") in {"warning", "negative"}
-            )
-            refresh_alerts(review_total + urgent_priorities)
+            refresh_alerts(int(data.get("alert_count") or 0))
         self.apply_card_preferences()
         self.retry_btn.hide()
         # Metric/insight content changes the page minimum after the worker returns.

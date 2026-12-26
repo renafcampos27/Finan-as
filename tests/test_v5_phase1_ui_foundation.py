@@ -124,7 +124,7 @@ def test_movements_clean_ledger_collapsible_filters_slideover_and_saved_filters(
         assert not mov.density_action.isVisible()
         assert mov.advanced_filters_widget.isHidden()
         assert mov.detail_panel.isHidden()
-        assert "&&" in mov.export_views_btn.text()
+        assert "Exportar" in mov.export_views_btn.text()
 
         # Quick filter chips synchronize with self.kind / self.attach_filter
         mov._apply_quick_filter_chip("expense")

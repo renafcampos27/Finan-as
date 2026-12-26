@@ -13,7 +13,7 @@ import html as html_lib
 
 
 import sys
-from datetime import date, datetime, timedelta
+from datetime import date, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -48,17 +48,12 @@ except (
 
 from ui.components.buttons import WrappedTextButton
 from ui.components.cards import EmptyStateWidget
-from ui.components.month_review import (
-    ReviewPointsCard,
-    TopCategoriesCard,
-    review_points,
-)
-from ui.components.month_tabs import MonthTabs, show_month_in
+from services.tax_center import build_efatura_deductions_summary
+from ui.components.money_cards import TaxCard
 from ui.components.section_bar import SectionBar
 from ui.components import (
     BalanceChart,
     CategoryForecastAccuracyChart,
-    DataQualityTrendChart,
     DonutChart,
     ForecastAccuracyChart,
     ForecastErrorCausesChart,
@@ -75,13 +70,11 @@ from ui.components import (
 from ui.chart_detail_support import (
     movement_detail_payload,
     movement_evidence_rows,
+    card_opens_movements,
     open_movements_view,
     period_for_chart_item,
 )
-from services.data_health import DataHealthService
 from services.product_review import ProductReviewService
-from services.backup import BackupService
-from ui.workers import AsyncTask
 
 from utils.output_security import (
     html_text,
@@ -96,9 +89,9 @@ from ui.core import (
     FlowLayout,
     prepare_date_edit,
 )
-from ui.core.design_tokens import rgba
 from ui.core.smart_table import SmartTableWidgetItem as QTableWidgetItem
 from utils.helpers import (
+    add_months,
     decimal_comma,
     APP_TITLE,
     BLUE,
@@ -127,278 +120,6 @@ def _private_count(value: Any, privacy: bool) -> str:
 
 def _private_text(value: Any, privacy: bool) -> str:
     return str(privacy_export_cell(value, "description", privacy))
-
-
-class MonthlyReviewPage(BasePage):
-    def __init__(self, app: "LiquidFinanceApp"):
-        super().__init__(
-            app, "Mês", "O que rever antes de fechar o mês"
-        )
-        top = QHBoxLayout()
-        self.year = QComboBox()
-        self.year.addItems([str(y) for y in self.repo.available_years()])
-        self.month = QComboBox()
-        self.month.addItems([name.capitalize() for name in PT_MONTHS])
-        self.month.setCurrentIndex(date.today().month - 1)
-        self.export_pdf = QPushButton("Exportar PDF")
-        top.addWidget(QLabel("Mês"))
-        top.addWidget(self.month)
-        top.addWidget(QLabel("Ano"))
-        top.addWidget(self.year)
-        top.addStretch()
-        top.addWidget(self.export_pdf)
-        self.cards = QGridLayout()
-        self.cards.setSpacing(10)
-        self.register_responsive_grid(self.cards)
-        self.points_card = ReviewPointsCard(self._open_point, self)
-        self.categories_card = TopCategoriesCard(self._open_category, self)
-        self.advice_card = GlassCard("💡 Próximo passo", strong=True)
-        self.advice_card.set_compact_header()
-        self.advice = QLabel()
-        self.advice.setWordWrap(True)
-        self.advice_card.fit_label_height(self.advice, word_wrap=True)
-        self.advice_card.v.addWidget(self.advice)
-        self.blocks = QGridLayout()
-        self.blocks.setSpacing(12)
-        self.blocks.addWidget(self.points_card, 0, 0)
-        self.blocks.addWidget(self.categories_card, 0, 1)
-        self.blocks.setColumnStretch(0, 1)
-        self.blocks.setColumnStretch(1, 1)
-        self.register_responsive_grid(self.blocks, max_columns=2, min_column_width=380)
-        # The same review as text, for the file that is exported.
-        self.text = QTextEdit(self)
-        self.text.setReadOnly(True)
-        self.text.hide()
-        self.add_page_actions(top)
-        self.body.addWidget(MonthTabs(self, "revisao"))
-        self.body.addLayout(self.cards)
-        self.body.addLayout(self.blocks)
-        self.body.addWidget(self.advice_card)
-        self.body.addStretch(1)
-        self.month.currentIndexChanged.connect(lambda *_: self.refresh())
-        self.year.currentTextChanged.connect(lambda *_: self.refresh())
-        self.export_pdf.clicked.connect(self.export_month_pdf)
-        self.refresh()
-
-    def shown_month(self) -> str:
-        return self.ym()
-
-    def show_month(self, month: str) -> None:
-        if show_month_in(self.year, self.month, month):
-            self.refresh()
-
-    def _open_category(self, category: str) -> None:
-        open_movements_view(
-            self.app,
-            start=self._data["start"],
-            end=self._data["end"],
-            kind="Despesas",
-            category=category,
-        )
-
-    def _open_point(self, key: str) -> None:
-        if key == "invalid":
-            self.app.goto("saude")
-            return
-        start, end = self._data["start"], self._data["end"]
-        if key == "duplicates":
-            first = self._data["duplicates"][0]
-            open_movements_view(
-                self.app, start=start, end=end, search_text=str(first["description"])
-            )
-            return
-        open_movements_view(
-            self.app,
-            start=start,
-            end=end,
-            kind="Despesas" if key == "no_attachment" else "Todos",
-            category=self._loosest_category() if key == "uncategorized" else "",
-        )
-        page = self.app.pages.get("movimentos")
-        if key == "no_attachment" and page is not None:
-            page.attach_filter.setCurrentText("Sem anexos")
-
-    def _loosest_category(self) -> str:
-        """The generic category with more movements to sort in this month."""
-        rows = self.repo.q(
-            "SELECT t.category, COUNT(*) AS total FROM transactions t "
-            "LEFT JOIN transaction_meta m ON m.transaction_id=t.id "
-            "WHERE COALESCE(NULLIF(m.payment_date,''),t.date) BETWEEN ? AND ? "
-            "AND t.category IN ('Outros','Diversos') "
-            "GROUP BY t.category ORDER BY total DESC LIMIT 1",
-            (self._data["start"], self._data["end"]),
-        )
-        return str(rows[0]["category"]) if rows else ""
-
-    @staticmethod
-    def _advice(income: float, expenses: float, rate: float) -> str:
-        if not income and not expenses:
-            return "Ainda não há movimentos neste mês."
-        if not income:
-            return "Regista o que recebeste para saberes quanto poupaste."
-        if rate < 10:
-            return "Vê primeiro as subscrições e as despesas que mudam de mês para mês."
-        if rate < 20:
-            return "Estás perto dos 20% de poupança, a meta mais usada."
-        return "Bom mês. Podes pôr o que sobrou num objetivo."
-
-    def ym(self) -> str:
-        year = safe_year_from_combo(self.year)
-        month = max(1, min(12, self.month.currentIndex() + 1))
-        return f"{year:04d}-{month:02d}"
-
-    def _clear_cards(self):
-        while self.cards.count():
-            item = self.cards.takeAt(0)
-            if item.widget():
-                item.widget().deleteLater()
-
-    def refresh(self):
-        ym = self.ym()
-        data = self.analytics_service.monthly_review_data(ym)
-        totals = data["totals"]
-        prev = data["prev_totals"]
-        income, expenses, savings = (
-            totals["income"],
-            totals["expenses"],
-            totals["savings"],
-        )
-        rate = savings / income * 100 if income else 0
-        self._clear_cards()
-        dif_exp = expenses - prev.get("expenses", 0)
-        dif_sav = savings - prev.get("savings", 0)
-
-        comparable = bool(
-            (prev.get("income") or prev.get("expenses")) and (income or expenses)
-        )
-
-        def change(amount: float) -> str:
-            if self.app.theme.privacy or not comparable:
-                return ""
-            if abs(amount) < 0.005:
-                return "igual ao mês anterior"
-            sign = "+" if amount > 0 else ""
-            return f"{sign}{eur(amount)} que no mês anterior"
-
-        metrics = [
-            ("Receitas", eur(income, self.app.theme.privacy), "", GREEN, "↓"),
-            (
-                "Despesas",
-                eur(expenses, self.app.theme.privacy),
-                change(dif_exp),
-                RED,
-                "↑",
-            ),
-            (
-                "Poupança",
-                eur(savings, self.app.theme.privacy),
-                change(dif_sav),
-                BLUE,
-                "=",
-            ),
-            ("Taxa de poupança", percent(rate, self.app.theme.privacy), "", PURPLE, "%", "Uma taxa saudável é 20% ou mais"),
-        ]
-        for i, m in enumerate(metrics):
-            self.cards.addWidget(MetricCard(*m), 0, i)
-        self.reflow_responsive_grid(self.cards)
-        self._data = data
-        privacy = self.app.theme.privacy
-        self.points_card.set_points(review_points(data), privacy=privacy)
-        self.categories_card.set_categories(
-            [(name, total) for name, total, _colour in data["categories"][:6]],
-            expenses,
-            privacy=privacy,
-        )
-        self.advice.setText(self._advice(income, expenses, rate))
-        lines = []
-        lines.append(f"REVISÃO DE {month_label(ym).upper()}\n")
-        lines.append(ProductReviewService(self.repo).period_summary_text(
-            data["start"], data["end"], privacy=self.app.theme.privacy
-        ) + "\n")
-        lines.append(
-            f"Recebeste {eur(income, self.app.theme.privacy)}, gastaste {eur(expenses, self.app.theme.privacy)} e poupaste {eur(savings, self.app.theme.privacy)} ({percent(rate, self.app.theme.privacy)})."
-        )
-        if savings > prev.get("savings", 0):
-            lines.append(
-                f"A tua poupança subiu {eur(dif_sav, self.app.theme.privacy)} face ao mês anterior."
-            )
-        elif prev.get("savings", 0):
-            lines.append(
-                f"A tua poupança desceu {eur(abs(dif_sav), self.app.theme.privacy)} face ao mês anterior."
-            )
-        lines.append("\nTOP CATEGORIAS")
-        for name, total, _ in data["categories"][:6]:
-            lines.append(f"- {_private_text(name, self.app.theme.privacy)}: {eur(total, self.app.theme.privacy)}")
-        lines.append("\nPONTOS A REVER")
-        if data["uncategorized"]:
-            lines.append(
-                f"- {_private_count(data['uncategorized'], self.app.theme.privacy)} movimentos em categorias genéricas ou sem categoria."
-            )
-        if data["no_attachment"]:
-            lines.append(
-                f"- {_private_count(data['no_attachment'], self.app.theme.privacy)} despesas relevantes sem fatura/anexo."
-            )
-        if data["duplicates"]:
-            lines.append(f"- {_private_count(len(data['duplicates']), self.app.theme.privacy)} possíveis duplicados detetados.")
-        if data.get("invalid_dates"):
-            lines.append(
-                f"- {_private_count(data['invalid_dates'], self.app.theme.privacy)} movimento(s) com datas inválidas na base de dados."
-            )
-        if data.get("invalid_amounts"):
-            lines.append(
-                f"- {_private_count(data['invalid_amounts'], self.app.theme.privacy)} movimento(s) com valores inválidos na base de dados."
-            )
-        if not any(
-            [
-                data["uncategorized"],
-                data["no_attachment"],
-                data["duplicates"],
-                data.get("invalid_dates"),
-                data.get("invalid_amounts"),
-            ]
-        ):
-            lines.append("- Sem alertas críticos encontrados neste mês.")
-        lines.append("\nRECOMENDAÇÕES")
-        lines.append(f"- {self._advice(income, expenses, rate)}")
-        self.text.setPlainText("\n".join(lines))
-
-    def export_month_pdf(self):
-        path, _ = QFileDialog.getSaveFileName(
-            self,
-            "Exportar revisão mensal",
-            str(Path.home() / f"revisao_{self.ym()}.pdf"),
-            "PDF (*.pdf);;HTML (*.html)",
-        )
-        if not path:
-            return
-        escaped = html_lib.escape(self.text.toPlainText(), quote=True)
-        html_payload = (
-            "<h1>Revisão mensal</h1><pre style='font-family:Segoe UI,Arial;font-size:12pt;white-space:pre-wrap;word-wrap:break-word'>"
-            + escaped
-            + "</pre>"
-        )
-
-        try:
-            if path.lower().endswith(".html"):
-                Path(path).parent.mkdir(parents=True, exist_ok=True)
-                Path(path).write_text(html_payload, encoding="utf-8")
-            else:
-                from services.export_documents import render_html_to_pdf
-
-                render_html_to_pdf(html_payload, path)
-
-            QMessageBox.information(
-                self, APP_TITLE, f"Relatório exportado para:\n{path}"
-            )
-        except PermissionError as exc:
-            log_exception(f"Ficheiro de relatório bloqueado em {path}", exc)
-            QMessageBox.critical(
-                self,
-                "Ficheiro em Uso",
-                f"Não foi possível gravar '{Path(path).name}'. O ficheiro está aberto noutro programa. Feche o ficheiro e tente novamente.",
-            )
-        except Exception as exc:
-            QMessageBox.warning(self, APP_TITLE, f"Não foi possível exportar:\n{exc}")
 
 
 class ScoreDetailsPage(BasePage):
@@ -483,7 +204,7 @@ class ScoreDetailsPage(BasePage):
         self.dimension_detail = QLabel()
         self.dimension_detail.setWordWrap(True)
         self.dimension_open_btn = QPushButton("Abrir área relacionada →")
-        self.dimension_open_btn.setObjectName("Primary")
+        self.dimension_open_btn.setObjectName("Secondary")
         self.dimension_open_btn.clicked.connect(self._open_dimension_action)
         dimension_row.addWidget(self.dimension_detail, 1)
         dimension_row.addWidget(self.dimension_open_btn)
@@ -597,7 +318,12 @@ class ScoreDetailsPage(BasePage):
             f"{dimension.get('name', '')}</b> · "
             f"<b>{safe_float(dimension.get('score')):.0f}/100</b> · "
             f"{dimension.get('status', '')} · "
-            f"{'+' if delta > 0 else ''}{decimal_comma(delta)} face ao mês anterior.<br>"
+            + (
+                f"{'+' if delta > 0 else ''}{decimal_comma(delta)} face ao mês anterior."
+                if dimension.get("comparable")
+                else ""
+            )
+            + "<br>"
             f"{self._reading_text(dimension)}<br>"
             f"<b>Ação:</b> {dimension.get('action', '')}"
         )
@@ -648,9 +374,7 @@ class ScoreDetailsPage(BasePage):
                 f"{'+' if delta > 0 else ''}{delta:.0f} pontos"
                 if data.get("previous_available", True)
                 else "—",
-                f"anterior: {data.get('previous_score', 0)}/100"
-                if data.get("previous_available", True)
-                else "sem mês anterior",
+                "" if data.get("previous_available", True) else "sem mês anterior",
                 GREEN if delta > 0 else RED if delta < 0 else BLUE,
                 "📈" if delta > 0 else "📉" if delta < 0 else "➡️",
             ),
@@ -787,6 +511,8 @@ class ScoreDetailsPage(BasePage):
 
 
 class PdfReportsPage(BasePage):
+    NEEDS_MOVEMENTS = True
+
     def __init__(self, app: "LiquidFinanceApp"):
         super().__init__(app, "Relatórios", "Relatório mensal/anual exportável")
         top = QHBoxLayout()
@@ -920,7 +646,8 @@ class PdfReportsPage(BasePage):
                 )
                 or "<tr><td colspan='3'>Sem documentos associados neste ano.</td></tr>"
             )
-            explanation_rows = "".join(
+            compared = self.repo.totals_for_payment_period(f"{y - 1}-01-01", f"{y - 1}-12-31")
+            explanation_rows = "" if not (compared["income"] or compared["expenses"]) else "".join(
                 "<li>"
                 f"<b>{html_lib.escape(str(row.get('title') or 'Variação'))}:</b> "
                 f"{money(row.get('delta', 0))} ({percent(row.get('change_pct', 0), self.app.theme.privacy)}). "
@@ -952,7 +679,7 @@ class PdfReportsPage(BasePage):
             <table width='100%' cellspacing='0' cellpadding='7' style='border-collapse:collapse'>
             <tr style='background:#F8FAFC'><th align='left'>Fornecedor</th><th align='right'>Documentos</th><th align='right'>Total</th></tr>
             {supplier_rows}</table>
-            <h2>Explicação face a {y - 1}</h2><ul>{explanation_rows}</ul>
+            {f"<h2>O que mudou face a {y - 1}</h2><ul>{explanation_rows}</ul>" if explanation_rows else ""}
             """
         scope_summary = html_lib.escape(ProductReviewService(self.repo).period_summary_text(
             start, end, privacy=privacy
@@ -1012,523 +739,9 @@ class PdfReportsPage(BasePage):
             self.app.show_toast(f"Erro ao exportar PDF: {exc}", "❌", tone="danger")
 
 
-class HealthPage(BasePage):
-    def __init__(self, app: "LiquidFinanceApp"):
-        super().__init__(
-            app, "Saúde financeira", "Score, autonomia, rácios e alertas inteligentes"
-        )
-        self.summary = QGridLayout()
-        self.summary.setSpacing(14)
-        self.register_responsive_grid(self.summary)
-        self.data_health_service = DataHealthService(
-            self.repo,
-            backup_service=self.app.backup_service,
-        )
-        self.backup_health_task = AsyncTask(
-            self,
-            registry=app.background_task_registry,
-            label="Validação real do backup na Saúde financeira",
-        )
-        self.backup_health_task.result.connect(self._on_backup_health_result)
-        self.backup_health_task.error.connect(self._on_backup_health_error)
-        self._backup_health_fingerprint = None
-        self._backup_health_result: dict[str, Any] = {}
-        self.data_health_grid = QGridLayout()
-        self.data_health_grid.setContentsMargins(0, 0, 0, 0)
-        self.data_health_grid.setSpacing(10)
-        self.register_responsive_grid(
-            self.data_health_grid,
-            max_columns=2,
-            min_column_width=430,
-        )
-
-        self.data_health_status = QLabel()
-        self.data_health_status.setObjectName("MetricStatus")
-        self.data_health_status.setWordWrap(True)
-        self.data_health_details = QLabel()
-        self.data_health_details.setObjectName("Subtle")
-        self.data_health_details.setWordWrap(True)
-        self.demo_review_btn = QPushButton("Rever dados de demonstração")
-        self.demo_review_btn.setObjectName("Secondary")
-        self.demo_review_btn.clicked.connect(self._show_demo_review)
-        self.data_health_card = GlassCard("🧬 Saúde dos dados", strong=True)
-        self.data_health_card.setProperty("pageCardKey", "data_health")
-        self.data_health_card.v.addWidget(self.data_health_status)
-        self.data_health_card.v.addWidget(self.data_health_details)
-        self.data_health_card.v.addWidget(self.demo_review_btn, 0, Qt.AlignLeft)
-
-        self.protection_status = QLabel()
-        self.protection_status.setObjectName("MetricStatus")
-        self.protection_status.setWordWrap(True)
-        self.protection_details = QLabel()
-        self.protection_details.setObjectName("Subtle")
-        self.protection_details.setWordWrap(True)
-        self.open_protection_btn = QPushButton("Abrir proteção e backups")
-        self.open_protection_btn.setObjectName("Secondary")
-        self.open_protection_btn.clicked.connect(
-            lambda _checked=False: self.app.open_settings("backup")
-        )
-        self.protection_card = GlassCard("🛡️ Proteção e recuperação", strong=True)
-        self.protection_card.setProperty("pageCardKey", "data_protection_health")
-        self.protection_card.v.addWidget(self.protection_status)
-        self.protection_card.v.addWidget(self.protection_details)
-        self.protection_card.v.addWidget(self.open_protection_btn, 0, Qt.AlignLeft)
-        self.data_health_grid.addWidget(self.data_health_card, 0, 0)
-        self.data_health_grid.addWidget(self.protection_card, 0, 1)
-
-        self.data_quality_chart = DataQualityTrendChart(lambda: self.app.theme)
-        self.data_quality_chart.configure_details(
-            self._data_quality_detail_payload,
-            action_label="Abrir movimentos",
-            action_handler=lambda _item: self.app.goto("movimentos"),
-        )
-        self.data_quality_card = GlassCard(
-            "📈 Tendência da qualidade dos dados",
-            strong=True,
-        )
-        self.data_quality_card.setProperty("pageCardKey", "data_quality_trend")
-        self.data_quality_card.set_note(
-            "method",
-            "A nota penaliza categorias genéricas, duplicados candidatos e "
-            "descrições insuficientes; meses sem movimentos não são inventados.",
-        )
-        self.data_quality_card.v.addWidget(self.data_quality_chart)
-        self.alerts = GlassCard("Alertas e recomendações", strong=True)
-        self.table = QTableWidget(0, 3)
-        self.table.setProperty("columnPersistenceId", "health.metrics")
-        self.table.setHorizontalHeaderLabels(["Indicador", "Valor", "Leitura"])
-        self.table.horizontalHeader().setSectionResizeMode(0, QHeaderView.Interactive)
-        self.table.setColumnWidth(0, 180)
-        self.table.horizontalHeader().setSectionResizeMode(
-            1, QHeaderView.ResizeToContents
-        )
-        self.table.horizontalHeader().setSectionResizeMode(2, QHeaderView.Stretch)
-        self.table.setAlternatingRowColors(True)
-        self.table.verticalHeader().setVisible(False)
-        self.table.setMinimumHeight(280)
-        card = GlassCard("Indicadores", strong=True)
-        card.v.addWidget(self.table)
-        self.body.addLayout(self.summary)
-        self.body.addLayout(self.data_health_grid)
-        self.body.addWidget(self.data_quality_card)
-        self.body.addWidget(self.alerts)
-        self.body.addWidget(card)
-        self.refresh()
-
-    def clear(self, layout):
-        while layout.count():
-            item = layout.takeAt(0)
-            if item.widget():
-                item.widget().deleteLater()
-
-    @staticmethod
-    def _set_status_tone(label: QLabel, tone: str) -> None:
-        label.setProperty("tone", tone)
-        style = label.style()
-        if style is not None:
-            style.unpolish(label)
-            style.polish(label)
-
-    def _data_quality_detail_payload(self, item: dict[str, Any]) -> dict[str, Any]:
-        score = safe_float(item.get("score"))
-        return {
-            "icon": "🧬",
-            "title": "Qualidade dos movimentos",
-            "subtitle": str(item.get("month") or ""),
-            "explanation": (
-                "O indicador usa apenas meses com movimentos válidos. Categorias "
-                "genéricas, duplicados candidatos e descrições vazias reduzem a nota."
-            ),
-            "metrics": [
-                {
-                    "label": "Qualidade",
-                    "value": f"{score:.1f}/100".replace(".", ","),
-                    "tone": str(item.get("tone") or "neutral"),
-                },
-                {
-                    "label": "Movimentos",
-                    "value": str(int(item.get("total", 0) or 0)),
-                    "tone": "neutral",
-                    "sensitive": True,
-                },
-                {
-                    "label": "Categorias genéricas",
-                    "value": str(int(item.get("generic", 0) or 0)),
-                    "tone": "warning",
-                    "sensitive": True,
-                },
-                {
-                    "label": "Duplicados candidatos",
-                    "value": str(int(item.get("duplicates", 0) or 0)),
-                    "tone": "negative",
-                    "sensitive": True,
-                },
-            ],
-        }
-
-    def _show_demo_review(self) -> None:
-        review = dict(getattr(self, "_demo_review", {}) or {})
-        if not review:
-            return
-        candidate_total = sum(
-            int(review.get(key, 0) or 0)
-            for key in (
-                "transaction_candidates",
-                "subscription_candidates",
-                "holding_candidates",
-                "goal_candidates",
-            )
-        )
-        confidence = (
-            "Perfil completo identificado com confiança elevada."
-            if bool(review.get("safe_to_offer_removal"))
-            else "Perfil parcial ou misturado: revisão manual obrigatória."
-        )
-        QMessageBox.information(
-            self,
-            "Revisão segura dos dados de demonstração",
-            f"{review.get('message', '')}\n\n"
-            f"{confidence}\n"
-            f"Registos candidatos: {candidate_total} · "
-            f"adicionais: {int(review.get('extra_financial_records', 0) or 0)}.\n\n"
-            "Esta janela nunca apaga dados. Uma eventual remoção exige primeiro "
-            "um backup completo verificado, nova confirmação da assinatura e "
-            "confirmação explícita do utilizador.",
-        )
-
-    def _refresh_data_health(self, today: date) -> None:
-        if self.data_health_service.repo is not self.repo:
-            self.data_health_service = DataHealthService(
-                self.repo,
-                backup_service=self.app.backup_service,
-            )
-        snapshot = self.data_health_service.snapshot(
-            reference_date=today,
-            months=12,
-        )
-        self._data_health_snapshot = snapshot
-        self._demo_review = dict(snapshot.get("demo_review") or {})
-        score = int(snapshot.get("score", 0) or 0)
-        tone = str(snapshot.get("tone") or "neutral")
-        self._set_status_tone(self.data_health_status, tone)
-        self.data_health_status.setText(
-            f"{snapshot.get('marker', '')} Qualidade e integridade: "
-            f"{score}/100 · {snapshot.get('status', '')}"
-        )
-        database_label = (
-            "base verificada no arranque"
-            if bool(snapshot.get("database_verified"))
-            else "verificação da base por confirmar"
-        )
-        issues = [
-            f"{_private_count(count, self.app.theme.privacy)} {label}"
-            for key, label in (
-                ("invalid", "com erros"),
-                ("category_inconsistencies", "com categoria errada"),
-                ("generic", "em categorias genéricas"),
-                ("duplicate_candidates", "possíveis duplicados"),
-                ("attachments_unverified", "anexos por verificar"),
-            )
-            if (count := int(snapshot.get(key, 0) or 0))
-        ]
-        to_review = f"<br>⚠️ A rever: {' · '.join(issues)}" if issues else ""
-        self.data_health_details.setText(
-            f"🗃️ {_private_count(int(snapshot.get('transactions', 0) or 0), self.app.theme.privacy)} movimentos · "
-            f"{database_label}{to_review}"
-        )
-        candidate_total = sum(
-            int(self._demo_review.get(key, 0) or 0)
-            for key in (
-                "transaction_candidates",
-                "subscription_candidates",
-                "holding_candidates",
-                "goal_candidates",
-            )
-        )
-        can_review = (
-            bool(self._demo_review.get("marker_present")) or candidate_total >= 20
-        )
-        self.demo_review_btn.setEnabled(can_review)
-        self.demo_review_btn.setText(
-            "Rever perfil de demonstração"
-            if can_review
-            else "Sem perfil de demonstração detetado"
-        )
-        self.data_quality_chart.set_data(list(snapshot.get("trend") or []))
-
-        protection = dict(snapshot.get("protection") or {})
-        fingerprint = self.app.backup_service.latest_backup_fingerprint()
-        if (
-            self._backup_health_result
-            and fingerprint == self._backup_health_fingerprint
-        ):
-            self._render_protection(self._backup_health_result, current=True)
-        else:
-            self._render_protection(protection, current=False)
-            if (
-                fingerprint is not None
-                and fingerprint != self._backup_health_fingerprint
-                and not self.backup_health_task.is_running()
-            ):
-                self.protection_details.setText(
-                    self.protection_details.text()
-                    + "<br>🔄 Validação integral em curso, sem bloquear a aplicação."
-                )
-                db_path = self.app.repo.db.path
-                self.backup_health_task.start(
-                    lambda: BackupService.run_verify_latest_backup_for_database(db_path)
-                )
-
-    def _render_protection(
-        self,
-        protection: dict[str, Any],
-        *,
-        current: bool,
-    ) -> None:
-        protection_score = int(protection.get("score", 0) or 0)
-        protection_tone = (
-            "positive"
-            if protection_score >= 80
-            else "warning"
-            if protection_score >= 40
-            else "negative"
-        )
-        self._set_status_tone(self.protection_status, protection_tone)
-        self.protection_status.setText(
-            f"🛡️ {'Proteção confirmada agora' if current else 'Proteção registada'}: "
-            f"{protection_score}/100 · "
-            f"{protection.get('message', 'Sem informação')}"
-        )
-        verified_at = str(
-            (
-                protection.get("verified_at")
-                if current
-                else protection.get("last_verified_at")
-            )
-            or ""
-        )
-        try:
-            verified_at = datetime.fromisoformat(verified_at).strftime(
-                "%d/%m/%Y às %H:%M:%S"
-            )
-        except ValueError:
-            pass
-        backup_flags = [
-            (
-                f"verificado realmente em {verified_at}"
-                if current and protection.get("verified") and verified_at
-                else f"verificação registada em {verified_at}"
-                if verified_at
-                else "por verificar"
-            ),
-            "recente" if protection.get("recent") else "antigo ou inexistente",
-            "cifrado" if protection.get("encrypted") else "sem cifragem",
-            "segunda cópia"
-            if protection.get("mirrored")
-            else "sem segunda cópia confirmada",
-            "recuperação testada"
-            if protection.get("drill_recent")
-            else "teste de recuperação em falta",
-        ]
-        self.protection_details.setText(
-            " · ".join(backup_flags)
-            + (
-                ".<br>Assinatura e conteúdo do ficheiro foram recalculados nesta sessão."
-                if current
-                else ".<br>Resumo rápido baseado no último registo; ainda não afirma que o ficheiro atual está verificado."
-            )
-        )
-
-    def _on_backup_health_result(self, result: Any) -> None:
-        self._backup_health_fingerprint = (
-            self.app.backup_service.latest_backup_fingerprint()
-        )
-        self._backup_health_result = dict(result or {})
-        self._render_protection(self._backup_health_result, current=True)
-
-    def _on_backup_health_error(self, message: str) -> None:
-        self._set_status_tone(self.protection_status, "negative")
-        self.protection_status.setText(
-            "🛡️ Não foi possível confirmar agora o backup mais recente."
-        )
-        self.protection_details.setText(str(message))
-
-    def refresh(self):
-        today = date.today()
-        self._refresh_data_health(today)
-        start = today.replace(day=1).isoformat()
-        end = today.isoformat()
-        totals = self.analytics_service.totals_for_period(start, end)
-        income = totals["income"]
-        expenses = totals["expenses"]
-        savings = totals["savings"]
-        fixed = self.payments_service.active_subscription_monthly_total()
-        score_data = self.analytics_service.detailed_financial_score(
-            today.strftime("%Y-%m")
-        )
-        score = safe_float(score_data.get("score"))
-        savings_rate = safe_float(score_data.get("savings_rate"))
-        autonomy = safe_float(score_data.get("emergency_months"))
-        subs_ratio = safe_float(score_data.get("subscription_ratio"))
-        average_income = safe_float(score_data.get("average_income"))
-        average_expenses = safe_float(score_data.get("average_expenses"))
-        graded = bool(score_data.get("available", True))
-        score_color = {
-            "positive": GREEN,
-            "warning": ORANGE,
-            "negative": RED,
-            "neutral": BLUE,
-        }.get(str(score_data.get("tone") or "neutral"), BLUE)
-        self.clear(self.summary)
-        for i, m in enumerate(
-            [
-                (
-                    "Nota financeira",
-                    f"{score:.0f}/100 · {score_data.get('grade', '—')}" if graded else "—",
-                    f"{score_data.get('marker', '')} {score_data.get('status', '')}"
-                    if graded
-                    else "Precisa de um mês de movimentos",
-                    score_color,
-                    "🩺",
-                ),
-                (
-                    "Taxa de poupança",
-                    percent(savings_rate, self.app.theme.privacy) if graded else "—",
-                    "",
-                    GREEN if savings_rate >= 15 else ORANGE,
-                    "%",
-                    "Média do teu histórico",
-                ),
-                (
-                    "Autonomia",
-                    "••• meses" if self.app.theme.privacy else f"{autonomy:.1f} meses".replace(".", ",") if graded else "—",
-                    "",
-                    BLUE,
-                    "🛟",
-                    "Tempo que o dinheiro disponível cobre as despesas médias",
-                ),
-                (
-                    "Subscrições",
-                    percent(subs_ratio, self.app.theme.privacy) if graded else "—",
-                    "do rendimento médio",
-                    PURPLE,
-                    "🔁",
-                ),
-            ]
-        ):
-            self.summary.addWidget(MetricCard(*m), 0, i)
-        self.reflow_responsive_grid(self.summary)
-        while self.alerts.v.count() > 1:
-            item = self.alerts.v.takeAt(1)
-            if item.widget():
-                item.widget().deleteLater()
-        msgs = []
-        if not graded:
-            msgs.append(
-                (
-                    "Ainda sem conclusões",
-                    "Regista receitas e despesas durante um mês para veres conselhos.",
-                    BLUE,
-                )
-            )
-        elif savings_rate < 10:
-            msgs.append(
-                (
-                    "Aumentar poupança",
-                    "A taxa média de poupança usada na nota está baixa.",
-                    ORANGE,
-                )
-            )
-        else:
-            msgs.append(
-                (
-                    "Bom controlo",
-                    "A tua poupança média está num nível saudável.",
-                    GREEN,
-                )
-            )
-        if graded and autonomy < 3:
-            msgs.append(
-                (
-                    "Fundo de emergência",
-                    "Tenta chegar pelo menos a 3 meses de autonomia.",
-                    RED,
-                )
-            )
-        if subs_ratio > 8:
-            msgs.append(
-                (
-                    "Subscrições",
-                    "O peso das subscrições está elevado face ao rendimento.",
-                    PURPLE,
-                )
-            )
-        uncategorized = self.repo.generic_category_count()
-        if uncategorized:
-            msgs.append(
-                (
-                    "Categorias por rever",
-                    f"Tens {_private_count(int(uncategorized), self.app.theme.privacy)} movimentos genéricos.",
-                    BLUE,
-                )
-            )
-        for title, msg, color in msgs:
-            lbl = QLabel(
-                f"<b>{title}</b><br><span style='color:{self.app.theme.muted}'>{msg}</span>"
-            )
-            lbl.setWordWrap(True)
-            # Qt reads eight digits as #AARRGGBB: the opacity needs rgba().
-            lbl.setStyleSheet(
-                f"background:{rgba(color, 0.12)};border-radius:16px;padding:12px;"
-            )
-            self.alerts.v.addWidget(lbl)
-        indicators = [
-            (
-                "Receitas do mês",
-                eur(income, self.app.theme.privacy),
-                "mês atual até hoje",
-            ),
-            (
-                "Despesas do mês",
-                eur(expenses, self.app.theme.privacy),
-                "saídas registadas",
-            ),
-            (
-                "Poupança líquida",
-                eur(savings, self.app.theme.privacy),
-                "mês atual até hoje",
-            ),
-            (
-                "Rendimento médio",
-                eur(average_income, self.app.theme.privacy),
-                "usado na nota",
-            ),
-            (
-                "Despesa média",
-                eur(average_expenses, self.app.theme.privacy),
-                "base da autonomia",
-            ),
-            (
-                "Gastos fixos/subscrições",
-                eur(fixed, self.app.theme.privacy),
-                "mensal estimado",
-            ),
-            (
-                "Património líquido",
-                eur(self.repo.net_worth(), self.app.theme.privacy),
-                "contas + carteira − passivos",
-            ),
-        ]
-        self.table.setRowCount(len(indicators))
-        for row, (a, b, c) in enumerate(indicators):
-            for col, val in enumerate([a, b, c]):
-                item = QTableWidgetItem(str(val))
-                if col == 1:
-                    item.setTextAlignment(Qt.AlignRight | Qt.AlignVCenter)
-                self.table.setItem(row, col, item)
-
-
 class ReportsPage(BasePage):
+    NEEDS_MOVEMENTS = True
+
     def __init__(self, app: "LiquidFinanceApp"):
         super().__init__(
             app, "Análises", "Relatórios, evolução mensal e distribuição por categoria"
@@ -1553,7 +766,8 @@ class ReportsPage(BasePage):
             today,
             self.months(),
         )
-        previous_end = current_start - timedelta(days=1)
+        # The same days, that many months before.
+        previous_end = add_months(today, -self.months())
         previous_start, _previous_end, _previous_days = rolling_month_window(
             previous_end,
             self.months(),
@@ -1583,7 +797,7 @@ class ReportsPage(BasePage):
         )
         self.compare_btn = QPushButton("Comparar períodos")
         self.compare_btn.setObjectName("Primary")
-        self.compare_sync_btn = QPushButton(f"↻ Usar {self.months()} meses")
+        self.compare_sync_btn = QPushButton(f"Usar {self.months()} meses")
         self.compare_sync_btn.setObjectName("Secondary")
         self.compare_sync_btn.setToolTip(
             "Usar o período selecionado no topo e comparar com os meses imediatamente anteriores"
@@ -1827,6 +1041,7 @@ class ReportsPage(BasePage):
                 ("compare", "↔️ Comparar períodos"),
                 ("forecast", "🎯 Previsões e anomalias"),
                 ("seasonality", "🗓️ Hábitos e comerciantes"),
+                ("tax", "🧾 IRS"),
                 ("all", "📑 Tudo"),
             )
         )
@@ -1848,6 +1063,10 @@ class ReportsPage(BasePage):
         self.body.addWidget(self.category_accuracy_card)
         self.body.addWidget(self.seasonality_card)
         self.body.addWidget(self.merchant_pareto_card)
+        self.tax_card = TaxCard(
+            lambda: self.app.pages["carteira"].open_tax_dialog(initial_tab=1), self
+        )
+        self.body.addWidget(self.tax_card)
 
         saved_section = str(
             self.repo.setting("reports_active_section", "overview") or "overview"
@@ -1896,6 +1115,7 @@ class ReportsPage(BasePage):
                 self.seasonality_card,
                 self.merchant_pareto_card,
             ),
+            "tax": (self.tax_card,),
         }
 
     def _apply_reports_section_visibility(self) -> None:
@@ -1905,6 +1125,7 @@ class ReportsPage(BasePage):
             for card in cards:
                 if card is not None:
                     card.setVisible(show and self.card_should_show(card))
+        self._offer_first_step()
         self.updateGeometry()
         sync = getattr(self.app, "sync_content_size", None)
         if callable(sync):
@@ -1953,7 +1174,7 @@ class ReportsPage(BasePage):
             date.today(),
             months,
         )
-        reference_end = current_start - timedelta(days=1)
+        reference_end = add_months(date.today(), -months)
         reference_start, _end, _reference_days = rolling_month_window(
             reference_end,
             months,
@@ -1965,7 +1186,7 @@ class ReportsPage(BasePage):
             (self.compare_reference_end, reference_end),
         ):
             editor.setDate(QDate(value.year, value.month, value.day))
-        self.compare_sync_btn.setText(f"↻ Usar {months} meses")
+        self.compare_sync_btn.setText(f"Usar {months} meses")
         if refresh:
             self._refresh_period_comparison()
 
@@ -2170,7 +1391,7 @@ class ReportsPage(BasePage):
         self.merchant_limit.setCurrentIndex(1)
         today = date.today()
         current_start = today.replace(day=1)
-        previous_end = current_start - timedelta(days=1)
+        previous_end = add_months(today, -1)
         previous_start = previous_end.replace(day=1)
         self.compare_current_start.setDate(
             QDate(current_start.year, current_start.month, current_start.day)
@@ -2674,7 +1895,24 @@ class ReportsPage(BasePage):
             category=category,
         )
 
+    def _refresh_tax(self) -> None:
+        year = date.today().year
+        self.tax_card.set_summary(
+            build_efatura_deductions_summary(
+                self.repo.q(
+                    "SELECT t.date, COALESCE(NULLIF(m.payment_date,''),t.date) AS payment_date, "
+                    "t.description, t.amount, t.category FROM transactions t "
+                    "LEFT JOIN transaction_meta m ON m.transaction_id=t.id "
+                    "WHERE t.amount<0 AND COALESCE(NULLIF(m.payment_date,''),t.date) BETWEEN ? AND ?",
+                    (f"{year}-01-01", date.today().isoformat()),
+                ),
+                fiscal_year=year,
+            ),
+            privacy=self.app.theme.privacy,
+        )
+
     def refresh(self):
+        self._refresh_tax()
         months = self.months()
         start, end, days, period_label = self._period_window(months)
         self._report_start = start
@@ -2719,6 +1957,12 @@ class ReportsPage(BasePage):
         )
         savings = income - expenses
         rate = (savings / income * 100) if income else 0
+        # The month in progress would pull the average down.
+        whole = [r for r in summaries if str(r.get("month")) < end[:7]] or summaries
+        monthly = sum(
+            safe_float(r.get("income")) - safe_float(r.get("expenses", r.get("expense")))
+            for r in whole
+        ) / max(1, len(whole))
         self.clear_summary()
         for i, m in enumerate(
             [
@@ -2745,14 +1989,18 @@ class ReportsPage(BasePage):
                 ),
                 (
                     "Poupança por mês",
-                    eur(savings / max(1, months), self.app.theme.privacy),
+                    eur(monthly, self.app.theme.privacy),
                     "",
                     PURPLE,
                     "≈",
                 ),
             ]
         ):
-            self.summary.addWidget(MetricCard(*m), 0, i)
+            card = MetricCard(*m)
+            if i < 3:
+                kind = ("Receitas", "Despesas", "Todos")[i]
+                card_opens_movements(card, self.app, start=start, end=end, kind=kind)
+            self.summary.addWidget(card, 0, i)
         self.reflow_responsive_grid(self.summary)
         self.table.setRowCount(len(summaries))
         for row, r in enumerate(summaries):

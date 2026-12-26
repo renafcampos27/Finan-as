@@ -12,8 +12,7 @@ from ui.components.section_bar import SectionBar
 FAMILIES: dict[str, tuple[tuple[str, str, str], ...]] = {
     "month": (
         ("month", "🧭 Resumo", "panorama"),
-        ("revisao", "✅ Revisão", "revisao"),
-        ("historico", "📝 Notas e fecho", "historico"),
+        ("historico", "✅ Fechar o mês", "historico"),
         ("year", "📈 Ao longo do ano", "panorama"),
     ),
     "budgets": (
@@ -29,9 +28,9 @@ FAMILIES: dict[str, tuple[tuple[str, str, str], ...]] = {
     "settings": (
         ("general", "🎨 Geral", "definicoes"),
         ("backup", "🛡️ Backups", "definicoes"),
-        ("ai", "✨ IA", "definicoes"),
-        ("data", "🗂️ Dados", "definicoes"),
-        ("gestao_dados", "🧬 Manutenção", "gestao_dados"),
+        ("ai", "💡 Assistente", "definicoes"),
+        ("gestao_dados", "🗂️ Dados", "gestao_dados"),
+        ("data", "⚠️ Avançado", "definicoes"),
     ),
 }
 

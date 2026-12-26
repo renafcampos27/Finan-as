@@ -61,15 +61,12 @@ def test_refresh_cancel_preserves_unsaved_month_notes(history, monkeypatch):
 
 def test_cancel_draft_reload_still_masks_read_only_panels(history, monkeypatch):
     page, _, _ = history
-    page.analytics_service.category_totals.return_value = [("Category", 1234, "#123456")]
     page.refresh()
-    assert "1 234" in page.table.item(0, 1).text()
     page.notes.setPlainText("Private unsaved draft")
     page.app.theme.privacy = True
     monkeypatch.setattr(QMessageBox, "question", lambda *args: QMessageBox.Cancel)
     page.refresh()
-    assert "1234" not in page.table.item(0, 1).text().replace(" ", "")
-    assert "•••" in page.table.item(0, 1).text()
+    assert "•••" in page.comparison_label.text()
     assert page.notes.isHidden()
     assert page.notes.toPlainText() == "Private unsaved draft"
     assert page._note_drafts["2026-10"] == "Private unsaved draft"

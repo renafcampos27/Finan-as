@@ -35,7 +35,7 @@ class FireTrajectoryChart(StableChart):
 
     _SCENARIO_META: tuple[tuple[str, str, str, Qt.PenStyle], ...] = (
         ("baseline_steady", "Estável (Base)", "#16A34A", Qt.SolidLine),
-        ("guyton_klinger", "Guyton-Klinger (Dinâmico)", "#0A84FF", Qt.SolidLine),
+        ("guyton_klinger", "Ajustado ano a ano", "#0A84FF", Qt.SolidLine),
         ("dotcom_2000", "Dot-com (2000)", "#F59E0B", Qt.DashLine),
         ("gfc_2008", "Crise 2008 (GFC)", "#EF4444", Qt.DashLine),
         ("stagflation_1973", "Estagflação (1973)", "#A855F7", Qt.DotLine),
@@ -95,7 +95,7 @@ class FireTrajectoryChart(StableChart):
         self.hover_year = None
         self.setAccessibleDescription(
             f"Simulação de {len(self.series)} trajetórias FIRE até 30 anos com "
-            f"{len(self.gk_events)} ajustes de guardrails Guyton-Klinger."
+            f"{len(self.gk_events)} ajustes ao valor levantado."
         )
         self.invalidate_cache()
 
@@ -298,7 +298,7 @@ class SwrSensitivityHeatmapChart(StableChart):
         self._cell_rects: dict[tuple[int, int], QRectF] = {}
         self.setMinimumHeight(255)
         self.setMouseTracking(True)
-        self.setAccessibleName("Matriz de sensibilidade SWR por horizonte temporal")
+        self.setAccessibleName("Quanto dura o dinheiro por taxa e por número de anos")
 
     def set_data(
         self,
@@ -376,7 +376,7 @@ class SwrSensitivityHeatmapChart(StableChart):
         draw_chart_surface(painter, self.rect(), theme=theme, radius=12.0)
         self._cell_rects = {}
         if not self.swr_rows or self.initial_capital <= 0:
-            self.draw_empty(painter, "Define capital inicial positivo para gerar a matriz SWR")
+            self.draw_empty(painter, "Define capital inicial positivo para ver a tabela")
             return
 
         plot = self._plot_rect()
@@ -392,7 +392,7 @@ class SwrSensitivityHeatmapChart(StableChart):
         painter.drawText(
             QRectF(plot.left(), 8.0, plot.width(), 18.0),
             Qt.AlignLeft | Qt.AlignVCenter,
-            "Capital remanescente (% do inicial) · Guyton-Klinger por taxa SWR e horizonte",
+            "Capital remanescente (% do inicial) · por taxa levantada e número de anos",
         )
         painter.setFont(chart_font(10, bold=True))
         for c_idx, yr in enumerate(self._HORIZONS):
@@ -463,7 +463,7 @@ class SwrSensitivityHeatmapChart(StableChart):
             draw_chart_tooltip(
                 painter,
                 rect.center(),
-                f"SWR {cell['swr']:.1f}% · Ano {cell['year']}".replace(".", ","),
+                f"Taxa {cell['swr']:.1f}% · Ano {cell['year']}".replace(".", ","),
                 [
                     ("Estado", status, _chart_positive(theme) if cell["survived"] else _chart_negative(theme)),
                     ("Saldo nominal", eur(cell["ending_capital"], theme.privacy), None),

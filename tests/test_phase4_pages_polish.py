@@ -91,6 +91,8 @@ def test_phase4_pages_end_to_end_sections_toolbars_grids_and_kpis(
         assert sims.fire_gk_label.parentWidget() is sims.fire_gk_card
         assert sims.fire_srr_label.parentWidget() is sims.fire_srr_card
 
+        # Without movements the page would only offer to import a statement.
+        win.repo.add_transaction("2026-01-05", "Café", -2, "Diversos", "Conta principal")
         # 2. ReportsPage: section tabs survive apply_card_preferences + no red wall
         win.goto("analises")
         reports = win.pages["analises"]
@@ -136,11 +138,10 @@ def test_phase4_pages_end_to_end_sections_toolbars_grids_and_kpis(
         assert portfolio.net_worth_bridge_card.isHidden()
         assert not portfolio.portfolio_contribution_card.isHidden()
         assert portfolio.projection_card.isHidden()
-        assert portfolio.fire_card.isHidden()
         portfolio.apply_card_preferences()
         assert portfolio.projection_card.isHidden()
-        portfolio._set_portfolio_section("fire")
-        assert not portfolio.fire_card.isHidden()
+        # Financial independence has a single home, in Simulações.
+        assert "fire" not in portfolio.section_buttons
         assert portfolio.net_worth_bridge_card.isHidden()
         portfolio._set_portfolio_section("wealth")
         assert not portfolio.net_worth_bridge_card.isHidden()

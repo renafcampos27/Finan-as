@@ -100,6 +100,7 @@ class TableColumnWidthManager(QObject):
             "description",
             "status",
             "path",
+            "warranty",
         ),
         "dynamic_analysis.results": ("group", "total", "movements", "weight"),
         "finance_center.alerts": (
@@ -120,14 +121,6 @@ class TableColumnWidthManager(QObject):
             "forecast",
             "status",
             "notes",
-        ),
-        "health.metrics": ("metric", "value", "reading"),
-        "history.changes": (
-            "category",
-            "spent",
-            "budget",
-            "used_percent",
-            "difference",
         ),
         "monthly_goals.list": (
             "id",

@@ -164,7 +164,6 @@ def _exercise_full_app_state(tmp_path, monkeypatch, visual_state):
             panorama = window.pages["panorama"]
             score_page = window.pages["score"]
             risk_page = window.pages["risco"]
-            health_page = window.pages["saude"]
             finance_center = window.pages["centro"]
             documents = window.pages["documentos"]
             pdf_reports = window.pages["relatorios_pdf"]
@@ -256,7 +255,7 @@ def _exercise_full_app_state(tmp_path, monkeypatch, visual_state):
             location_cards = [
                 card
                 for _key, title, card in settings_page.page_cards()
-                if title == "Localização dos dados"
+                if title == "📁 Pastas"
             ]
             assert len(location_cards) == 1
             location_buttons = {
@@ -271,7 +270,7 @@ def _exercise_full_app_state(tmp_path, monkeypatch, visual_state):
             )
             assert str(database_path) in location_text
             assert str(tmp_path / "anexos") in location_text
-            assert "Proteção de versões ativa" in location_text
+            assert "Proteções antes de atualizar" in location_text
             assert "protecoes_de_versao" in location_text
             assert not hasattr(settings_page, "open_classic")
             assert settings_page.primary_backup_path.isReadOnly()
@@ -295,13 +294,12 @@ def _exercise_full_app_state(tmp_path, monkeypatch, visual_state):
             assert reports._workspace_switcher is not None
             assert risk_page._workspace_switcher is not None
             assert set(risk_page._workspace_switcher.buttons) == {
-                "saude",
                 "score",
                 "risco",
             }
             assert not risk_page.workspace_host.isHidden()
             window.goto("risco")
-            assert window.nav_buttons["saude"].property("active") == "true"
+            assert window.nav_buttons["score"].property("active") == "true"
             assert all(
                 hasattr(page, "view_btn") and page.view_menu.actions()
                 for page in all_pages.values()
@@ -321,8 +319,7 @@ def _exercise_full_app_state(tmp_path, monkeypatch, visual_state):
             )
             assert len(finance_center.recurring_timeline_chart.rows) == 7
             assert finance_center.budget_variance_chart.categories
-            assert health_page.data_quality_chart.rows
-            assert "Proteção registada" in health_page.protection_status.text()
+            assert window.pages["gestao_dados"].health.data_quality_chart.rows
             assert len(simulations.habit_buttons) >= 12
             assert len(simulations.chart.rows) == 7
             assert len(simulations.chart.series) == 360
@@ -460,7 +457,7 @@ def _exercise_full_app_state(tmp_path, monkeypatch, visual_state):
             assert hasattr(movements, "load_more_btn")
             assert hasattr(documents, "storage_status")
             assert "Tudo em ordem" in documents.storage_status.text()
-            assert documents.table.columnCount() == 8
+            assert documents.table.columnCount() == 9
             assert hasattr(documents, "documents_load_more_btn")
             assert hasattr(score_page, "breakdown") and hasattr(score_page, "trend")
             assert hasattr(risk_page, "scenario_chart")
@@ -588,7 +585,8 @@ def _exercise_full_app_state(tmp_path, monkeypatch, visual_state):
             assert "Evolução mensal" in annual_html
             assert "Investimentos" in annual_html
             assert "Documentos e faturas" in annual_html
-            assert "Explicação face a" in annual_html
+            # Nothing to compare with before the first year of use.
+            assert "O que mudou face a" not in annual_html
             assert hasattr(window, "table_column_manager")
             all_tables = [
                 table
@@ -794,7 +792,6 @@ def _exercise_full_app_state(tmp_path, monkeypatch, visual_state):
             panorama = window.pages["panorama"]
             score_page = window.pages["score"]
             risk_page = window.pages["risco"]
-            health_page = window.pages["saude"]
             finance_center = window.pages["centro"]
             documents = window.pages["documentos"]
             pdf_reports = window.pages["relatorios_pdf"]

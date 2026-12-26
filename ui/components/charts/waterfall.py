@@ -8,7 +8,7 @@ from PySide6.QtWidgets import QWidget
 
 from ui.components.charts.base import StableChart
 from ui.components.charts.utils import (
-    _chart_bg,
+    draw_chart_surface,
     _chart_grid,
     _chart_muted,
     _chart_negative,
@@ -419,7 +419,7 @@ class CashFlowWaterfallChart(StableChart):
 
     def render_chart(self, painter: QPainter) -> None:
         theme = self.theme_provider()
-        painter.fillRect(self.rect(), _chart_bg(theme))
+        draw_chart_surface(painter, self.rect(), theme)
         self.items = self._build_items()
         self._bar_hit_rects.clear()
         if not self.items:

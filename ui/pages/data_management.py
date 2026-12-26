@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from datetime import date
 from typing import TYPE_CHECKING, Any
 
 from PySide6.QtCore import Qt
@@ -19,6 +20,7 @@ from PySide6.QtWidgets import (
 )
 
 from ui.components.cards import GlassCard, MetricCard
+from ui.components.data_health import DataHealthSection
 from ui.components.linked_tabs import LinkedTabs
 from ui.core.page import BasePage
 from ui.core.smart_table import SmartTableWidgetItem as QTableWidgetItem
@@ -51,7 +53,7 @@ class DataManagementPage(BasePage):
         super().__init__(
             app,
             "Definições",
-            "Funde contas ou categorias duplicadas sem apagar movimentos nem documentos.",
+            "Dados",
         )
         self._rows_by_id: dict[str, dict[str, Any]] = {}
         self._last_preview: dict[str, Any] = {}
@@ -79,9 +81,9 @@ class DataManagementPage(BasePage):
         self.source.setAccessibleName("Registo duplicado de origem")
         self.target = QComboBox()
         self.target.setAccessibleName("Registo principal de destino")
-        self.preview_btn = QPushButton("🔎 Pré-visualizar")
+        self.preview_btn = QPushButton("Ver o que muda")
         self.preview_btn.setObjectName("Secondary")
-        self.merge_btn = QPushButton("🧬 Fundir sem perder histórico")
+        self.merge_btn = QPushButton("Juntar")
         self.merge_btn.setObjectName("Primary")
         self.merge_btn.setEnabled(False)
 
@@ -89,8 +91,8 @@ class DataManagementPage(BasePage):
         merge_form.setHorizontalSpacing(10)
         merge_form.setVerticalSpacing(6)
         merge_form.addWidget(QLabel("Tipo"), 0, 0)
-        merge_form.addWidget(QLabel("Duplicado que será arquivado"), 0, 1)
-        merge_form.addWidget(QLabel("Registo principal que permanece"), 0, 2)
+        merge_form.addWidget(QLabel("Este nome"), 0, 1)
+        merge_form.addWidget(QLabel("Passa para"), 0, 2)
         merge_form.addWidget(self.entity_type, 1, 0)
         merge_form.addWidget(self.source, 1, 1)
         merge_form.addWidget(self.target, 1, 2)
@@ -105,7 +107,7 @@ class DataManagementPage(BasePage):
         self.preview_text.setWordWrap(True)
         self.preview_text.setTextFormat(Qt.RichText)
         self.preview_text.setTextInteractionFlags(Qt.TextSelectableByMouse)
-        self.merge_card = GlassCard("🔗 Fundir duplicados", strong=True)
+        self.merge_card = GlassCard("🔗 Juntar duplicados", strong=True)
         self.merge_card.setProperty("pageCardKey", "stable_identity_merge")
         self.merge_card.v.addLayout(merge_form)
         self.merge_card.v.addWidget(self.preview_text)
@@ -157,22 +159,22 @@ class DataManagementPage(BasePage):
         self.history.setAlternatingRowColors(True)
         self.history.verticalHeader().setVisible(False)
         self.history.setMinimumHeight(210)
-        self.history_card = GlassCard("🕘 Histórico de fusões", strong=True)
+        self.history_card = GlassCard("🕘 O que já juntaste", strong=True)
         self.history_card.v.addWidget(self.history)
 
         self.maintenance_grid = QGridLayout()
         self.maintenance_grid.setContentsMargins(0, 0, 0, 0)
         self.maintenance_grid.setSpacing(8)
         self.maintenance_card = GlassCard(
-            "⚡ Manutenção", strong=True
+            "⚡ Espaço em disco", strong=True
         )
         self.maintenance_card.set_note(
             "method",
             "Liberta espaço em disco e torna as pesquisas mais rápidas. "
             "Recomendado depois de importar ou eliminar muitos movimentos.",
         )
-        self.optimize_btn = QPushButton("⚡ Compactar dados")
-        self.optimize_btn.setObjectName("Primary")
+        self.optimize_btn = QPushButton("Compactar dados")
+        self.optimize_btn.setObjectName("Secondary")
         self.optimize_btn.clicked.connect(self._optimize_database)
 
         opt_actions = QHBoxLayout()
@@ -188,11 +190,14 @@ class DataManagementPage(BasePage):
         )
 
         self.body.addWidget(LinkedTabs(self, "settings", "gestao_dados"))
-        self.body.addWidget(self.summary_card)
+        self.health = DataHealthSection(self.app, self)
+        self.body.addWidget(self.health.data_health_card)
         self.body.addWidget(self.maintenance_card)
+        self.body.addWidget(self.summary_card)
         self.body.addWidget(self.merge_card)
         self.body.addWidget(self.suggestions_card)
         self.body.addWidget(self.history_card)
+        self.body.addWidget(self.health.data_quality_card)
 
         self.entity_type.currentIndexChanged.connect(self._reload_entities)
         self.source.currentIndexChanged.connect(self._selection_changed)
@@ -411,7 +416,18 @@ class DataManagementPage(BasePage):
                 self.history.setItem(row_index, column, item)
         self.history.setSortingEnabled(True)
 
+    def apply_card_preferences(self) -> None:
+        super().apply_card_preferences()
+        # An empty table says nothing.
+        for card, table in (
+            (self.suggestions_card, self.suggestions),
+            (self.history_card, self.history),
+        ):
+            if not table.rowCount():
+                card.hide()
+
     def refresh(self) -> None:
+        self.health.refresh(date.today())
         summary = self.repo.identity_integrity_summary()
         self._clear_layout(self.summary_grid)
         metrics = (

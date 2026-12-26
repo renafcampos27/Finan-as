@@ -162,7 +162,8 @@ from ui.navigation import (
     workspace_for_page,
 )
 from services.quick_entry import parse_entry, parse_question
-from ui.search_routing import resolve_route
+from ui.components.icon_text import IconButton, show_search_icon
+from ui.search_routing import resolve_route, settings_section
 from ui.pages.dashboard import DashboardPage
 from ui.startup import (
     StartupProgressWindow,
@@ -620,7 +621,6 @@ class LiquidFinanceApp(QMainWindow):
             "analises": "ui.pages.reports:ReportsPage",
             "dinamica": "ui.pages.dynamic_analysis:DynamicAnalysisPage",
             "importacao": "ui.pages.tools:SmartImportPage",
-            "revisao": "ui.pages.reports:MonthlyReviewPage",
             "pagamentos": "ui.pages.planning:ScheduledPaymentsPage",
             "metas_mensais": "ui.pages.planning:MonthlyGoalsPage",
             "simulacoes": "ui.pages.simulations:HabitSimulationsPage",
@@ -632,7 +632,6 @@ class LiquidFinanceApp(QMainWindow):
             "historico": "ui.pages.history:HistoryPage",
             "documentos": "ui.pages.core_pages:DocumentsPage",
             "divisao": "ui.pages.tools:SplitsPage",
-            "saude": "ui.pages.reports:HealthPage",
             "centro": "ui.pages.core_pages:FinanceCenterPage",
             "ia": "ui.pages.ai:AIAssistantPage",
             "contas": "ui.pages.catalog:AccountsPage",
@@ -1823,14 +1822,14 @@ class LiquidFinanceApp(QMainWindow):
         if self._topbar_compact:
             self.quick_btn.setText("＋")
             self.quick_btn.setFixedWidth(44)
-            self.search.setPlaceholderText("🔍  Pesquisar... (Ctrl+K)")
+            self.search.setPlaceholderText("Pesquisar... (Ctrl+K)")
             return
 
         self.quick_btn.setMinimumWidth(0)
         self.quick_btn.setMaximumWidth(16777215)
         self.quick_btn.setText("＋  Novo movimento")
         self.search.setPlaceholderText(
-            "🔍  Pesquisa, ou escreve «almoço 12,50 ontem»"
+            "Pesquisa, ou escreve «almoço 12,50 ontem»"
         )
 
     def _setting_list(self, key: str, default: list[str]) -> list[str]:
@@ -1914,7 +1913,7 @@ class LiquidFinanceApp(QMainWindow):
         current_navigation_key = navigation_key_for_page(current_key)
 
         def create_button(key: str, label: str, favorite: bool) -> QPushButton:
-            btn = QPushButton(label.replace("&", "&&"))
+            btn = IconButton(label.replace("&", "&&"))
             btn.setObjectName("Nav")
             btn.setCursor(Qt.PointingHandCursor)
             full_text = (f"★ {label}" if favorite else label).replace("&", "&&")
@@ -1997,7 +1996,7 @@ class LiquidFinanceApp(QMainWindow):
         top = QHBoxLayout()
         top.setSpacing(12)
 
-        self.toggle_btn = QPushButton("☰")
+        self.toggle_btn = IconButton("☰")
         self.toggle_btn.setFixedSize(36, 36)
         self.toggle_btn.setCursor(Qt.PointingHandCursor)
         self.toggle_btn.setStyleSheet(
@@ -2007,9 +2006,10 @@ class LiquidFinanceApp(QMainWindow):
         top.addWidget(self.toggle_btn)
 
         self.search = QLineEdit()
+        show_search_icon(self.search)
         self.search.setObjectName("GlobalSearch")
         self.search.setPlaceholderText(
-            "🔍  Pesquisa, ou escreve «almoço 12,50 ontem»"
+            "Pesquisa, ou escreve «almoço 12,50 ontem»"
         )
         self.search.setToolTip(
             "Pesquisa páginas e movimentos.\n«almoço 12,50 ontem» regista um movimento.\n«posso gastar 300» responde logo.\nCtrl+F para escrever aqui · Ctrl+K para todos os comandos"
@@ -2018,7 +2018,7 @@ class LiquidFinanceApp(QMainWindow):
 
         # Things used now and then share one menu, so the bar only keeps what
         # is needed at any moment: search, alerts, privacy, undo and add.
-        self.more_btn = QPushButton("⋯")
+        self.more_btn = IconButton("⋯")
         self.more_btn.setObjectName("Secondary")
         self.more_btn.setFixedSize(40, 40)
         self.more_btn.setStyleSheet("padding: 0px; font-size: 16px;")
@@ -2038,7 +2038,7 @@ class LiquidFinanceApp(QMainWindow):
         self.theme_action = self.more_menu.addAction("", self.toggle_dark_mode)
         self.more_btn.clicked.connect(self._open_more_menu)
 
-        self.alerts_btn = QPushButton("🔔")
+        self.alerts_btn = IconButton("🔔")
         self.alerts_btn.setObjectName("TopbarAlertBtn")
         self.alerts_btn.setMinimumWidth(40)
         self.alerts_btn.setFixedHeight(40)
@@ -2054,7 +2054,7 @@ class LiquidFinanceApp(QMainWindow):
         self.quick_btn.setToolTip("Adicionar novo movimento  [Ctrl+N]")
         self.quick_btn.clicked.connect(self.quick_add)
 
-        self.privacy_btn = QPushButton("👁")
+        self.privacy_btn = IconButton("👁")
         self.privacy_btn.setObjectName("Secondary")
         self.privacy_btn.setFixedSize(40, 40)
         self.privacy_btn.setStyleSheet("padding: 0px; font-size: 15px;")
@@ -2063,7 +2063,7 @@ class LiquidFinanceApp(QMainWindow):
         self.privacy_btn.setToolTip("Esconder/mostrar todos os valores monetários")
         self.privacy_btn.clicked.connect(self.toggle_privacy)
 
-        self.undo_btn = QPushButton("↶")
+        self.undo_btn = IconButton("↶")
         self.undo_btn.setObjectName("Secondary")
         self.undo_btn.setFixedSize(40, 40)
         self.undo_btn.setAccessibleName("Desfazer alteração mais recente")
@@ -2118,9 +2118,9 @@ class LiquidFinanceApp(QMainWindow):
         answer = QMessageBox.question(
             self,
             APP_TITLE,
-            f"Desfazer a alteração mais recente?\n\n{label}",
+            f"Anular isto?\n\n{label}",
             QMessageBox.Yes | QMessageBox.No,
-            QMessageBox.No,
+            QMessageBox.Yes,
         )
         if answer != QMessageBox.Yes:
             return False
@@ -2294,9 +2294,7 @@ class LiquidFinanceApp(QMainWindow):
         if total > 0:
             self.alerts_btn.setText(f"🔔 {total}")
             self.alerts_btn.setProperty("hasAlerts", "true")
-            self.alerts_btn.setToolTip(
-                f"{total} alerta(s) ativo(s) · ver previsão e alertas"
-            )
+            self.alerts_btn.setToolTip(f"{total} por ver")
         else:
             self.alerts_btn.setText("🔔")
             self.alerts_btn.setProperty("hasAlerts", "false")
@@ -2620,8 +2618,12 @@ class LiquidFinanceApp(QMainWindow):
         income: bool = False,
         day: Optional[date] = None,
         category: str = "",
+        ask: bool = True,
     ) -> bool:
-        """Open a new movement; return whether it was saved."""
+        """Open a new movement; return whether it was saved.
+
+        ``ask=False`` saves at once what was already read back to the user.
+        """
         dialog = TransactionDialog(self.repo, self)
         if description:
             dialog.desc.setText(description)
@@ -2649,7 +2651,7 @@ class LiquidFinanceApp(QMainWindow):
                 else None
             )
             dialog.apply_pt_invoice(meta, attachment_path=invoice_path)
-        if dialog.exec() == QDialog.Accepted:
+        if not ask or dialog.exec() == QDialog.Accepted:
             data = dialog.extended_data()
             if not data["description"]:
                 QMessageBox.warning(self, APP_TITLE, "A descrição é obrigatória.")
@@ -2705,7 +2707,12 @@ class LiquidFinanceApp(QMainWindow):
                     "O movimento foi guardado, mas os seguintes anexos não foram "
                     "adicionados: " + ", ".join(failed_attachments[:5]),
                 )
-            self.notify_data_changed("Movimento guardado.", selected_tx_id=tx_id)
+            self.notify_data_changed(
+                "Movimento guardado."
+                if ask
+                else f"«{data['description']}» guardado. Ctrl+Z para anular.",
+                selected_tx_id=tx_id,
+            )
             return True
         return False
 
@@ -2716,7 +2723,11 @@ class LiquidFinanceApp(QMainWindow):
 
         target = resolve_route(text)
         if target:
-            self.goto(target)
+            section = settings_section(text) if target == "definicoes" else ""
+            if section:
+                self.open_settings(section)
+            else:
+                self.goto(target)
             self.search.clear()
             return
 
@@ -2734,6 +2745,8 @@ class LiquidFinanceApp(QMainWindow):
         if isinstance(page, MovementsPage):
             if hasattr(page, "set_analysis_scope"):
                 page.set_analysis_scope(None)
+            # Somebody who looks for a name wants all of it, not just this month.
+            page.period.setCurrentText("Tudo")
             page.search.setText(self.search.text())
             page.refresh()
 

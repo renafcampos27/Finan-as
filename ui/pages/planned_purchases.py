@@ -65,7 +65,7 @@ class PlanningPage(BasePage):
         self.edit_btn = QPushButton("Editar")
         self.delete_btn = QPushButton("Eliminar")
         self.delete_btn.setObjectName("Danger")
-        self.bought_btn = QPushButton("✓ Já comprei")
+        self.bought_btn = QPushButton("Já comprei")
         self.bought_btn.setToolTip(
             "Regista a despesa com o valor real e retira a compra desta lista."
         )

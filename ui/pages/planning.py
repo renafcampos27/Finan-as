@@ -49,6 +49,7 @@ except (
 
 from ui.components.cards import EmptyStateWidget
 from ui.components.item_cards import CardView, ItemSpec
+from ui.components.money_cards import OwedCard, YearlyBillsCard
 from ui.components.linked_tabs import LinkedTabs
 from ui.components.month_tabs import show_month_in
 from ui.components import (
@@ -58,7 +59,7 @@ from ui.components import (
     GlassCard,
     MetricCard,
 )
-from ui.chart_detail_support import movement_detail_payload
+from ui.chart_detail_support import card_opens_movements, movement_detail_payload
 from ui.core import BasePage
 from ui.core.smart_table import SmartTableWidgetItem as QTableWidgetItem
 from ui.dialogs import (
@@ -217,8 +218,8 @@ class BudgetsPage(BasePage):
             )
         self.edit_btn = QPushButton("Editar orçamento")
         self.edit_btn.setObjectName("BudgetEditButton")
-        self.assistant_btn = QPushButton("Assistente")
-        self.assistant_btn.setObjectName("Primary")
+        self.assistant_btn = QPushButton("Sugerir limites")
+        self.assistant_btn.setObjectName("Secondary")
         self.export_btn = QPushButton("Exportar CSV")
         top.addWidget(QLabel("Mês"))
         top.addWidget(self.month)
@@ -567,7 +568,12 @@ class BudgetsPage(BasePage):
             ),
         ]
         for i, (args, kwargs) in enumerate(data):
-            self.summary.addWidget(MetricCard(*args, **kwargs), 0, i)
+            card = MetricCard(*args, **kwargs)
+            if args[0] == "Realizado":
+                key = str(self.month.currentData() or date.today().strftime("%Y-%m"))
+                first, last, _key = self.repo.month_period(int(key[:4]), int(key[5:7]))
+                card_opens_movements(card, self.app, start=first, end=last, kind="Despesas")
+            self.summary.addWidget(card, 0, i)
         self.reflow_responsive_grid(self.summary)
 
         self.forecast_chart.set_rows(
@@ -824,7 +830,12 @@ class BudgetsPage(BasePage):
             data = d.get_data()
             if abs(data["budget"] - safe_float(current)) < 0.005:
                 return  # Saving the same value must not pin it to this month.
-            self.repo.set_category_budget(category, data["budget"], month_key)
+            self.app.change_journal_service.run_with_settings(
+                "monthly_category_budgets",
+                {"month": month_key, "category": category},
+                lambda: self.repo.set_category_budget(category, data["budget"], month_key),
+                label=f"Orçamento · {category}",
+            )
             self.app.notify_data_changed("Orçamento atualizado.")
 
     def export_csv(self) -> None:
@@ -1384,6 +1395,20 @@ class GoalsPage(BasePage):
             )
 
 
+#: The goal that saves for bills that do not come every month.
+YEARLY_GOAL = "Contas anuais"
+
+
+def repetition_text(row: Any) -> str:
+    total = int(row_get(row, "months_total", 0) or 0)
+    if total == 1:
+        return "Uma vez"
+    every = {3: "De 3 em 3 meses", 6: "De 6 em 6 meses", 12: "Todos os anos"}.get(
+        int(row_get(row, "interval_months", 1) or 1), "Todos os meses"
+    )
+    return every if total == 0 else f"{total} vezes"
+
+
 class ScheduledPaymentsPage(BasePage):
     def __init__(self, app: "LiquidFinanceApp"):
         super().__init__(
@@ -1392,7 +1417,7 @@ class ScheduledPaymentsPage(BasePage):
             "O que vai sair e entrar nas tuas contas",
         )
         top = QHBoxLayout()
-        self.calendar_toggle_btn = QPushButton("📅 Ocultar calendário")
+        self.calendar_toggle_btn = QPushButton("Ocultar calendário")
         self.calendar_toggle_btn.setObjectName("Secondary")
         self.calendar_toggle_btn.setCheckable(True)
         self.calendar_toggle_btn.setChecked(True)
@@ -1402,13 +1427,16 @@ class ScheduledPaymentsPage(BasePage):
         self.income_btn.setObjectName("Secondary")
         self.income_btn.setToolTip("Agendar o salário ou outra receita")
         self.edit_btn = QPushButton("Editar")
-        self.launch_btn = QPushButton("Lançar em falta")
+        self.launch_btn = QPushButton("Registar em atraso")
         self.launch_btn.setToolTip("Registar o que já devia ter saído ou entrado até hoje")
+        self.settle_btn = QPushButton("Já paguei")
+        self.settle_btn.setObjectName("Secondary")
         self.delete_btn = QPushButton("Eliminar")
         self.delete_btn.setObjectName("Danger")
         top.addWidget(self.calendar_toggle_btn)
         top.addStretch()
         top.addWidget(self.launch_btn)
+        top.addWidget(self.settle_btn)
         top.addWidget(self.edit_btn)
         top.addWidget(self.delete_btn)
         top.addWidget(self.income_btn)
@@ -1431,7 +1459,7 @@ class ScheduledPaymentsPage(BasePage):
                 "Método",
                 "Início",
                 "Dia",
-                "Duração",
+                "Repete",
                 "Feitos",
                 "Próxima data",
             ]
@@ -1455,6 +1483,13 @@ class ScheduledPaymentsPage(BasePage):
             self.add_payment,
         )
         self.add_page_actions(top)
+        self.owed_card = OwedCard(self._received_from, self)
+        self.yearly_card = YearlyBillsCard(self._plan_yearly_bills, self)
+        self.extras = QGridLayout()
+        self.extras.setSpacing(12)
+        self.extras.addWidget(self.yearly_card, 0, 0)
+        self.extras.addWidget(self.owed_card, 0, 1)
+        self.body.addLayout(self.extras)
         self.body.addWidget(self.calendar_card)
         self.body.addWidget(card)
         self.calendar_toggle_btn.toggled.connect(self._toggle_bill_calendar)
@@ -1463,14 +1498,96 @@ class ScheduledPaymentsPage(BasePage):
         self.edit_btn.clicked.connect(self.edit_selected)
         self.launch_btn.clicked.connect(self.launch_due)
         self.delete_btn.clicked.connect(self.delete_selected)
-        self.enable_with_selection(self.table, self.edit_btn, self.delete_btn)
+        self.enable_with_selection(
+            self.table, self.settle_btn, self.edit_btn, self.delete_btn
+        )
+        self.settle_btn.clicked.connect(lambda: self.settle(self.selected_id()))
+        self.bill_calendar.settle_requested.connect(self._settle_from_calendar)
+        self.table.itemSelectionChanged.connect(self._name_settle_button)
         self.table.itemDoubleClicked.connect(lambda *_: self.edit_selected())
         self.refresh()
+
+    def apply_card_preferences(self) -> None:
+        super().apply_card_preferences()
+        if not self._people:
+            self.owed_card.hide()
+        if not self._yearly:
+            self.yearly_card.hide()
+
+    def _refresh_extras(self) -> None:
+        from services.reimbursements import ReimbursementsService
+
+        privacy = self.app.theme.privacy
+        self._people = ReimbursementsService(self.repo).by_person()
+        self._yearly = self.payments_service.yearly_bills()
+        self.owed_card.set_people(self._people, privacy=privacy)
+        self.owed_card.setVisible(bool(self._people))
+        planned = any(str(goal["name"]) == YEARLY_GOAL for goal in self.repo.goals())
+        self.yearly_card.set_bills(self._yearly, privacy=privacy, planned=planned)
+        self.yearly_card.setVisible(bool(self._yearly))
+
+    def _received_from(self, name: str) -> None:
+        from services.reimbursements import ReimbursementsService
+
+        try:
+            ReimbursementsService(self.repo).settle(name, self.app.change_journal_service)
+        except (ValueError, RuntimeError) as exc:
+            QMessageBox.warning(self, APP_TITLE, str(exc))
+            return
+        self.app.notify_data_changed(f"Recebido de {name}. Ctrl+Z para anular.")
+        self.app.refresh_undo_actions()
+
+    def _plan_yearly_bills(self) -> None:
+        dialog = GoalDialog(self.repo, self.app)
+        dialog.name.setText(YEARLY_GOAL)
+        dialog.target.setValue(round(sum(b["amount"] for b in self._yearly), 2))
+        dialog.monthly.setValue(round(sum(b["monthly"] for b in self._yearly), 2))
+        if dialog.exec() != QDialog.Accepted:
+            return
+        data = dialog.get_data()
+        self.repo.add_goal(
+            data["name"], data["target"], data["saved"], data["monthly"],
+            data["deadline"], data["notes"], data["goal_type"],
+        )
+        self.app.notify_data_changed("Objetivo guardado.")
+
+    def _name_settle_button(self) -> None:
+        sid = self.selected_id()
+        row = self.repo.scheduled_payment_by_id(sid) if sid else None
+        income = row is not None and self.payments_service.is_income(row)
+        self.settle_btn.setText("Já recebi" if income else "Já paguei")
+
+    def _settle_from_calendar(self, kind: str, item_id: int) -> None:
+        if kind == "subscription":
+            self.app.pages["subscricoes"].pay_now(item_id)
+        else:
+            self.settle(item_id)
+
+    def settle(self, payment_id: Optional[int]) -> None:
+        """Record the next payment of a line with today's date."""
+        row = self.repo.scheduled_payment_by_id(payment_id) if payment_id else None
+        if row is None:
+            return
+        try:
+            created = self.payments_service.settle_next(int(payment_id))
+        except Exception as exc:
+            log_exception("Failed to settle a scheduled payment", exc)
+            QMessageBox.critical(
+                self, APP_TITLE, "Não foi possível registar. Nada foi alterado."
+            )
+            return
+        if created is None:
+            self.app.statusBar().showMessage(f"«{row['name']}» já está em dia.", 6000)
+            return
+        self.app.notify_data_changed(
+            f"«{row['name']}» registado hoje. Ctrl+Z para anular."
+        )
+        self.app.refresh_undo_actions()
 
     def _toggle_bill_calendar(self, visible: bool) -> None:
         self.calendar_card.setVisible(bool(visible))
         self.calendar_toggle_btn.setText(
-            "📅 Ocultar calendário" if visible else "📅 Mostrar calendário"
+            "Ocultar calendário" if visible else "📅 Mostrar calendário"
         )
         sync = getattr(self.app, "sync_content_size", None)
         if callable(sync):
@@ -1480,11 +1597,20 @@ class ScheduledPaymentsPage(BasePage):
         rows = self.repo.scheduled_payments()
         subs_getter = getattr(self.repo, "subscriptions", None)
         subs = list(subs_getter()) if callable(subs_getter) else []
-        self.bill_calendar.set_data(rows, subs)
+        self.bill_calendar.set_data(rows, subs, self.payments_service.paid_in_month)
+        today = date.today()
+        self._refresh_extras()
+        self.launch_btn.setVisible(
+            any(
+                int(row_get(row, "active", 1) or 0) == 1
+                and self.payments_service.unpaid_payment_indexes(row, today)
+                for row in rows
+            )
+        )
         self.table.setRowCount(len(rows))
         self.show_empty_state(self.empty_state, self.table, not rows)
         for r, row in enumerate(rows):
-            total = int(row_get(row, "months_total", 0) or 0)
+            int(row_get(row, "months_total", 0) or 0)
             paid = int(row_get(row, "months_paid", 0) or 0)
             vals = [
                 row["id"],
@@ -1495,7 +1621,7 @@ class ScheduledPaymentsPage(BasePage):
                 row["payment_method"],
                 table_date(row["start_date"]),
                 row["debit_day"],
-                "Sem fim" if total == 0 else f"{total} meses",
+                repetition_text(row),
                 paid,
                 table_date(self.payments_service.next_due_for_payment(row)),
             ]
@@ -1517,7 +1643,7 @@ class ScheduledPaymentsPage(BasePage):
             if not data["name"]:
                 QMessageBox.warning(self, APP_TITLE, "Indica o nome do pagamento.")
                 return
-            self.repo.add_scheduled_payment(
+            created = self.repo.add_scheduled_payment(
                 data["name"],
                 data["category"],
                 data["subcategory"],
@@ -1530,6 +1656,8 @@ class ScheduledPaymentsPage(BasePage):
                 data["notes"],
                 kind=data["kind"],
             )
+            self.repo.set_scheduled_interval(created, data["interval"])
+            self.repo.set_loan_payment(created, data["liability_id"])
             self.app.notify_data_changed()
 
     def selected_id(self) -> Optional[int]:
@@ -1581,6 +1709,8 @@ class ScheduledPaymentsPage(BasePage):
                 data["months"],
                 data["notes"],
             )
+            self.repo.set_scheduled_interval(sid, data["interval"])
+            self.repo.set_loan_payment(sid, data["liability_id"])
             self.app.notify_data_changed()
             self._select_id(sid)
 

@@ -7,6 +7,7 @@ import statistics
 from datetime import date, timedelta
 from typing import TYPE_CHECKING, Any, Optional
 
+from database.net_flows import flow_table
 from database.validation import (
     sql_external_financial_flow,
     sql_finite_number,
@@ -39,6 +40,7 @@ from utils.helpers import (
     add_months,
     eur,
     iso,
+    period_so_far,
     rolling_month_window,
     row_get,
     safe_float,
@@ -294,7 +296,7 @@ class AnalyticsService:
                    t.category,
                    IFNULL(m.subcategory,'') AS subcategory,
                    IFNULL(m.merchant,'') AS merchant
-            FROM transactions t
+            FROM {flow_table(self.repo)} t
             LEFT JOIN transaction_meta m ON m.transaction_id=t.id
             WHERE COALESCE(NULLIF(m.payment_date,''),t.date)>=?
               AND COALESCE(NULLIF(m.payment_date,''),t.date)<=?
@@ -350,7 +352,7 @@ class AnalyticsService:
             SELECT
                 COALESCE(SUM(CASE WHEN t.amount>0 THEN t.amount ELSE 0 END), 0.0) AS income,
                 COALESCE(SUM(CASE WHEN t.amount<0 THEN ABS(t.amount) ELSE 0.0 END), 0.0) AS expenses
-            FROM transactions t
+            FROM {flow_table(self.repo)} t
             LEFT JOIN transaction_meta m ON m.transaction_id=t.id
             WHERE {_FINANCIAL_DATE_SQL}>=?
               AND {_FINANCIAL_DATE_SQL}<=?
@@ -604,7 +606,7 @@ class AnalyticsService:
             SELECT COALESCE(NULLIF(m.payment_date,''),t.date) AS financial_date,
                    SUM(CASE WHEN t.amount>0 THEN t.amount ELSE 0 END) AS income,
                    SUM(CASE WHEN t.amount<0 THEN ABS(t.amount) ELSE 0 END) AS expenses
-            FROM transactions t
+            FROM {flow_table(self.repo)} t
             LEFT JOIN transaction_meta m ON m.transaction_id=t.id
             WHERE COALESCE(NULLIF(m.payment_date,''),t.date)>=?
               AND COALESCE(NULLIF(m.payment_date,''),t.date)<=?
@@ -1179,7 +1181,7 @@ class AnalyticsService:
             budget = max(0.0, safe_float(row.get("budget")))
             previous_spend = safe_float(row.get("previous_spend"))
             pace = (
-                CategoryPace(spent, 0.0, previous_spend)
+                CategoryPace(spent, previous_variable=previous_spend)
                 if paces is None
                 else paces.get(str(row.get("category")), CategoryPace())
             )
@@ -1236,6 +1238,7 @@ class AnalyticsService:
                     "projected_margin": projected_margin,
                     "forecast_status": forecast_status,
                     "projection_basis": projection_basis,
+                    "pending_detected": pace.pending_detected,
                 }
             )
             forecast_rows.append(row)
@@ -1327,6 +1330,7 @@ class AnalyticsService:
             "month": key,
             "month_label": f"{PT_MONTHS[start_day.month - 1].capitalize()} {start_day.year}",
             "as_of": iso(min(max(reference, start_day), end_day - timedelta(days=1))),
+            "unmarked_bills": sum(pace.pending_detected for pace in (paces or {}).values()),
             "days_elapsed": elapsed_days,
             "days_in_month": days_in_month,
             "days_remaining": remaining_days,
@@ -1498,7 +1502,7 @@ class AnalyticsService:
             ),
             "method_label": (
                 f"{confidence_label}: média recente ponderada de {sample_months} "
-                "mês(es) completos; a faixa P10–P90 aumenta com a variabilidade "
+                "mês(es) completos; a faixa provável aumenta com a variabilidade "
                 "observada. A percentagem é calculada separadamente para o fim "
                 "de cada mês, não para todo o percurso até esse mês."
             ),
@@ -1917,7 +1921,7 @@ class AnalyticsService:
             f"""
             SELECT COALESCE(NULLIF(m.payment_method,''),'Não definido') AS method,
                    SUM(ABS(t.amount)) AS total
-            FROM transactions t
+            FROM {flow_table(self.repo)} t
             LEFT JOIN transaction_meta m ON m.transaction_id=t.id
             WHERE COALESCE(NULLIF(m.payment_date,''), t.date)>=?
               AND COALESCE(NULLIF(m.payment_date,''), t.date)<=?
@@ -1973,17 +1977,22 @@ class AnalyticsService:
     def monthly_review_data(self, month_key: str) -> dict[str, Any]:
         year, month = int(month_key[:4]), int(month_key[5:7])
         start, end, _ = self.repo.month_period(year, month)
-        totals = self.repo.totals_for_payment_period(start, end)
+        counted_until = period_so_far(start, end)[1]
+        totals = self.repo.totals_for_payment_period(start, counted_until)
         previous = add_months(date(year, month, 1), -1)
         previous_start, previous_end, _ = self.repo.month_period(
             previous.year,
             previous.month,
         )
+        if counted_until < end:  # Compare the same days of both months.
+            previous_end = min(
+                previous_end, iso(add_months(date.fromisoformat(counted_until), -1))
+            )
         previous_totals = self.repo.totals_for_payment_period(
             previous_start,
             previous_end,
         )
-        categories = self.repo.top_categories_payment_period(start, end, 10)
+        categories = self.repo.top_categories_payment_period(start, counted_until, 10)
         uncategorized = int(
             self.repo.scalar(
                 "SELECT COUNT(*) FROM transactions t "
@@ -2089,7 +2098,7 @@ class AnalyticsService:
             )
         if goal_type == "Investir pelo menos":
             current_raw = self.repo.scalar(
-                f"SELECT SUM(ABS(t.amount)) FROM transactions t "
+                f"SELECT SUM(ABS(t.amount)) FROM {flow_table(self.repo)} t "
                 f"LEFT JOIN transaction_meta m ON m.transaction_id=t.id "
                 f"WHERE {_FINANCIAL_DATE_SQL}>=? "
                 f"AND {_FINANCIAL_DATE_SQL}<=? AND t.amount<0 "
@@ -2142,7 +2151,7 @@ class AnalyticsService:
                    SUM(CASE WHEN t.amount>0 THEN t.amount ELSE 0 END) AS income,
                    SUM(CASE WHEN t.amount<0 THEN ABS(t.amount) ELSE 0 END) AS expenses,
                    COUNT(*) AS movement_count
-            FROM transactions t
+            FROM {flow_table(self.repo)} t
             LEFT JOIN transaction_meta m ON m.transaction_id=t.id
             WHERE {_FINANCIAL_DATE_SQL}>=?
               AND {_FINANCIAL_DATE_SQL}<=?

@@ -7,6 +7,7 @@ from PySide6.QtWidgets import QWidget
 
 from ui.components.charts.base import StableChart
 from ui.components.charts.utils import (
+    draw_chart_surface,
     _chart_bg,
     _chart_grid,
     _chart_muted,
@@ -60,6 +61,8 @@ class DonutChart(StableChart):
         self._center_label_rect = QRectF()
         self._center_amount_rect = QRectF()
         self._synthetic_label: Optional[str] = None
+        # Things that are not categories, such as investments, bring their own.
+        self.uses_given_colors = False
         self.setMinimumHeight(self.BASE_MINIMUM_HEIGHT)
         self.setAccessibleName("Gráfico de distribuição por categoria")
 
@@ -74,7 +77,10 @@ class DonutChart(StableChart):
     ) -> list[tuple[str, float, str]]:
         """Keep visible colours distinct and stable while this chart is open."""
         result: list[tuple[str, float, str]] = []
-        for label, value, _color in rows:
+        for label, value, color in rows:
+            if self.uses_given_colors:
+                result.append((label, value, self._valid_color(color).name()))
+                continue
             if self._synthetic_label is not None and label == self._synthetic_label:
                 result.append((label, value, self.OTHER_COLOR))
                 continue
@@ -258,7 +264,7 @@ class DonutChart(StableChart):
         # Dashboard cards are about 410 px wide in the three-column layout.
         # That is still enough for a compact legend and must not hide the
         # permanently visible amount/percentage requested by the user.
-        wide = width >= 380.0
+        wide = width >= 340.0
 
         if wide:
             size = min(height - margin * 2, width * 0.42, width - 205.0)
@@ -807,7 +813,7 @@ class DonutChart(StableChart):
 
     def render_chart(self, painter: QPainter) -> None:
         theme = self.theme_provider()
-        painter.fillRect(self.rect(), _chart_bg(theme))
+        draw_chart_surface(painter, self.rect(), theme)
         total = sum(value for _label, value, _color in self.data)
         has_comparison = self.comparison_total() > 0
         if total <= 0 and not has_comparison:

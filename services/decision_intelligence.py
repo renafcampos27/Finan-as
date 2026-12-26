@@ -390,7 +390,7 @@ def build_decision_briefing(
                         "O cenário base atravessa zero dentro do horizonte de "
                         "tesouraria."
                     ),
-                    action="Abrir tesouraria",
+                    action="Ver saldo previsto",
                     page="centro",
                     score=1_100 + min(99.0, abs(minimum_balance) / 10.0),
                     confidence="medium",
@@ -415,7 +415,7 @@ def build_decision_briefing(
                     icon="🛟",
                     tone="warning",
                     urgency="Esta semana",
-                    title="Proteger a margem de tesouraria",
+                    title="Proteger o saldo",
                     message=(
                         "O saldo permanece positivo, mas a margem de segurança "
                         "fica reduzida."
@@ -430,7 +430,7 @@ def build_decision_briefing(
                         _metric("Mínimo previsto", minimum_balance),
                         _metric("Horizonte", horizon, "days"),
                     ],
-                    evidence="Cenário base; a área de tesouraria mostra também as faixas.",
+                    evidence="Cenário base; a previsão mostra também as faixas.",
                 )
             )
 
@@ -1039,7 +1039,7 @@ def build_decision_briefing(
                         "disponíveis."
                     ),
                     action="Ver saúde financeira",
-                    page="saude",
+                    page="score",
                     score=100,
                     confidence="medium",
                     scope_label="Síntese · várias janelas identificadas abaixo",
@@ -1092,6 +1092,7 @@ def build_decision_briefing(
             budget_rows,
             reference_day,
             monthly_subscriptions=safe_float(subscription_total),
+            unmarked_bills=safe_float((budget_forecast or {}).get("unmarked_bills")),
         )
         total_limit = sum(max(0.0, safe_float(row.get("budget"))) for row in budget_rows)
         safe_to_spend = {
@@ -1183,7 +1184,7 @@ def build_decision_briefing(
             f"{reserve_lookup_months or 13} consultados). Orçamento: mês atual "
             f"({reference_day.strftime('%m/%Y')}). "
             "Anomalias: últimos 45 dias, comparadas com uma base de 180 dias. "
-            "Tesouraria: previsão de 90 dias; as prioridades usam a janela de "
+            "Saldo: previsão de 90 dias; as prioridades usam a janela de "
             "60 dias. Subscrições detetadas: últimos 90 dias."
         ),
         "method_label": (

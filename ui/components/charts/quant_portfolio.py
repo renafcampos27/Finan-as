@@ -36,7 +36,7 @@ from ui.components.charts.utils import (
     format_compact_eur,
 )
 from ui.core.theme import Theme
-from utils.helpers import eur, safe_float
+from utils.helpers import decimal_commas, eur, safe_float
 
 
 def _short_date(raw: str, *, full: bool = False) -> str:
@@ -734,7 +734,7 @@ class BenchmarkDrawdownChart(StableChart):
                 alpha = p_idx - b_idx
                 tooltip_rows.extend([
                     (bench_name, "•••" if theme.privacy else f"{b_idx:.1f}".replace(".", ","), bench_col),
-                    ("Diferença vs referência", "••• p.p." if theme.privacy else f"{alpha:+.1f} p.p.".replace(".", ","), _chart_positive(theme) if alpha >= 0 else dd_col),
+                    ("Diferença vs referência", "••• p.p." if theme.privacy else decimal_commas(f"{alpha:+.1f} p.p."), _chart_positive(theme) if alpha >= 0 else dd_col),
                 ])
                 observation = row.get("benchmark_observation_date")
                 if historical and observation and not theme.privacy:

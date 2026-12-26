@@ -8,6 +8,7 @@ from PySide6.QtWidgets import QWidget
 
 from ui.components.charts.base import StableChart
 from ui.components.charts.utils import (
+    draw_chart_surface,
     _chart_accent,
     _chart_bg,
     _chart_grid,
@@ -115,7 +116,7 @@ class ScoreTrendChart(StableChart):
 
     def render_chart(self, painter: QPainter) -> None:
         theme = self.theme_provider()
-        painter.fillRect(self.rect(), _chart_bg(theme))
+        draw_chart_surface(painter, self.rect(), theme)
         if not self.rows:
             self.draw_empty(
                 painter, "Sem histórico suficiente para calcular a tendência"
@@ -283,7 +284,7 @@ class ScoreBreakdownChart(StableChart):
 
     def render_chart(self, painter: QPainter) -> None:
         theme = self.theme_provider()
-        painter.fillRect(self.rect(), _chart_bg(theme))
+        draw_chart_surface(painter, self.rect(), theme)
         self._row_rects = []
         if not self.rows:
             self.draw_empty(painter, "Sem componentes para apresentar")
@@ -315,7 +316,7 @@ class ScoreBreakdownChart(StableChart):
                 Qt.AlignLeft | Qt.AlignVCenter,
                 name,
             )
-            bar = QRectF(plot_left, y + row_height / 2 - 7, plot_width, 14)
+            bar = QRectF(plot_left, y + (row_height - 10) / 2 - 7, plot_width, 14)
             painter.setPen(Qt.NoPen)
             painter.setBrush(_chart_grid(theme))
             painter.drawRoundedRect(bar, 7, 7)
@@ -428,7 +429,7 @@ class ResilienceScenarioChart(StableChart):
 
     def render_chart(self, painter: QPainter) -> None:
         theme = self.theme_provider()
-        painter.fillRect(self.rect(), _chart_bg(theme))
+        draw_chart_surface(painter, self.rect(), theme)
         if not self.rows:
             self.draw_empty(painter, "Sem dados suficientes para testar os cenários")
             return
@@ -524,7 +525,7 @@ class ResilienceScenarioChart(StableChart):
         painter.drawText(
             QRectF(plot.left(), 10, plot.width(), 25),
             Qt.AlignLeft | Qt.AlignVCenter,
-            "● Base    ⋯ Otimista    – – Stress    ▧ P10–P90",
+            "● Base    ⋯ Otimista    – – Pior caso    ▧ Faixa provável",
         )
         for index, row in enumerate(self.rows):
             if index == 0 or index == len(self.rows) - 1 or index % 3 == 0:
@@ -567,7 +568,7 @@ class ResilienceScenarioChart(StableChart):
                 f"{row.get('label', '')}\n"
                 f"Base  {eur(row.get('base', 0), theme.privacy)}\n"
                 f"Otimista  {eur(row.get('optimistic', 0), theme.privacy)}\n"
-                f"Stress  {eur(row.get('stressed', 0), theme.privacy)}\n"
+                f"Pior caso  {eur(row.get('stressed', 0), theme.privacy)}\n"
                 f"Intervalo  {eur(row.get('p10', 0), theme.privacy)} – {eur(row.get('p90', 0), theme.privacy)}"
                 + (
                     f"\n{str(row.get('probability_label') or 'Este mês termina acima de 0 €')}  "

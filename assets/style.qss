@@ -475,7 +475,7 @@
             margin: 6px 8px;
         }
         QPushButton#Primary {
-            background: qlineargradient(x1:0,y1:0,x2:1,y2:1, stop:0 @secondary@, stop:1 @primary@);
+            background: @primary_fill@;
             color: #FFFFFF;
             border: 1px solid rgba(255,255,255,0.18);
             border-radius: 15px;
@@ -483,7 +483,7 @@
             font-weight: 700;
         }
         QPushButton#Primary:hover {
-            background: qlineargradient(x1:0,y1:0,x2:1,y2:1, stop:0 @primary@, stop:1 @secondary@);
+            background: @primary_fill_hover@;
             color: #FFFFFF;
             border: 1px solid rgba(255,255,255,0.34);
         }
@@ -870,7 +870,7 @@
         }
         QProgressBar::chunk {
             border-radius: 8px;
-            background: qlineargradient(x1:0,y1:0,x2:1,y2:0, stop:0 @secondary@, stop:1 @primary@);
+            background: @primary@;
         }
         QScrollArea { background: transparent; border: none; }
         QScrollArea#SidebarScroll QWidget { background: transparent; }

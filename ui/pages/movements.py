@@ -33,7 +33,7 @@ try:
         Qt,
         QTimer,
     )
-    from PySide6.QtGui import QCursor
+    from PySide6.QtGui import QCursor, QKeySequence, QShortcut
     from PySide6.QtWidgets import (
         QAbstractItemView,
         QApplication,
@@ -80,6 +80,9 @@ from ui.core.smart_table import SmartTableWidgetItem as QTableWidgetItem
 from ui.dialogs import TransactionDialog
 from ui.models import MovementCategoryDelegate, MovementsTableModel
 from ui.components.cards import EmptyStateWidget
+from ui.components.account_picker import choose_account
+from ui.components.icon_text import show_search_icon
+from ui.components.money_cards import ask_who_owes
 from ui.components.month_tabs import ahead_note
 from ui.components.movement_editor import MovementEditor
 from ui.movement_expansion import MovementExpansion
@@ -125,8 +128,9 @@ class MovementsPage(BasePage):
         filters.v.setSpacing(8)
         self.filters_card = filters
         self.search = QLineEdit()
+        show_search_icon(self.search)
         self.search.setPlaceholderText(
-            "🔍  Pesquisar descrição, categoria, conta, etiqueta…"
+            "Pesquisar descrição, categoria, conta, etiqueta…"
         )
         self.search.setToolTip(
             "Pesquisa imediatamente o texto escrito. Os sinais % e _ são tratados como texto normal."
@@ -195,7 +199,7 @@ class MovementsPage(BasePage):
         self._sync_filter_privacy()
 
         # Row 0: Compact primary filter bar (frees ~400px above the fold)
-        self.advanced_filters_btn = QPushButton("🎛 Avançados ▾")
+        self.advanced_filters_btn = QPushButton("Mais filtros ▾")
         self.advanced_filters_btn.setObjectName("Secondary")
         self.advanced_filters_btn.setCheckable(True)
         self.advanced_filters_btn.setCursor(Qt.PointingHandCursor)
@@ -276,7 +280,7 @@ class MovementsPage(BasePage):
             menu.aboutToShow.connect(_prepare)
 
         self.more_actions_btn = QToolButton(self)
-        self.more_actions_btn.setText("⚙️ Mais ações ▾")
+        self.more_actions_btn.setText("Mais ações ▾")
         self.more_actions_btn.setObjectName("Secondary")
         self.more_actions_btn.setPopupMode(QToolButton.InstantPopup)
         self.more_actions_btn.setCursor(Qt.PointingHandCursor)
@@ -298,14 +302,14 @@ class MovementsPage(BasePage):
                 action.setToolTip(sec_btn.toolTip())
             more_pairs.append((action, sec_btn))
         more_menu.addSeparator()
-        self.rule_manager_btn = QPushButton("⚙️ Regras de categorias…", filters)
+        self.rule_manager_btn = QPushButton("Regras de categorias…", filters)
         self.rule_manager_btn.setVisible(False)
         self.rule_manager_btn.clicked.connect(self.open_rule_manager)
         rule_mgr_action = more_menu.addAction(
             self.rule_manager_btn.text(), self.rule_manager_btn.click
         )
         more_pairs.append((rule_mgr_action, self.rule_manager_btn))
-        self.pt_invoice_btn = QPushButton("🧾 Ler Fatura PT / QR AT…", filters)
+        self.pt_invoice_btn = QPushButton("Ler Fatura PT / QR AT…", filters)
         self.pt_invoice_btn.setVisible(False)
         self.pt_invoice_btn.clicked.connect(self.import_pt_invoice_or_qr)
         pt_inv_action = more_menu.addAction(
@@ -317,7 +321,7 @@ class MovementsPage(BasePage):
         btns.addWidget(self.more_actions_btn)
 
         self.export_views_btn = QToolButton(self)
-        self.export_views_btn.setText("📤 Exportar && Filtros ▾")
+        self.export_views_btn.setText("Exportar ▾")
         self.export_views_btn.setObjectName("Secondary")
         self.export_views_btn.setPopupMode(QToolButton.InstantPopup)
         self.export_views_btn.setCursor(Qt.PointingHandCursor)
@@ -542,7 +546,7 @@ class MovementsPage(BasePage):
             try:
                 self.advanced_filters_btn.setChecked(show)
                 self.advanced_filters_btn.setText(
-                    "🎛 Avançados ▴" if show else "🎛 Avançados ▾"
+                    "Mais filtros ▴" if show else "🎛 Mais filtros ▾"
                 )
             finally:
                 self.advanced_filters_btn.blockSignals(blocked)
@@ -765,6 +769,8 @@ class MovementsPage(BasePage):
             "Detalhada": {0},
         }
         hidden = hidden_by_mode[mode]
+        if mode == "Normal":
+            hidden = hidden | self._columns_without_news()
         if not self.detail_panel.isHidden():
             # The panel shows these; the names in the list need the room.
             hidden = hidden | hidden_by_mode["Compacta"]
@@ -786,6 +792,24 @@ class MovementsPage(BasePage):
             else self.table.verticalHeader().setDefaultSectionSize(row_height)
         )
         self.table.viewport().update()
+
+    def _columns_without_news(self) -> set[int]:
+        """Columns that are empty, or repeat the date, in everything listed."""
+        model = self.movements_model
+        count = model.rowCount()
+        if not count:
+            return set()
+        shown = {
+            column: [
+                str(model.data(model.index(row, column)) or "").strip()
+                for row in range(count)
+            ]
+            for column in (1, 2, 5, 6, 10)
+        }
+        useless = {
+            column for column in (5, 6, 10) if not any(text not in ("", "—") for text in shown[column])
+        }
+        return useless | ({2} if shown[1] == shown[2] else set())
 
     def _rows_signature(self, rows: list[Any]) -> tuple:
         return tuple(
@@ -1014,6 +1038,7 @@ class MovementsPage(BasePage):
         header = table.horizontalHeader()
         header.setSectionResizeMode(QHeaderView.Interactive)
         header.setStretchLastSection(False)
+        header.setDefaultAlignment(Qt.AlignLeft | Qt.AlignVCenter)
         header.setMinimumSectionSize(48)
         for column, width in enumerate(
             [60, 108, 108, 280, 150, 140, 125, 145, 110, 150, 82]
@@ -1039,6 +1064,9 @@ class MovementsPage(BasePage):
         table.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
         table.setContextMenuPolicy(Qt.CustomContextMenu)
         table.customContextMenuRequested.connect(self.open_table_menu)
+        delete_key = QShortcut(QKeySequence(Qt.Key_Delete), table)
+        delete_key.setContext(Qt.WidgetShortcut)
+        delete_key.activated.connect(self.delete_selected)
         table.selectionModel().selectionChanged.connect(
             lambda *_: self.refresh_detail_panel()
         )
@@ -1553,6 +1581,9 @@ class MovementsPage(BasePage):
             except (AttributeError, TypeError, ValueError):
                 days = self._filtered_day_count(rows)
         ahead_in, ahead_out = self._dated_ahead(rows, e)
+        # As in the other pages: what has happened, and beside it what is to come.
+        income, expenses = income - ahead_in, expenses - ahead_out
+        balance = income - expenses
         metrics = [
             (
                 "Entradas",
@@ -1791,8 +1822,7 @@ class MovementsPage(BasePage):
                 total += safe_float(row["amount"]) if row else 0.0
             self.detail_text.setText(
                 f"{len(ids)} movimentos selecionados\n\n"
-                f"Total líquido: {eur(total, self.app.theme.privacy)}\n"
-                f"Usa Ações em lote para alterar categoria, conta, etiquetas, marcar como revisto ou eliminar."
+                f"Total: {eur(total, self.app.theme.privacy)}"
             )
             return
         tx_id = ids[0]
@@ -2343,11 +2373,9 @@ class MovementsPage(BasePage):
             return
 
         try:
-            _removed, preserved_files = (
-                self.app.change_journal_service.delete_transactions(
-                    [tx_id],
-                    label=f"Eliminação · {desc}",
-                )
+            self.app.change_journal_service.delete_transactions(
+                [tx_id],
+                label=f"Eliminação · {desc}",
             )
             self.app.document_service.invalidate_audit_cache()
         except Exception as exc:
@@ -2359,10 +2387,9 @@ class MovementsPage(BasePage):
             )
             return
 
+        self._close_detail_panel()
         self.force_refresh_after_save(None)
-        self.table_status.setText(
-            f"Movimento eliminado · {preserved_files} anexo(s) protegido(s) para desfazer."
-        )
+        self.app.statusBar().showMessage(f"«{desc}» eliminado. Ctrl+Z para anular.", 8000)
         self.app.refresh_undo_actions()
 
     def duplicate_selected(self) -> None:
@@ -2537,7 +2564,7 @@ class MovementsPage(BasePage):
         )
 
     def bulk_update_account(self, ids: list[int]) -> None:
-        account = self._text_dialog("Alterar conta", "Nova conta", "Conta principal")
+        account = choose_account(self, self.repo, "Alterar conta")
         if not account:
             return
         applied, count = self._run_journaled_change(
@@ -2819,7 +2846,8 @@ class MovementsPage(BasePage):
         edit_action = menu.addAction("Editar movimento")
         duplicate_action = menu.addAction("Duplicar movimento")
         attach_action = menu.addAction("Anexar fatura/documento")
-        split_action = menu.addAction("Abrir na divisão inteligente")
+        split_action = menu.addAction("Dividir por categorias")
+        owed_action = menu.addAction("Alguém me deve parte…")
         bulk_action = menu.addAction("Ações em lote")
         delete_action = menu.addAction("Eliminar movimento")
         action = menu.exec(
@@ -2837,10 +2865,33 @@ class MovementsPage(BasePage):
             self.attach_to_selected()
         elif action == split_action:
             self.open_selected_in_splitter()
+        elif action == owed_action:
+            self.share_selected()
         elif action == bulk_action:
             self.open_bulk_menu()
         elif action == delete_action:
             self.delete_selected()
+
+    def share_selected(self) -> None:
+        """Remember that somebody owes a part of the selected expense."""
+        from services.reimbursements import ReimbursementsService
+
+        tx_id = self.selected_id()
+        row = self.repo.transaction_by_id(tx_id) if tx_id else None
+        if row is None or safe_float(row["amount"]) >= 0:
+            QMessageBox.information(self, APP_TITLE, "Seleciona primeiro uma despesa.")
+            return
+        service = ReimbursementsService(self.repo)
+        answer = ask_who_owes(self.app, safe_float(row["amount"]), service.known_people())
+        if answer is None:
+            return
+        name, amount = answer
+        try:
+            service.create(int(tx_id), amount, counterpart=name, label=str(row["description"]))
+        except (ValueError, RuntimeError) as exc:
+            QMessageBox.warning(self, APP_TITLE, str(exc))
+            return
+        self.app.notify_data_changed(f"{name} deve-te {eur(amount, self.app.theme.privacy)}.")
 
     def attach_to_selected(self) -> None:
         tx_id = self.selected_id()

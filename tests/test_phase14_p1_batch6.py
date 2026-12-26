@@ -151,7 +151,7 @@ def test_cash_02_positive_starting_balance_normal_buffer() -> None:
     summary_30 = result["summaries"]["30"]
     assert summary_30["buffer_days"] == 30
     assert summary_30["risk_date"] == ""
-    assert summary_30["status"] == "Tesouraria estável"
+    assert summary_30["status"] == "Saldo estável"
     assert summary_30["tone"] == "positive"
 
 

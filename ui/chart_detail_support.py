@@ -181,6 +181,17 @@ def movement_detail_payload(
     }
 
 
+def card_opens_movements(
+    card: Any, app: Any, *, start: str, end: str, kind: str = "Todos"
+) -> Any:
+    """A total answers "which ones?" when it is clicked."""
+    card.set_clickable(True, "Ver os movimentos")
+    card.clicked.connect(
+        lambda: open_movements_view(app, start=start, end=end, kind=kind)
+    )
+    return card
+
+
 def open_movements_view(
     app: Any,
     *,

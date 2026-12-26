@@ -12,6 +12,7 @@ import json
 from datetime import date, timedelta
 from typing import Any, Optional
 
+from database.net_flows import flow_factor, flow_table
 from database.validation import (
     sql_external_financial_flow,
     sql_finite_number,
@@ -85,7 +86,7 @@ class AnalyticsRepoMixin:
             SELECT
                 COALESCE(SUM(CASE WHEN t.amount > 0 AND {_EXTERNAL_FLOW_SQL} THEN t.amount ELSE 0 END), 0) AS income,
                 COALESCE(SUM(CASE WHEN t.amount < 0 AND {_EXTERNAL_FLOW_SQL} THEN ABS(t.amount) ELSE 0 END), 0) AS expenses
-            FROM transactions t
+            FROM {flow_table(self)} t
 
             LEFT JOIN transaction_meta m ON m.transaction_id=t.id
             WHERE {narrow} {_FINANCIAL_DATE_SQL} >= ? AND {_FINANCIAL_DATE_SQL} <= ?
@@ -120,7 +121,7 @@ class AnalyticsRepoMixin:
                 SUBSTR({_FINANCIAL_DATE_SQL}, 1, 7) AS month_key,
                 SUM(CASE WHEN t.amount > 0 AND {_EXTERNAL_FLOW_SQL} THEN t.amount ELSE 0 END) AS income,
                 SUM(CASE WHEN t.amount < 0 AND {_EXTERNAL_FLOW_SQL} THEN ABS(t.amount) ELSE 0 END) AS expenses
-            FROM transactions t
+            FROM {flow_table(self)} t
             LEFT JOIN transaction_meta m ON m.transaction_id=t.id
             WHERE {_FINANCIAL_DATE_SQL} >= ? AND {_FINANCIAL_DATE_SQL} <= ?
               AND {_VALID_TRANSACTION_AMOUNT_SQL}
@@ -225,7 +226,7 @@ class AnalyticsRepoMixin:
         self, month: str, start: str, end: str, notes: str, include_state: bool
     ) -> tuple[Any, ...]:
         income = self.scalar(
-            f"SELECT SUM(t.amount) FROM transactions t "
+            f"SELECT SUM(t.amount) FROM {flow_table(self)} t "
             f"LEFT JOIN transaction_meta m ON m.transaction_id=t.id "
             f"WHERE {_FINANCIAL_DATE_SQL}>=? "
             f"AND {_FINANCIAL_DATE_SQL}<=? "
@@ -235,7 +236,7 @@ class AnalyticsRepoMixin:
             (start, end),
         )
         expenses = self.scalar(
-            f"SELECT SUM(ABS(t.amount)) FROM transactions t "
+            f"SELECT SUM(ABS(t.amount)) FROM {flow_table(self)} t "
             f"LEFT JOIN transaction_meta m ON m.transaction_id=t.id "
             f"WHERE {_FINANCIAL_DATE_SQL}>=? "
             f"AND {_FINANCIAL_DATE_SQL}<=? "
@@ -849,7 +850,7 @@ class AnalyticsRepoMixin:
                        t.category_id,
                        COALESCE(NULLIF(m.subcategory,''),'Sem subcategoria') AS subcategory,
                        t.account,
-                       t.amount,
+                       t.amount, {flow_factor(self)} AS net_factor,
                        COALESCE(NULLIF(m.merchant,''),'') AS merchant,
                        COALESCE(NULLIF(m.payment_method,''),'Não definido') AS payment_method,
                        CASE WHEN EXISTS (
@@ -857,7 +858,7 @@ class AnalyticsRepoMixin:
                            FROM transaction_splits present
                            WHERE present.transaction_id=t.id
                        ) THEN 1 ELSE 0 END AS has_split
-                FROM transactions t
+                FROM {flow_table(self)} t
                 LEFT JOIN transaction_meta m ON m.transaction_id=t.id
                 WHERE {date_expression}>=?
                   AND {date_expression}<?
@@ -871,7 +872,7 @@ class AnalyticsRepoMixin:
                        split.category_id AS effective_category_id,
                        base.subcategory,
                        base.account,
-                       (CASE WHEN base.amount < 0 THEN -ABS(split.amount) ELSE ABS(split.amount) END) AS amount,
+                       (CASE WHEN base.amount < 0 THEN -ABS(split.amount) ELSE ABS(split.amount) END)*base.net_factor AS amount,
                        base.merchant,
                        base.payment_method,
                        1 AS split_contribution
@@ -961,8 +962,8 @@ class AnalyticsRepoMixin:
             f"""
             SELECT t.id, t.description, {_FINANCIAL_DATE_SQL} AS date,
                    COALESCE(s.category, t.category) AS category,
-                   ABS(COALESCE(s.amount, t.amount)) AS amount
-            FROM transactions t
+                   ABS(COALESCE(s.amount*{flow_factor(self)}, t.amount)) AS amount
+            FROM {flow_table(self)} t
             LEFT JOIN transaction_meta m ON m.transaction_id=t.id
             LEFT JOIN transaction_splits s ON s.transaction_id=t.id
             WHERE {narrow} {_FINANCIAL_DATE_SQL} >= ? AND {_FINANCIAL_DATE_SQL} < ?
@@ -985,7 +986,7 @@ class AnalyticsRepoMixin:
             WITH base AS (
                 SELECT t.id, t.category, ABS(t.amount) AS amount,
                        CASE WHEN EXISTS (SELECT 1 FROM transaction_splits s WHERE s.transaction_id=t.id) THEN 1 ELSE 0 END AS has_split
-                FROM transactions t
+                FROM {flow_table(self)} t
                 LEFT JOIN transaction_meta m ON m.transaction_id=t.id
                 WHERE {narrow} {date_expr} >= ?
                   AND {date_expr} < ?  -- TIME-01: end is EXCLUSIVE (start, end+1d); inclusive callers converted at the repo boundary
@@ -993,10 +994,10 @@ class AnalyticsRepoMixin:
                   AND {_VALID_TRANSACTION_AMOUNT_SQL}
                   AND {sql_iso_date(date_expr)}
             ), split_rows AS (
-                SELECT s.category, SUM(ABS(s.amount)) AS total,
+                SELECT s.category, SUM(ABS(s.amount)*{flow_factor(self)}) AS total,
                        COUNT(DISTINCT s.transaction_id) AS movements
                 FROM transaction_splits s
-                JOIN transactions t ON t.id=s.transaction_id
+                JOIN {flow_table(self)} t ON t.id=s.transaction_id
                 LEFT JOIN transaction_meta m ON m.transaction_id=t.id
                 WHERE {date_expr} >= ?
                   AND {date_expr} < ?  -- TIME-01: same exclusive-end contract

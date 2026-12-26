@@ -23,9 +23,7 @@ from motores_matematicos_simulacao.crisis_backtester_and_architecture_engine imp
 )
 from services.documents import resolve_managed_attachment_path
 from ui.components.charts.donut import DonutChart
-from ui.core.smart_table import SORT_VALUE_ROLE
 from ui.core.theme import Theme
-from ui.pages.history import HistoryPage
 
 
 @pytest.fixture(scope="session")
@@ -62,53 +60,6 @@ def mock_app(repo):
     app.change_journal_service = MagicMock()
     app.document_service = MagicMock()
     return app
-
-
-# ============================================================================
-# BUG-HIST-01: History table sorting in privacy mode
-# ============================================================================
-
-
-def test_hist_01_privacy_mode_sorting_preserves_numeric_order(qapp, mock_app):
-    """Ensure HistoryPage table sets sort values explicitly so sorting works in privacy mode."""
-    mock_app.theme.privacy = True
-    page = HistoryPage(mock_app)
-
-    # Mock analytics_service category_totals
-    page.analytics_service = MagicMock()
-    page.analytics_service.category_totals.return_value = [
-        ("Alimentação", 450.0, "#EF4444"),
-        ("Transportes", 120.0, "#3B82F6"),
-        ("Habitação", 850.0, "#10B981"),
-    ]
-    page.repo.category_budgets = MagicMock(return_value={
-        "Alimentação": 500.0,
-        "Transportes": 150.0,
-        "Habitação": 800.0,
-    })
-
-    page.refresh()
-
-    assert page.table.rowCount() == 3
-
-    # Check that visible text is masked by privacy mode
-    item_food = page.table.item(0, 1)
-    item_trans = page.table.item(1, 1)
-    item_house = page.table.item(2, 1)
-
-    assert "•" in item_food.text()
-    assert "•" in item_trans.text()
-    assert "•" in item_house.text()
-
-    # Check that sort values preserve the real numeric values
-    assert item_food.data(SORT_VALUE_ROLE) == 450.0
-    assert item_trans.data(SORT_VALUE_ROLE) == 120.0
-    assert item_house.data(SORT_VALUE_ROLE) == 850.0
-
-    # Verify that comparing item_trans (120) with item_food (450) evaluates < True
-    assert item_trans < item_food
-    assert item_food < item_house
-    assert not (item_house < item_trans)
 
 
 # ============================================================================

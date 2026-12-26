@@ -212,7 +212,7 @@ def test_single_account_transfer_does_not_suggest_the_same_account(qapp, tmp_pat
     try:
         assert dialog.source.currentText() == "Conta principal"
         assert dialog.dest.currentText() == ""
-        assert dialog.dest.lineEdit().placeholderText()
+        assert dialog.dest.placeholderText()
     finally:
         dialog.deleteLater()
         repo.close()

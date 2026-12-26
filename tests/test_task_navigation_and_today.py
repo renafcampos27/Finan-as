@@ -208,7 +208,7 @@ def test_the_bell_opens_the_alerts(window) -> None:
     assert not page.alerts.isHidden() and page.cashflow_card.isHidden()
 
 
-def test_a_sentence_opens_the_form_filled_in(window, monkeypatch) -> None:
+def test_a_sentence_is_saved_or_opens_the_form_filled_in(window, monkeypatch) -> None:
     yesterday = date.today() - timedelta(days=1)
     window.repo.add_transaction(
         yesterday.isoformat(), "Almoço", -9, "Restaurantes", "Conta principal"
@@ -233,13 +233,23 @@ def test_a_sentence_opens_the_form_filled_in(window, monkeypatch) -> None:
     assert "Registar" in palette.results.item(0).text()
     palette.accept()
     assert palette.execute_selected()
-    assert seen == [
+    # Nothing was missing, so there is no form to confirm.
+    assert seen == []
+    saved = window.repo.q("SELECT * FROM transactions ORDER BY id DESC LIMIT 1")[0]
+    assert (saved["description"], saved["amount"], saved["category"], saved["date"]) == (
+        "Almoço", -12.5, "Restaurantes", yesterday.isoformat(),
+    )
+
+    unknown = CommandPaletteDialog(window)
+    unknown.search.setText("bilhete raro 12,50 ontem")
+    unknown.accept()
+    assert unknown.execute_selected()
+    assert [entry[:4] for entry in seen] == [
         (
-            "Almoço",
+            "Bilhete raro",
             12.5,
             "Despesa",
             QDate(yesterday.year, yesterday.month, yesterday.day),
-            "Restaurantes",
         )
     ]
 

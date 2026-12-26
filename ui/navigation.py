@@ -87,8 +87,7 @@ ANALYSIS_WORKSPACE = WorkspaceSpec(
         NavigationItem("analises", "📊  Visão geral", "Geral"),
         NavigationItem("panorama", "🧭  Mês", "Mês"),
         NavigationItem("dinamica", "🧩  Análise dinâmica", "Dinâmica"),
-        NavigationItem("revisao", "✅  Revisão do mês", "Revisão", inside="panorama"),
-        NavigationItem("historico", "📝  Notas e fecho do mês", "Notas", inside="panorama"),
+        NavigationItem("historico", "✅  Fechar o mês", "Fechar", inside="panorama"),
         NavigationItem("relatorios_pdf", "📄  Relatórios", "PDF"),
     ),
 )
@@ -96,11 +95,10 @@ ANALYSIS_WORKSPACE = WorkspaceSpec(
 HEALTH_WORKSPACE = WorkspaceSpec(
     key="financial_health",
     title="💚 Saúde financeira",
-    primary_key="saude",
+    primary_key="score",
     items=(
-        NavigationItem("saude", "💚  Visão geral", "Visão"),
         NavigationItem("score", "🩺  Nota financeira", "Nota"),
-        NavigationItem("risco", "🛡️  Risco e resiliência", "Risco"),
+        NavigationItem("risco", "🛡️  E se correr mal?", "Risco"),
     ),
 )
 
@@ -122,13 +120,13 @@ SETTINGS_WORKSPACE = WorkspaceSpec(
     items=(
         NavigationItem("definicoes", "⚙  Definições", "Definições"),
         NavigationItem(
-            "gestao_dados", "🧬  Manutenção dos dados", "Dados", inside="definicoes"
+            "gestao_dados", "🗂️  Dados", "Dados", inside="definicoes"
         ),
     ),
 )
 
 #: Pages that were joined to another: old shortcuts and favourites still work.
-ROUTE_ALIASES = {"assistente": "ia"}
+ROUTE_ALIASES = {"assistente": "ia", "revisao": "historico", "saude": "score"}
 
 WORKSPACES = (
     MOVEMENTS_WORKSPACE,
@@ -164,7 +162,7 @@ NAVIGATION_GROUPS = (
         "Perceber",
         (
             NavigationItem("analises", "📊  Análises", "Análises"),
-            NavigationItem("saude", "💚  Saúde financeira", "Saúde"),
+            NavigationItem("score", "💚  Saúde financeira", "Saúde"),
             NavigationItem("simulacoes", "🧪  Simulações", "Simulações"),
             NavigationItem("ia", "💡  Assistente", "Assistente"),
         ),

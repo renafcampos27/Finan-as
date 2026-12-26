@@ -3,7 +3,7 @@ from datetime import date
 from pathlib import Path
 from typing import Any, Callable, Optional, Sequence
 
-from PySide6.QtCore import QPoint, QPointF, QRect, QRectF, Qt
+from PySide6.QtCore import QEvent, QPoint, QPointF, QRect, QRectF, Qt
 from PySide6.QtGui import (
     QBrush,
     QColor,
@@ -67,6 +67,24 @@ def _widget_theme(
     return theme_for_widget(widget)
 
 
+class _ChartActionButton(QToolButton):
+    """The chart's menu: it shows up on the way to it, never over the figures."""
+
+    def __init__(self, chart: QWidget) -> None:
+        super().__init__(chart)
+        chart.installEventFilter(self)
+
+    def eventFilter(self, watched, event) -> bool:  # type: ignore[override]
+        if event.type() in (QEvent.Enter, QEvent.Leave):
+            self.update()
+        return super().eventFilter(watched, event)
+
+    def paintEvent(self, event) -> None:  # type: ignore[override]
+        chart = self.parentWidget()
+        if self.hasFocus() or self.underMouse() or (chart is not None and chart.underMouse()):
+            super().paintEvent(event)
+
+
 def enable_export(widget, theme_provider: Optional[Callable[[], Theme]] = None):
     """Attach the standard export/reset menu and its visible action button."""
     if bool(widget.property("chartExportEnabled")):
@@ -126,7 +144,7 @@ def enable_export(widget, theme_provider: Optional[Callable[[], Theme]] = None):
                     )
 
     widget.customContextMenuRequested.connect(on_context)
-    button = QToolButton(widget)
+    button = _ChartActionButton(widget)
     button.setObjectName("ChartActionButton")
     button.setText("⋯")
     button.setFixedSize(30, 28)

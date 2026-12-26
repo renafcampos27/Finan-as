@@ -195,6 +195,14 @@ class AiRepoMixin:
                     return str(rule["category"]).strip()
         return ""
 
+    def likely_category(self, description: str, *, income: bool) -> str:
+        """The category of the rules, or of the last movement with this name."""
+        if not str(description or "").strip():
+            return ""
+        return self.suggested_category_for_description(
+            description
+        ) or self.last_category_for_description(description, income=income)
+
     def suggest_split(
         self, description: str, amount: float = 0
     ) -> list[tuple[str, float]]:

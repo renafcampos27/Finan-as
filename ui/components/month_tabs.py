@@ -9,8 +9,8 @@ from utils.helpers import eur
 
 
 def ahead_note(amount: float, privacy: bool) -> str:
-    """Say how much of a total is dated after today, when any is."""
-    return "" if amount < 0.005 else f"{eur(amount, privacy)} ainda por acontecer"
+    """What is dated after today, which the total beside it leaves out."""
+    return "" if amount < 0.005 else f"mais {eur(amount, privacy)} por acontecer"
 
 
 class MonthTabs(LinkedTabs):

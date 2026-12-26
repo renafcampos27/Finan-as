@@ -161,12 +161,12 @@ def test_navigation_registry_has_unique_page_keys() -> None:
 
     # One entry per task: 11 destinations in 3 groups
     assert len(keys) == len(set(keys)) == 11
-    # All 30 routes remain reachable and indexed in all_navigation_items()
-    assert len(all_keys) == len(set(all_keys)) == 30
+    # All 28 routes remain reachable and indexed in all_navigation_items()
+    assert len(all_keys) == len(set(all_keys)) == 28
     assert len(legacy_groups) == len(NAVIGATION_GROUPS) == 3
     assert legacy_groups[0][0] == "Dia a dia"
     assert len(WORKSPACES) == 8
-    assert navigation_key_for_page("risco") == "saude"
+    assert navigation_key_for_page("risco") == "score"
     assert navigation_key_for_page("juros") == "simulacoes"
     assert navigation_key_for_page("centro") == "pagamentos"
     assert navigation_key_for_page("importacao") == "movimentos"

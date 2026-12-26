@@ -411,6 +411,26 @@ class CashflowForecastService:
             for row in rows
         ]
 
+    def marked_bills(self, reference: date, start: date, end: date) -> dict[str, float]:
+        """Subscriptions and planned payments still due in a period, by category."""
+        if reference >= end:
+            return {}
+        events = [
+            *self._subscription_forecast_events(reference, end),
+            *self._scheduled_forecast_events(reference, end),
+            *(
+                event
+                for event in self._recorded_future_events(reference, end)
+                if event["subscription_id"] or event["scheduled_id"]
+            ),
+        ]
+        totals: dict[str, float] = {}
+        for event in events:
+            if event["amount"] < 0 and event["date"] >= iso(start):
+                name = str(event["category"])
+                totals[name] = totals.get(name, 0.0) - event["amount"]
+        return totals
+
     def _explicit_spend_identifiers(
         self,
     ) -> tuple[list[dict[str, Any]], set[int]]:
@@ -884,7 +904,7 @@ class CashflowForecastService:
                 status = "Saldo negativo previsto"
                 tone = "negative"
             elif starting_balance <= 0 and expected_income <= 0:
-                status = "Sem margem de tesouraria"
+                status = "Sem margem no saldo"
                 tone = "negative"
             elif starting_balance > 0 and (
                 minimum_balance / starting_balance < 0.2
@@ -895,7 +915,7 @@ class CashflowForecastService:
                 status = "Margem de segurança reduzida"
                 tone = "warning"
             else:
-                status = "Tesouraria estável"
+                status = "Saldo estável"
                 tone = "positive"
             return {
                 "days": used_days,

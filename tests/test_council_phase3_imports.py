@@ -320,7 +320,7 @@ def import_page(service, monkeypatch):
         payments_service=None,
         import_service=service,
         theme=SimpleNamespace(privacy=False),
-        notify_data_changed=lambda: None,
+        notify_data_changed=lambda *_: None,
     )
     page = SmartImportPage(host)
 

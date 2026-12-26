@@ -8,6 +8,7 @@ from PySide6.QtWidgets import QWidget
 
 from ui.components.charts.base import StableChart
 from ui.components.charts.utils import (
+    draw_chart_surface,
     _chart_bg,
     _chart_grid,
     _chart_muted,
@@ -344,7 +345,7 @@ class HabitImpactChart(StableChart):
 
     def render_chart(self, painter: QPainter) -> None:
         theme = self.theme_provider()
-        painter.fillRect(self.rect(), _chart_bg(theme))
+        draw_chart_surface(painter, self.rect(), theme)
         rows = self._display_series()
         if not rows or max(safe_float(row.get("cost_high")) for row in rows) <= 0:
             self._point_rects.clear()

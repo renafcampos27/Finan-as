@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import date
+from datetime import date, timedelta
 from typing import TYPE_CHECKING, Any
 
 from PySide6.QtCore import QDate, QPoint, Qt
@@ -36,7 +36,7 @@ from ui.core.widgets import EuroSpinBox, LiquidSheetDialog, prepare_date_edit
 from utils.app_logging import log_exception
 from utils.category_style import ICONS, PALETTE, category_color, category_icon
 from utils.account_kinds import DEFAULT_KIND, KINDS
-from utils.helpers import APP_TITLE, BLUE, GREEN, RED, eur, safe_float, table_date
+from utils.helpers import APP_TITLE, BLUE, GREEN, RED, eur, parse_date, safe_float, table_date
 
 if TYPE_CHECKING:
     from main import LiquidFinanceApp
@@ -276,6 +276,29 @@ def new_category(parent: QWidget, repo: Any, kind: str = "expense") -> str:
     return ""
 
 
+def new_account(parent: QWidget, repo: Any) -> str:
+    """Ask for an account and create it; return its name, or an empty text."""
+    dialog = AccountDialog(parent)
+    while dialog.exec() == QDialog.Accepted:
+        try:
+            name = repo.create_account(dialog.name.text())
+            repo.set_account_kind(name, dialog.kind_key())
+            repo.set_financial_account_reference(
+                name, dialog.balance_value(), dialog.day_text(), balance_known=True
+            )
+        except ValueError as exc:
+            QMessageBox.warning(parent, APP_TITLE, str(exc))
+            continue
+        except Exception as exc:
+            log_exception("Failed to create an account", exc)
+            QMessageBox.critical(
+                parent, APP_TITLE, "Não foi possível guardar. Nada foi alterado."
+            )
+            continue
+        return name
+    return ""
+
+
 class MoveToDialog(LiquidSheetDialog):
     """Never lose what an account or category holds."""
 
@@ -429,9 +452,12 @@ class AccountsPage(_CatalogPage):
         )
         note.setObjectName("TodayDetail")
         if known:
+            told = parse_date(row["reference_date"])
+            if str(row["balance_source"] or "") == "manual_today":
+                told += timedelta(days=1)
             note.setToolTip(
-                f"Saldo que indicaste no fim de {table_date(row['reference_date'])}, "
-                "mais os movimentos dos dias seguintes."
+                f"Saldo que indicaste em {table_date(told.isoformat())}, "
+                "mais os movimentos seguintes."
             )
         card.v.addWidget(note)
         if not known:
@@ -445,6 +471,12 @@ class AccountsPage(_CatalogPage):
     def _others(self, name: str) -> list[str]:
         return [r["name"] for r in self.repo.financial_accounts() if r["name"] != name]
 
+    def _remember(self, what: str, name: str, before: dict[str, Any] | None) -> None:
+        stable_id, _name = self.repo.account_identity(name)
+        self.app.change_journal_service.record_settings_change(
+            "financial_accounts", {"stable_id": stable_id}, before, label=f"{what} · {name}"
+        )
+
     def add_account(self) -> bool:
         dialog = AccountDialog(self.app)
 
@@ -454,6 +486,7 @@ class AccountsPage(_CatalogPage):
             self.repo.set_financial_account_reference(
                 name, dialog.balance_value(), dialog.day_text(), balance_known=True
             )
+            self._remember("Nova conta", name, None)
 
         while dialog.exec() == QDialog.Accepted:
             if self._try(create, "Conta criada."):
@@ -481,7 +514,14 @@ class AccountsPage(_CatalogPage):
             after = (dialog.balance_value(), dialog.day_text())
             # A new name alone does not say anything about the balance.
             if confirm or after != before:
+                told = {
+                    key: row[key]
+                    for key in (
+                        "reference_balance", "reference_date", "balance_known", "balance_source",
+                    )
+                }
                 self.repo.set_financial_account_reference(name, *after, balance_known=True)
+                self._remember("Saldo", name, told)
 
         while dialog.exec() == QDialog.Accepted:
             if self._try(save, "Conta guardada."):

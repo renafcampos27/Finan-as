@@ -5,7 +5,7 @@
 - BUG-CASH-01 (P1): variable daily expense denominator must use the analysis
   window (reference - coverage start), not the span between transactions.
 - BUG-CASH-02 (P1): zero balance without inflows must not be labelled
-  "Tesouraria estável"; the pessimistic scenario must gate the verdict.
+  "Saldo estável"; the pessimistic scenario must gate the verdict.
 - BUG-CASH-03 (P1): the static €25 spike floor must not neutralise anomaly
   detection for small zero-variance expenses; a +100% deviation on a 5 €
   recurring expense is an anomaly.
@@ -124,7 +124,7 @@ class TestBugCash01VariableDailyDenominator:
 
 
 # ---------------------------------------------------------------------------
-# BUG-CASH-02: zero balance is not "Tesouraria estável"
+# BUG-CASH-02: zero balance is not "Saldo estável"
 # ---------------------------------------------------------------------------
 
 
@@ -169,7 +169,7 @@ class TestBugCash02ZeroBalanceClassification:
         summary = result["summaries"]["30"]
         # Base path goes negative on day 1 (0 - 10 < 0), so the immediate
         # risk classification dominates; the key contract is: NOT stable.
-        assert summary["status"] != "Tesouraria estável"
+        assert summary["status"] != "Saldo estável"
         assert summary["status"] == "Saldo negativo previsto"
         assert summary["tone"] == "negative"
 
@@ -204,7 +204,7 @@ class TestBugCash02ZeroBalanceClassification:
         # actually both go negative; base negative => risk_point fires anyway.
         # Use a case where base stays positive: burn 2.0 => base 40, pess -22.
         assert summary["tone"] in {"negative", "warning"}
-        assert summary["status"] != "Tesouraria estável"
+        assert summary["status"] != "Saldo estável"
 
     def test_small_burn_with_pessimistic_breach_is_warning(self) -> None:
         today = date(2026, 9, 4)
@@ -236,7 +236,7 @@ class TestBugCash02ZeroBalanceClassification:
         # => min/starting 0.28 > 0.2. So stable would only be correct if the
         # pessimistic gate were absent; with the gate, 0.28 >= 0.2 and pess
         # ending 28 > 0 => genuinely stable.
-        assert summary["status"] == "Tesouraria estável"
+        assert summary["status"] == "Saldo estável"
         assert summary["tone"] == "positive"
 
     def test_zero_balance_with_inflow_is_not_stable_positive(self) -> None:

@@ -8,8 +8,8 @@ from PySide6.QtWidgets import QWidget
 
 from ui.components.charts.base import StableChart
 from ui.components.charts.utils import (
+    draw_chart_surface,
     _chart_accent,
-    _chart_bg,
     _chart_grid,
     _chart_muted,
     _chart_negative,
@@ -70,7 +70,7 @@ class MonteCarloChart(StableChart):
         if self.rows:
             last = self.rows[-1]
             self.setAccessibleDescription(
-                f"Mediana final {eur(last['p50'], theme.privacy)}, intervalo P10 a P90 "
+                f"Mediana final {eur(last['p50'], theme.privacy)}, faixa provável "
                 f"entre {eur(last['p10'], theme.privacy)} e {eur(last['p90'], theme.privacy)}; "
                 f"probabilidade do objetivo {percent(last['probability_target'])}."
             )
@@ -276,7 +276,7 @@ class MonteCarloChart(StableChart):
         painter.drawText(
             QRectF(plot.left(), 8.0, 320.0, 22.0),
             Qt.AlignLeft | Qt.AlignVCenter,
-            "Euros de hoje · P10–P90 · P25–P75 · Mediana P50",
+            "Euros de hoje · faixa provável · valor central",
         )
 
         painter.setFont(chart_font(10))
@@ -296,7 +296,7 @@ class MonteCarloChart(StableChart):
             anchor = pts_p50[idx]
             draw_crosshair_and_halo(painter, anchor, plot, acc_col, theme=theme)
             tooltip_rows: list[tuple[str, str, QColor | None]] = [
-                ("P90 (Otimista)", eur(row["p90"], theme.privacy), sec_col),
+                ("Se correr bem", eur(row["p90"], theme.privacy), sec_col),
             ]
             if "p75" in row:
                 tooltip_rows.append(
@@ -312,7 +312,7 @@ class MonteCarloChart(StableChart):
             tooltip_rows.extend(
                 [
                     (
-                        "P10 (Conservador)",
+                        "Se correr mal",
                         eur(row["p10"], theme.privacy),
                         _chart_muted(theme),
                     ),
@@ -364,7 +364,7 @@ class NetWorthChart(StableChart):
 
     def render_chart(self, painter: QPainter) -> None:
         theme = self.theme_provider()
-        painter.fillRect(self.rect(), _chart_bg(theme))
+        draw_chart_surface(painter, self.rect(), theme)
         assets = safe_float(self.data.get("total_assets"))
         liabilities = safe_float(self.data.get("total_liabilities"))
         if assets <= 0 and liabilities <= 0:
@@ -480,7 +480,7 @@ class PeriodComparisonChart(StableChart):
 
     def render_chart(self, painter: QPainter) -> None:
         theme = self.theme_provider()
-        painter.fillRect(self.rect(), _chart_bg(theme))
+        draw_chart_surface(painter, self.rect(), theme)
         self._row_rects = []
         if not self.rows:
             self.draw_empty(painter, "Sem despesas nos períodos selecionados")

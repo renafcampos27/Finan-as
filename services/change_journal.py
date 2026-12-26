@@ -143,6 +143,7 @@ class ChangeJournalService:
         "subscriptions": frozenset({"last_used_date", "next_renewal_date"}),
         "scheduled_payments": frozenset({"months_paid", "active"}),
         "goals": frozenset({"saved_amount"}),
+        "liabilities": frozenset({"balance"}),
     }
     _STATE_TABLES = frozenset(_STATE_COLUMNS)
     # table: (repository delete, rows deleted with it, rows that lose the link)
@@ -179,8 +180,17 @@ class ChangeJournalService:
             "restore_deleted_holding",
             "restore_deleted_planning",
             "restore_investment_disposal",
+            "restore_settings",
         }
     )
+    # Limits and accounts: how to find the row and what may be put back in it.
+    _SETTING_ROWS = {
+        "monthly_category_budgets": (("month", "category"), ("budget",)),
+        "financial_accounts": (
+            ("stable_id",),
+            ("reference_balance", "reference_date", "balance_known", "balance_source"),
+        ),
+    }
     _RULE_COLUMNS = ("category", "category_id", "split_json")
     _MAX_UNDO_ROWS = 100_000
     _MAX_UNDO_FILES = 10_000
@@ -800,6 +810,7 @@ class ChangeJournalService:
             "restore_deleted_planning": {
                 "undo_kind", "table", "row", "children", "links",
             },
+            "restore_settings": {"undo_kind", "table", "key", "before"},
             "restore_investment_disposal": {
                 "undo_kind", "holding", "after_holding", "event_key", "event_value", "snapshot",
             },
@@ -853,6 +864,19 @@ class ChangeJournalService:
                     "event_value": payload["event_value"],
                     "snapshot": self._validated_snapshot(payload.get("snapshot")),
                 })
+        elif kind == "restore_settings":
+            table = str(payload.get("table") or "")
+            keys, columns = self._SETTING_ROWS.get(table, ((), ()))
+            key, before = payload.get("key"), payload.get("before")
+            if (
+                not keys
+                or not isinstance(key, dict)
+                or tuple(sorted(key)) != tuple(sorted(keys))
+                or not (before is None or isinstance(before, dict))
+                or any(name not in columns for name in before or {})
+            ):
+                raise RuntimeError("O registo de alterações está danificado.")
+            validated.update({"table": table, "key": key, "before": before})
         elif kind == "restore_deleted_planning":
             validated.update(self._validated_planning_payload(payload))
         else:
@@ -947,6 +971,12 @@ class ChangeJournalService:
                 except Exception as exc:
                     if "no such table" not in str(exc).casefold():
                         raise
+            if delete_linked_occurrences:
+                connection.execute(
+                    "DELETE FROM reimbursement_receipts "
+                    f"WHERE receipt_transaction_id IN ({placeholders})",
+                    params,
+                )
             for table in (
                 "transaction_attachments",
                 "transaction_splits",
@@ -1308,6 +1338,52 @@ class ChangeJournalService:
             connection.rollback()
             raise
         self.prune()
+
+    def _setting_row(self, table: str, key: dict[str, Any]) -> dict[str, Any] | None:
+        _keys, columns = self._SETTING_ROWS[table]
+        where = " AND ".join(f"{name}=?" for name in key)
+        row = self.repo.db.conn.execute(
+            f"SELECT {','.join(columns)} FROM {table} WHERE {where}", tuple(key.values())
+        ).fetchone()
+        return dict(row) if row is not None else None
+
+    def run_with_settings(
+        self, table: str, key: dict[str, Any], mutation: Callable[[], Any], *, label: str
+    ) -> Any:
+        """Change a limit or an account and keep what it was before."""
+        before = self._setting_row(table, key)
+        result = mutation()
+        self.record_settings_change(table, key, before, label=label)
+        return result
+
+    def record_settings_change(
+        self, table: str, key: dict[str, Any], before: dict[str, Any] | None, *, label: str
+    ) -> None:
+        payload = {"undo_kind": "restore_settings", "table": table, "key": key, "before": before}
+        self._validated_payload(payload, 0)
+        self._insert_journal("settings", label, payload)
+        self.repo.db.conn.commit()
+        self.prune()
+
+    def _restore_settings(self, payload: dict[str, Any]) -> None:
+        connection = self.repo.db.conn
+        table, key, before = payload["table"], payload["key"], payload["before"]
+        where = " AND ".join(f"{name}=?" for name in key)
+        if before is not None:
+            changes = ",".join(f"{name}=?" for name in before)
+            connection.execute(
+                f"UPDATE {table} SET {changes} WHERE {where}",
+                (*before.values(), *key.values()),
+            )
+        elif table == "financial_accounts":
+            used = connection.execute(
+                "SELECT 1 FROM transactions WHERE account_id=? LIMIT 1", (key["stable_id"],)
+            ).fetchone()
+            if used is not None:
+                raise RuntimeError("A conta já tem movimentos. Apaga-a em Contas e categorias.")
+            connection.execute(f"UPDATE {table} SET is_active=0 WHERE {where}", tuple(key.values()))
+        else:
+            connection.execute(f"DELETE FROM {table} WHERE {where}", tuple(key.values()))
 
     def _validated_planning_payload(self, payload: dict[str, Any]) -> dict[str, Any]:
         damaged = "O registo de alterações do planeamento está danificado."
@@ -1801,6 +1877,8 @@ class ChangeJournalService:
                     self._restore_deleted_planning(payload)
                 elif kind == "restore_investment_disposal":
                     self._restore_investment_disposal(payload)
+                elif kind == "restore_settings":
+                    self._restore_settings(payload)
                 else:
                     raise RuntimeError("Este tipo de alteração não pode ser desfeito.")
                 raw_json = json.dumps(payload, ensure_ascii=False, separators=(",", ":"))

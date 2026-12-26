@@ -383,7 +383,7 @@ class TestBugSim01GkWiringAndNegativeReturns:
         page.fire_expenses_spin.setValue(20_000.0)
         page._update_fire_calculations()
         text = page.fire_gk_label.text()
-        assert "Simulação Guyton-Klinger" in text
+        assert "ajustar ano a ano" in text
         assert ("✅ Sobreviveu 30 anos" in text) or ("Esgotou" in text)
 
 

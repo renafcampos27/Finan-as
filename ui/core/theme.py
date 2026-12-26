@@ -92,6 +92,16 @@ _LIGHT_INK = {
 }
 
 
+# White text is read on these; on the bright accents it is not.
+_FILLS = {
+    "#0A84FF": ("#0B69CF", "#0A5DB8"),
+    "#30D158": ("#177A3E", "#136734"),
+    "#BF5AF2": ("#8A35C7", "#782CB0"),
+    "#FF375F": ("#C71F4A", "#AF193F"),
+    "#FF9F0A": ("#A85300", "#934800"),
+}
+
+
 def readable_ink(color: str, dark: bool) -> str:
     """Return a version of an accent that can be read as text."""
     value = str(color or "")
@@ -306,6 +316,8 @@ class Theme:
                 "hover": self.nav_active,
                 "scroll_thumb": self.scroll_handle,
                 "primary": self.primary_color,
+                "primary_fill": _FILLS[self.primary_color][0],
+                "primary_fill_hover": _FILLS[self.primary_color][1],
                 "secondary": self.secondary_color,
                 "primary_rgb": self.primary_rgb,
                 "secondary_rgb": self.secondary_rgb,

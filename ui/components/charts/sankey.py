@@ -15,6 +15,7 @@ from PySide6.QtWidgets import QSizePolicy
 
 from ui.components.charts.base import StableChart
 from ui.components.charts.utils import (
+    draw_chart_surface,
     _chart_muted,
     _chart_text,
     category_color,
@@ -160,7 +161,6 @@ class SankeyChart(StableChart):
             return
 
         theme = self.theme_provider()
-        from ui.components.charts.utils import draw_chart_surface
 
         draw_chart_surface(painter, self.rect(), theme=theme, radius=12.0)
         sorted_items = self.items

@@ -52,6 +52,7 @@ try:
         QSlider,
         QSpinBox,
         QTableView,
+        QTableWidget,
         QVBoxLayout,
         QWidget,
     )
@@ -162,7 +163,7 @@ class BasePage(QWidget):
         self._data_updated_at: datetime | None = None
         self.header.addLayout(names, 1)
         self.header.addWidget(self.data_updated_label, 0, Qt.AlignVCenter)
-        self.view_btn = QPushButton("⚙️ Vista ▾")
+        self.view_btn = QPushButton("Vista ▾")
         self.view_btn.setObjectName("Secondary")
         self.view_btn.setAccessibleName("Opções de vista da página")
         self.view_btn.setToolTip("Espaçamento, filtros e cartões desta página")
@@ -431,6 +432,7 @@ class BasePage(QWidget):
             "monte carlo",
             "rutura",
             "tesouraria",
+            "saldo previsto",
             "runway",
             "independência financeira",
             "futuro",
@@ -1440,7 +1442,77 @@ class BasePage(QWidget):
             except RuntimeError:
                 continue
         self._apply_sections()
+        self._align_table_headers()
+        self._offer_first_step()
         self.updateGeometry()
+
+    #: Pages that have nothing to say before the first movement.
+    NEEDS_MOVEMENTS = False
+
+    def _body_widgets(self, layout: QLayout) -> list[QWidget]:
+        found: list[QWidget] = []
+        for index in range(layout.count()):
+            item = layout.itemAt(index)
+            if item.widget() is not None:
+                found.append(item.widget())
+            elif item.layout() is not None:
+                found.extend(self._body_widgets(item.layout()))
+        return found
+
+    def _offer_first_step(self) -> None:
+        """Instead of zeros and empty charts, the way to get the first numbers."""
+        if not self.NEEDS_MOVEMENTS:
+            return
+        count = getattr(self.repo, "movement_count", None)
+        total = count() if callable(count) else None
+        first_step = getattr(self, "_first_step", None)
+        if total != 0:
+            if first_step is not None and not first_step.isHidden():
+                first_step.hide()
+                for widget in self._hidden_for_first_step:
+                    if _is_qt_object_valid(widget):
+                        widget.show()
+                self._hidden_for_first_step = []
+                self.apply_card_preferences()
+            return
+        if first_step is None:
+            from ui.components.cards import EmptyStateWidget
+
+            first_step = self._first_step = EmptyStateWidget(
+                "📥",
+                "Ainda não há movimentos",
+                "Importa o extrato do teu banco ou regista o primeiro.",
+                "Importar extrato",
+                lambda: self.app.goto("importacao"),
+                self,
+            )
+            self._hidden_for_first_step: list[QWidget] = []
+            bars = [
+                index
+                for index in range(self.body.count())
+                if isinstance(self.body.itemAt(index).widget(), SectionBar)
+            ]
+            self.body.insertWidget(bars[-1] + 1 if bars else 1, first_step)
+        for widget in self._body_widgets(self.body):
+            if widget is first_step or isinstance(widget, SectionBar) or widget.isHidden():
+                continue
+            widget.hide()
+            self._hidden_for_first_step.append(widget)
+        first_step.show()
+
+    def _align_table_headers(self) -> None:
+        """A heading sits over its column: numbers right, everything else left."""
+        for table in self.findChildren(QTableWidget):
+            if not _is_qt_object_valid(table):
+                continue
+            table.horizontalHeader().setDefaultAlignment(Qt.AlignLeft | Qt.AlignVCenter)
+            for column in range(table.columnCount()):
+                heading = table.horizontalHeaderItem(column)
+                first = table.item(0, column) if table.rowCount() else None
+                if heading is None or first is None:
+                    continue
+                side = Qt.AlignmentFlag(first.textAlignment()) & Qt.AlignHorizontal_Mask
+                heading.setTextAlignment((side or Qt.AlignLeft) | Qt.AlignVCenter)
 
     def open_card_customization(self) -> None:
         from ui.card_customization import PageCardCustomizationDialog

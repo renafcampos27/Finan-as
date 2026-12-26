@@ -1,4 +1,4 @@
-"""The month's review as cards: what to look at and where the money went."""
+"""What is worth checking before a month is closed."""
 
 from __future__ import annotations
 
@@ -10,16 +10,12 @@ from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
     QGridLayout,
     QLabel,
-    QProgressBar,
     QPushButton,
     QSizePolicy,
     QWidget,
 )
 
 from ui.components.cards import GlassCard
-from ui.components.category_badge import category_pixmap
-from utils.category_style import category_color
-from utils.helpers import eur, percent, safe_float
 
 
 @dataclass(frozen=True, slots=True)
@@ -121,61 +117,4 @@ class ReviewPointsCard(GlassCard):
             self.buttons[point.key] = button
 
 
-class TopCategoriesCard(GlassCard):
-    def __init__(
-        self, open_category: Callable[[str], None], parent: QWidget | None = None
-    ) -> None:
-        super().__init__("🏷️ Onde gastaste mais", parent, strong=True)
-        self.set_compact_header()
-        self.v.setAlignment(Qt.AlignTop)
-        self._open_category = open_category
-        self.grid = QGridLayout()
-        self.grid.setHorizontalSpacing(12)
-        self.grid.setVerticalSpacing(10)
-        self.grid.setColumnStretch(2, 1)
-        self.v.addLayout(self.grid)
-
-    def set_categories(
-        self, categories: list[tuple[str, float]], spent: float, *, privacy: bool
-    ) -> None:
-        _clear(self.grid)
-        if not categories:
-            empty = QLabel("Sem despesas neste mês.")
-            empty.setObjectName("TodayDetail")
-            self.grid.addWidget(empty, 0, 0, 1, 5)
-        largest = max((abs(safe_float(total)) for _name, total in categories), default=0)
-        for row, (name, total) in enumerate(categories):
-            total = abs(safe_float(total))
-            badge = QLabel()
-            badge.setPixmap(category_pixmap(name, 24, self.devicePixelRatioF()))
-            title = QPushButton("•••" if privacy else name.replace("&", "&&"))
-            title.setObjectName("CategoryLink")
-            title.setCursor(Qt.PointingHandCursor)
-            title.setToolTip("Ver os movimentos")
-            title.clicked.connect(
-                lambda _checked=False, category=name: self._open_category(category)
-            )
-            bar = QProgressBar()
-            bar.setTextVisible(False)
-            bar.setFixedHeight(8)
-            bar.setRange(0, 1000)
-            bar.setValue(round(total / largest * 1000) if largest else 0)
-            bar.setStyleSheet(
-                "QProgressBar { background: rgba(148,163,184,0.22); border: none;"
-                " border-radius: 4px; }"
-                f"QProgressBar::chunk {{ background: {category_color(name)};"
-                " border-radius: 4px; }"
-            )
-            bar.setAccessibleName(f"Peso de {name}")
-            value = QLabel(eur(total, privacy))
-            value.setObjectName("TodayValue")
-            share = QLabel(percent(total / spent * 100 if spent else 0, privacy))
-            share.setObjectName("TodayWhen")
-            self.grid.addWidget(badge, row, 0)
-            self.grid.addWidget(title, row, 1, Qt.AlignLeft)
-            self.grid.addWidget(bar, row, 2, Qt.AlignVCenter)
-            self.grid.addWidget(value, row, 3, Qt.AlignRight | Qt.AlignVCenter)
-            self.grid.addWidget(share, row, 4, Qt.AlignRight | Qt.AlignVCenter)
-
-
-__all__ = ["ReviewPoint", "ReviewPointsCard", "TopCategoriesCard", "review_points"]
+__all__ = ["ReviewPoint", "ReviewPointsCard", "review_points"]

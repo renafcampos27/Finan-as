@@ -99,7 +99,7 @@ class FirePlanningEngine:
         # 1. Standard FIRE: 100% of current annual expenses
         std_target = round(expenses / (swr / 100.0), 2) if swr else 0.0
         standard = FireMilestone(
-            name="Standard FIRE",
+            name="Vida atual",
             target_capital=std_target,
             annual_spending=round(expenses, 2),
             withdrawal_rate_pct=swr,
@@ -112,7 +112,7 @@ class FirePlanningEngine:
         lean_spending = round(expenses * 0.75, 2)
         lean_target = round(lean_spending / (swr / 100.0), 2) if swr else 0.0
         lean = FireMilestone(
-            name="Lean FIRE",
+            name="Vida simples",
             target_capital=lean_target,
             annual_spending=lean_spending,
             withdrawal_rate_pct=swr,
@@ -125,7 +125,7 @@ class FirePlanningEngine:
         fat_spending = round(expenses * 1.35, 2)
         fat_target = round(fat_spending / (swr / 100.0), 2) if swr else 0.0
         fat = FireMilestone(
-            name="Fat FIRE",
+            name="Vida folgada",
             target_capital=fat_target,
             annual_spending=fat_spending,
             withdrawal_rate_pct=swr,
@@ -138,7 +138,7 @@ class FirePlanningEngine:
         barista_spending = round(expenses * 0.50, 2)
         barista_target = round(barista_spending / (swr / 100.0), 2) if swr else 0.0
         barista = FireMilestone(
-            name="Barista FIRE",
+            name="Com trabalho parcial",
             target_capital=barista_target,
             annual_spending=barista_spending,
             withdrawal_rate_pct=swr,
@@ -152,7 +152,7 @@ class FirePlanningEngine:
         discount = math.pow(1.0 + r, horizon_years) if (1.0 + r) > 0 else 1.0
         coast_target = round(std_target / discount, 2) if discount > 0 else std_target
         coast = FireMilestone(
-            name="Coast FIRE",
+            name="Sem poupar mais",
             target_capital=coast_target,
             annual_spending=round(expenses, 2),
             withdrawal_rate_pct=swr,

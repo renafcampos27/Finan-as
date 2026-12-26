@@ -8,7 +8,6 @@ Mantém a base de dados e a app clássica intactas; esta é apenas uma camada vi
 
 from __future__ import annotations
 
-import json
 import html
 import sys
 from datetime import date, timedelta
@@ -21,9 +20,12 @@ configure_qt_runtime()
 
 try:
     from PySide6.QtCore import QDate, Qt, Signal
-    from PySide6.QtGui import QColor, QFont, QTextCharFormat
+    from PySide6.QtGui import QColor
     from PySide6.QtWidgets import (
-        QCalendarWidget,
+        QDateEdit,
+        QDialog,
+        QDialogButtonBox,
+        QFormLayout,
         QComboBox,
         QFrame,
         QGridLayout,
@@ -55,14 +57,13 @@ from ui.components import (
     GlassCard,
     RecurringCommitmentsTimelineChart,
 )
-from ui.chart_detail_support import movement_detail_payload
+from ui.chart_detail_support import movement_detail_payload, open_movements_view
 from ui.document_preview import AttachmentPreviewDialog
 from ui.workers import AsyncTask
 from ui.core import (
     BasePage,
     EdgePropagatingScrollArea,
     FlowLayout,
-    apply_calendar_theme,
 )
 from ui.core.smart_table import SmartTableWidgetItem as QTableWidgetItem
 from utils.app_logging import log_exception
@@ -71,6 +72,8 @@ from services.documents import (
     AttachmentIntegrityError,
     AttachmentValidationError,
 )
+from ui.core.widgets import LiquidSheetDialog, prepare_date_edit
+from services.alert_center import collect_alerts, shown_alerts, warranties_to_check
 from services.product_review import ProductReviewService
 
 if TYPE_CHECKING:
@@ -81,8 +84,6 @@ class FinanceCenterPage(BasePage):
     def __init__(self, app: "LiquidFinanceApp"):
         super().__init__(app, "Previsão e alertas", "")
         self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Minimum)
-        self._cashflow_marked_dates: set[str] = set()
-        self._cashflow_events_by_date: dict[str, list[dict]] = {}
         self.layout().setSpacing(2)
         self.body.setSpacing(6)
         self.body.setAlignment(Qt.AlignTop)
@@ -90,25 +91,7 @@ class FinanceCenterPage(BasePage):
         grid.setContentsMargins(0, 0, 0, 0)
         grid.setSpacing(8)
         grid.setAlignment(Qt.AlignTop)
-        self.calendar = QCalendarWidget()
-        self.calendar.setGridVisible(False)
-        self.calendar.setFixedHeight(320)
-        self.calendar.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
-        self.calendar.setHorizontalHeaderFormat(QCalendarWidget.ShortDayNames)
-        self.calendar.setNavigationBarVisible(True)
-        self.calendar.setObjectName("FinanceCalendar")
-        self.calendar.setAutoFillBackground(True)
-        self.calendar.setAttribute(Qt.WA_StyledBackground, True)
-        apply_calendar_theme(self.calendar, self.app.theme)
-        self.calendar.clicked.connect(self.on_calendar_clicked)
-        self.calendar_card = GlassCard("🗓️ Calendário financeiro", strong=True)
-        self.calendar_card.v.setContentsMargins(15, 10, 15, 10)
-        self.calendar_card.v.setSpacing(5)
-        self.calendar_card.v.setAlignment(Qt.AlignTop)
-        self.calendar_card.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
-        self.calendar_card.setMaximumHeight(378)
-        self.calendar_card.v.addWidget(self.calendar)
-        self.forecast = GlassCard("🛟 Tesouraria a 60 dias")
+        self.forecast = GlassCard("🛟 Saldo previsto a 60 dias")
         self.forecast.v.setContentsMargins(15, 10, 15, 10)
         self.forecast.v.setSpacing(5)
         self.forecast.v.setAlignment(Qt.AlignTop)
@@ -189,17 +172,8 @@ class FinanceCenterPage(BasePage):
         self.alerts.v.addWidget(alert_controls_wrap)
         self.alerts.v.addWidget(self.alert_table)
         self.alerts.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Minimum)
-        self.summary_left = QWidget()
-        self.summary_left.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Maximum)
-        summary_left_layout = QVBoxLayout(self.summary_left)
-        summary_left_layout.setContentsMargins(0, 0, 0, 0)
-        summary_left_layout.setSpacing(8)
-        summary_left_layout.setAlignment(Qt.AlignTop)
-        summary_left_layout.addWidget(self.calendar_card, 0, Qt.AlignTop)
-        summary_left_layout.addWidget(self.forecast, 0, Qt.AlignTop)
-
         self.summary_grid = grid
-        grid.addWidget(self.summary_left, 0, 0, Qt.AlignTop)
+        grid.addWidget(self.forecast, 0, 0, Qt.AlignTop)
         grid.addWidget(self.recurring, 0, 1, Qt.AlignTop)
         grid.setColumnStretch(0, 3)
         grid.setColumnStretch(1, 2)
@@ -334,11 +308,12 @@ class FinanceCenterPage(BasePage):
                 "finance_center_section",
                 [
                     ("alerts", "🔔 Alertas", (self.alerts,)),
-                    ("next", "📅 Próximos", (self.summary_left, self.recurring)),
                     (
                         "forecast",
                         "📈 Previsão",
                         (
+                            self.forecast,
+                            self.recurring,
                             self.cashflow_card,
                             self.commitments_card,
                             self.runway_card,
@@ -401,14 +376,6 @@ class FinanceCenterPage(BasePage):
             if item.widget():
                 item.widget().deleteLater()
 
-    def on_calendar_clicked(self, qdate: QDate) -> None:
-        selected_date = qdate.toString("yyyy-MM-dd")
-        predicted_events = self._cashflow_events_by_date.get(selected_date, [])
-        if predicted_events:
-            self._on_cashflow_event(predicted_events[0])
-            return
-        self._open_movements_date(qdate)
-
     def _open_movements_date(self, qdate: QDate) -> None:
         mov_page = self.app.pages.get("movimentos")
         if not mov_page:
@@ -447,7 +414,7 @@ class FinanceCenterPage(BasePage):
         payload = movement_detail_payload(
             self.repo,
             self.app.theme,
-            title="Evento da previsão de tesouraria",
+            title="Evento previsto",
             item=event,
             start=event_date,
             end=event_date,
@@ -563,10 +530,10 @@ class FinanceCenterPage(BasePage):
         )
         return {
             "icon": "🛟",
-            "title": "Cenário mensal da tesouraria",
+            "title": "Saldo previsto do mês",
             "subtitle": str(item.get("month") or item.get("label") or ""),
             "explanation": (
-                "A linha base usa a margem média recente ponderada. A faixa P10–P90 "
+                "A linha base usa a margem média recente ponderada. A faixa provável "
                 "alarga com a variabilidade observada. A percentagem indica apenas "
                 "a hipótese de este mês terminar acima de zero; não significa que o "
                 "saldo ficou positivo durante todo o percurso anterior."
@@ -703,38 +670,6 @@ class FinanceCenterPage(BasePage):
             return ORANGE
         return BLUE
 
-    def _mark_cashflow_dates(self, events: list[dict]) -> None:
-        for date_text in self._cashflow_marked_dates:
-            previous = QDate.fromString(date_text, "yyyy-MM-dd")
-            if previous.isValid():
-                self.calendar.setDateTextFormat(previous, QTextCharFormat())
-
-        grouped: dict[str, list[dict]] = {}
-        for event in events:
-            date_text = str(event.get("date") or "")[:10]
-            qdate = QDate.fromString(date_text, "yyyy-MM-dd")
-            if qdate.isValid():
-                grouped.setdefault(date_text, []).append(dict(event))
-
-        for date_text, day_events in grouped.items():
-            accent = QColor(self._event_accent(day_events))
-            background = QColor(accent)
-            background.setAlpha(30)
-            date_format = QTextCharFormat()
-            date_format.setForeground(accent)
-            date_format.setBackground(background)
-            date_format.setFontUnderline(True)
-            date_format.setUnderlineColor(accent)
-            font = date_format.font()
-            font.setWeight(QFont.Weight.DemiBold)
-            date_format.setFont(font)
-            self.calendar.setDateTextFormat(
-                QDate.fromString(date_text, "yyyy-MM-dd"), date_format
-            )
-
-        self._cashflow_marked_dates = set(grouped)
-        self._cashflow_events_by_date = grouped
-
     @staticmethod
     def _display_date(value: object) -> str:
         try:
@@ -818,29 +753,21 @@ class FinanceCenterPage(BasePage):
         )
         self.recurring_events_layout.addWidget(row)
 
-    def _dismissed_alerts(self) -> set[str]:
-        try:
-            values = json.loads(self.repo.setting("dismissed_financial_alerts", "[]"))
-        except (TypeError, ValueError, json.JSONDecodeError):
-            values = []
-        return {str(value) for value in values}
-
     def _product_review(self):
         injected = getattr(self.app, "product_review_service", None)
         return injected if injected is not None else ProductReviewService(self.repo)
 
     def _fill_alert_table(self, _index: int = -1) -> None:
         selected_filter = str(self.alert_filter.currentData() or "all")
-        dismissed = self._dismissed_alerts()
+        shown = shown_alerts(self.repo, self._product_review(), self._alerts_data)
         self._visible_alerts = [
             alert
-            for alert in self._product_review().visible_alerts(self._alerts_data)
-            if str(alert.get("key")) not in dismissed
-            and (
-                selected_filter == "all"
-                or str(alert.get("severity")) == selected_filter
-            )
+            for alert in shown
+            if selected_filter == "all" or str(alert.get("severity")) == selected_filter
         ]
+        refresh_badge = getattr(self.app, "refresh_alert_badge", None)
+        if callable(refresh_badge) and self.should_compute_card(self.alerts):
+            refresh_badge(len(shown))
         self.alert_table.clearContents()
         self.alert_table.setRowCount(len(self._visible_alerts))
         severity_info = {
@@ -858,7 +785,7 @@ class FinanceCenterPage(BasePage):
                 ("Dados ocultos" if self.app.theme.privacy else
                  f"{alert.get('title')} · {alert.get('message')}"),
                 ("•••" if self.app.theme.privacy else alert.get("category") or "—"),
-                eur(alert.get("amount", 0), self.app.theme.privacy),
+                eur(alert["amount"], self.app.theme.privacy) if alert.get("amount") else "",
             ]
             for column, value in enumerate(values):
                 item = QTableWidgetItem(str(value))
@@ -891,6 +818,9 @@ class FinanceCenterPage(BasePage):
             callback = getattr(target, method, None)
             if callable(callback):
                 callback()
+            return
+        if action == "unsorted":
+            open_movements_view(self.app, kind="Todos", category="Diversos")
             return
         if page == "movimentos":
             movements = self.app.pages.get("movimentos")
@@ -970,8 +900,6 @@ class FinanceCenterPage(BasePage):
         }
         status_icon, status_color = tone_info.get(tone, tone_info["neutral"])
 
-        apply_calendar_theme(self.calendar, self.app.theme)
-        self._mark_cashflow_dates(list(cashflow.get("events") or []))
         self.cashflow_chart.set_data(cashflow, 60)
         self.cashflow_hint.setText(
             f"{cashflow.get('method_label', '')} "
@@ -1150,28 +1078,21 @@ class FinanceCenterPage(BasePage):
         forecast_details.setWordWrap(True)
         self.forecast.v.addWidget(forecast_details)
 
+        overdue_count = int(summary.get("overdue_count", 0) or 0)
+        unsorted = getattr(self.repo, "generic_category_count", None)
         self._alerts_data = (
-            self.analytics_service.financial_alert_center(today)
+            collect_alerts(
+                self.analytics_service,
+                self._product_review(),
+                today,
+                unsorted=int(unsorted()) if callable(unsorted) else 0,
+                overdue=overdue_count,
+                overdue_amount=safe_float(summary.get("known_commitments")),
+                warranties=warranties_to_check(self.repo, today),
+            )
             if self.should_compute_card(self.alerts)
             else []
         )
-        if self.should_compute_card(self.alerts):
-            self._alerts_data.extend(self._product_review().administrative_items(as_of=today))
-        overdue_count = int(summary.get("overdue_count", 0) or 0)
-        if overdue_count:
-            self._alerts_data.insert(
-                0,
-                {
-                    "key": f"cashflow-overdue:{today.isoformat()}",
-                    "severity": "critical",
-                    "title": "Pagamentos vencidos previstos",
-                    "message": f"Existem {overdue_count} compromissos vencidos na previsão.",
-                    "date": today.isoformat(),
-                    "amount": summary.get("known_commitments", 0),
-                    "category": "Tesouraria",
-                    "action_page": "dashboard",
-                },
-            )
         self._fill_alert_table()
 
         events = list(cashflow.get("events") or [])
@@ -1192,6 +1113,37 @@ class FinanceCenterPage(BasePage):
             self._add_event_button(dict(event))
 
 
+class WarrantyDialog(LiquidSheetDialog):
+    def __init__(self, parent: QWidget, day: QDate) -> None:
+        super().__init__(parent)
+        self.setWindowTitle("Garantia")
+        self.setMinimumWidth(360)
+        form = QFormLayout()
+        self.set_content_layout(form)
+        self.day = QDateEdit()
+        prepare_date_edit(self.day)
+        self.day.setDate(day)
+        self._removed = False
+        self.remove_btn = QPushButton("Tirar a garantia")
+        self.remove_btn.setObjectName("Secondary")
+        self.remove_btn.clicked.connect(self._remove)
+        form.addRow("Até", self.day)
+        form.addRow("", self.remove_btn)
+        buttons = QDialogButtonBox(QDialogButtonBox.Save | QDialogButtonBox.Cancel)
+        buttons.button(QDialogButtonBox.Save).setText("Guardar")
+        buttons.button(QDialogButtonBox.Cancel).setText("Cancelar")
+        buttons.accepted.connect(self.accept)
+        buttons.rejected.connect(self.reject)
+        self.set_action_buttons(buttons)
+
+    def _remove(self) -> None:
+        self._removed = True
+        self.accept()
+
+    def until(self) -> str:
+        return "" if self._removed else self.day.date().toString("yyyy-MM-dd")
+
+
 class DocumentsPage(BasePage):
     audit_progress = Signal(int, int, str)
 
@@ -1207,7 +1159,10 @@ class DocumentsPage(BasePage):
         self.search.setMinimumWidth(260)
         self.open_folder = QPushButton("Abrir pasta de anexos")
         self.refresh_btn = QPushButton("Atualizar")
+        self.warranty_btn = QPushButton("Garantia…")
+        self.warranty_btn.setObjectName("Secondary")
         top.addWidget(self.search, 1)
+        top.addWidget(self.warranty_btn)
         top.addWidget(self.refresh_btn)
         top.addWidget(self.open_folder)
         self.storage_card = GlassCard("🗂️ Estado dos ficheiros", strong=True)
@@ -1230,10 +1185,10 @@ class DocumentsPage(BasePage):
         self.audit_task.error.connect(self._on_audit_error)
         self.audit_task.finished.connect(self._on_audit_finished)
         self.audit_progress.connect(self._on_audit_progress)
-        self.audit_storage_btn = QPushButton("🔄 Verificar agora")
+        self.audit_storage_btn = QPushButton("Verificar agora")
         self.audit_storage_btn.setObjectName("Secondary")
-        self.cleanup_orphans_btn = QPushButton("🧹 Limpar ficheiros sem movimento")
-        self.cleanup_missing_btn = QPushButton("🩹 Remover referências em falta")
+        self.cleanup_orphans_btn = QPushButton("Limpar ficheiros sem movimento")
+        self.cleanup_missing_btn = QPushButton("Remover referências em falta")
         self.cancel_audit_btn = QPushButton("Cancelar verificação")
         self.cancel_audit_btn.setObjectName("Secondary")
         self.cancel_audit_btn.setVisible(False)
@@ -1249,7 +1204,7 @@ class DocumentsPage(BasePage):
         self.storage_card.v.addWidget(self.audit_progress_bar)
         self.storage_card.v.addWidget(storage_actions_wrap)
 
-        self.table = QTableWidget(0, 8)
+        self.table = QTableWidget(0, 9)
         self.table.setProperty("columnPersistenceId", "documents.list")
         self.table.setHorizontalHeaderLabels(
             [
@@ -1261,6 +1216,7 @@ class DocumentsPage(BasePage):
                 "Descrição",
                 "Estado",
                 "Caminho",
+                "Garantia até",
             ]
         )
         self.table.horizontalHeader().setSectionResizeMode(3, QHeaderView.Stretch)
@@ -1309,6 +1265,8 @@ class DocumentsPage(BasePage):
         )
         self.search.returnPressed.connect(lambda: self.refresh())
         self.table.doubleClicked.connect(self.open_selected)
+        self.enable_with_selection(self.table, self.warranty_btn)
+        self.warranty_btn.clicked.connect(self.edit_warranty)
         self._documents_page_size = 200
         self._documents_loaded_limit = self._documents_page_size
         self._documents_total = 0
@@ -1413,6 +1371,7 @@ class DocumentsPage(BasePage):
         self._documents_total = total
         self.table.clearContents()
         self.table.setRowCount(len(rows))
+        covered = self.repo.warranties()
         for row, r in enumerate(rows):
             attachment_id = int(r["id"])
             if attachment_id in altered_ids:
@@ -1429,13 +1388,14 @@ class DocumentsPage(BasePage):
                 status_text, status_color = "⏳ Por verificar", ORANGE
             vals = [
                 attachment_id,
-                r["tx_date"] or r["created_at"][:10],
+                table_date(r["tx_date"] or r["created_at"][:10]),
                 r["tx_desc"] or f"Movimento {r['transaction_id']}",
                 r["file_name"],
                 r["file_type"],
                 r["description"],
                 status_text,
                 r["stored_path"],
+                table_date(covered.get(attachment_id, "")),
             ]
             for col, val in enumerate(vals):
                 item = QTableWidgetItem(str(val))
@@ -1527,6 +1487,22 @@ class DocumentsPage(BasePage):
             )
         if pending_audit:
             self._start_storage_audit(force=pending_force)
+
+    def edit_warranty(self) -> None:
+        """Until when the selected purchase is covered: three years, by law."""
+        row = self.table.currentRow()
+        if row < 0:
+            return
+        attachment_id = int(self.table.item(row, 0).text())
+        bought = QDate.fromString(self.table.item(row, 1).text(), "dd/MM/yyyy")
+        known = QDate.fromString(self.repo.warranties().get(attachment_id, ""), "yyyy-MM-dd")
+        start = bought if bought.isValid() else QDate.currentDate()
+        dialog = WarrantyDialog(self.app, known if known.isValid() else start.addYears(3))
+        dialog.remove_btn.setVisible(known.isValid())
+        if dialog.exec() != QDialog.Accepted:
+            return
+        self.repo.set_warranty(attachment_id, dialog.until())
+        self.refresh(start_audit=False)
 
     def load_more_documents(self) -> None:
         if self._documents_loaded_limit >= self._documents_total:

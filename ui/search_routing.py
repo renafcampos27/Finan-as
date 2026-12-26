@@ -42,26 +42,29 @@ SYNONYMS: Final[Mapping[str, tuple[str, ...]]] = {
         "investimento",
         "portfolio",
         "etf",
-        "fire",
-        "independencia financeira",
     ),
     "objetivos": ("goals", "poupanca para objetivos"),
     "planeador": ("planeador financeiro", "planeamento", "compras planeadas"),
     "metas_mensais": ("metas do mes",),
-    "analises": ("relatorios", "analise", "tendencias"),
-    "dinamica": ("analise dinamica",),
-    "revisao": ("revisao mensal",),
-    "historico": ("historico mensal",),
+    "analises": ("relatorios", "analise", "tendencias", "irs", "impostos", "e fatura", "deducoes"),
+    "dinamica": ("analise dinamica", "etiquetas", "etiqueta", "viagem", "projeto"),
+    "historico": ("historico mensal", "revisao mensal", "fechar mes", "notas do mes"),
     "relatorios_pdf": ("pdf", "exportar", "exportacao"),
-    "saude": ("saude financeira", "indicadores"),
-    "score": ("score financeiro", "nota financeira"),
-    "risco": ("resiliencia", "stress"),
-    "simulacoes": ("habitos", "casino", "apostas"),
+    "score": ("score financeiro", "nota financeira", "saude", "saude financeira", "indicadores"),
+    "risco": ("resiliencia", "stress", "risco e resiliencia"),
+    "simulacoes": (
+        "habitos", "casino", "apostas", "fire", "independencia financeira",
+        "reforma", "viver dos rendimentos",
+    ),
     "simulador": ("simulador de decisoes", "decisoes"),
     "juros": ("juros compostos", "interesse composto"),
     "ia": ("gemini", "chat", "inteligencia artificial"),
-    "definicoes": ("settings", "configuracao", "preferencias"),
-    "gestao_dados": ("gestao dos dados", "manutencao", "backup", "seguranca dos dados"),
+    "definicoes": (
+        "settings", "configuracao", "preferencias", "pin", "palavra passe", "password",
+        "tema", "tema escuro", "tamanho da letra", "backup", "backups", "copia de seguranca",
+        "notificacoes",
+    ),
+    "gestao_dados": ("gestao dos dados", "manutencao", "duplicados", "juntar", "seguranca dos dados"),
 }
 
 
@@ -107,6 +110,14 @@ def _score(query: str, term: str) -> int:
     if re.search(rf"(?:^| ){re.escape(query)}(?: |$)", term):
         return WORD
     return 0
+
+
+def settings_section(text: str) -> str:
+    """The tab of the settings that somebody who writes this wants."""
+    query = simplify(text)
+    if query.startswith(("backup", "copia de seg")):
+        return "backup"
+    return "ai" if query in {"chave", "chave api", "chave gemini"} else ""
 
 
 def resolve_route(text: str) -> str | None:

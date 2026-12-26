@@ -288,7 +288,7 @@ def test_phase2_ui_pages_integration(qapp, tmp_path, monkeypatch):
             sims.fire_milestones_grid.itemAt(i).widget().title_label.text()
             for i in range(sims.fire_milestones_grid.count())
         ]
-        assert any("Barista" in t for t in milestone_titles)
+        assert any("trabalho parcial" in t for t in milestone_titles)
         assert len(sims.fire_trajectory_chart.series) == 5
         assert len(sims.swr_heatmap_chart.swr_rows) == 6
 

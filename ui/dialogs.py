@@ -66,12 +66,19 @@ from ui.core import (
     theme_for_widget,
 )
 from ui.core.smart_table import SmartTableWidgetItem as QTableWidgetItem
+from ui.components.tag_field import suggest_tags
+from ui.components.account_picker import (
+    fill_accounts,
+    select_account,
+    with_new_account,
+)
 from ui.components.category_picker import (
     fill_categories,
     show_category_icons,
     with_new_button,
 )
 from ui.core.widgets import (
+    focus_first_field,
     LiquidSheetDialog,
     OptionalDateEdit,
     ReleasedAfterExec,
@@ -222,6 +229,7 @@ class TransactionDialog(ReleasedAfterExec, QDialog):
         main.addWidget(header)
 
         self._dialog_scroll = QScrollArea(self)
+        self._dialog_scroll.setFocusPolicy(Qt.NoFocus)
         self._dialog_scroll.setWidgetResizable(True)
         self._dialog_scroll.setFrameShape(QFrame.NoFrame)
         self._dialog_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAsNeeded)
@@ -273,7 +281,6 @@ class TransactionDialog(ReleasedAfterExec, QDialog):
         self.amount.setSingleStep(1)
         self.amount.setSuffix(" €")
         self.account = QComboBox()
-        self.account.setEditable(True)
         transaction_account_rows = (
             list(repo.financial_accounts())
             if callable(getattr(repo, "financial_accounts", None))
@@ -304,7 +311,8 @@ class TransactionDialog(ReleasedAfterExec, QDialog):
         self.merchant = QLineEdit()
         self.merchant.setPlaceholderText("Comerciante/entidade, opcional")
         self.tags = QLineEdit()
-        self.tags.setPlaceholderText("etiquetas separadas por vírgula")
+        self.tags.setPlaceholderText("Ex.: Lisboa, férias")
+        suggest_tags(self.tags, repo)
         self.purchase_date = QDateEdit()
         prepare_date_edit(self.purchase_date, theme_for_widget(parent))
         self.purchase_date.setDate(QDate.currentDate())
@@ -490,6 +498,23 @@ class TransactionDialog(ReleasedAfterExec, QDialog):
 
         # Apply after Qt calculates size hints, so the initial geometry fits the active screen.
         QTimer.singleShot(0, self, self._fit_initial_geometry)
+        if row is None:
+            self.desc.editingFinished.connect(self._suggest_category)
+
+    def showEvent(self, event) -> None:  # type: ignore[override]
+        super().showEvent(event)
+        QTimer.singleShot(0, self, lambda: focus_first_field(self, self.amount))
+
+    def _suggest_category(self) -> None:
+        """Fill in the category this description had before, if none was chosen."""
+        if self.category.currentIndex() >= 0:
+            return
+        name = self.repo.likely_category(
+            self.desc.text(), income=self.kind.currentText() == "Receita"
+        )
+        index = self.category.findText(name) if name else -1
+        if index >= 0:
+            self.category.setCurrentIndex(index)
 
     def _has_details(self) -> bool:
         return bool(
@@ -905,7 +930,8 @@ class ScheduledPaymentDialog(LiquidSheetDialog):
         )
         _leave_category_open(self.category)
         self.subcategory = QLineEdit()
-        self.account = QLineEdit("Conta principal")
+        self.account = QComboBox()
+        fill_accounts(self.account, repo)
         self.payment_method = QComboBox()
         self.payment_method.setEditable(True)
         self.payment_method.addItems(
@@ -921,9 +947,18 @@ class ScheduledPaymentDialog(LiquidSheetDialog):
         self.start_date = QDateEdit()
         prepare_date_edit(self.start_date, theme_for_widget(parent))
         self.start_date.setDate(QDate.currentDate())
+        self.loan = QComboBox()
+        self.loan.addItem("Não", 0)
+        debts = getattr(repo, "liabilities", None)
+        for debt in debts() if callable(debts) and not self.income else ():
+            self.loan.addItem(str(debt["name"]), int(debt["id"]))
+        self.interval = 1
         self.repeat = QComboBox()
         self.repeat.addItem("Só uma vez", 1)
         self.repeat.addItem("Todos os meses", 0)
+        self.repeat.addItem("De 3 em 3 meses", -3)
+        self.repeat.addItem("De 6 em 6 meses", -6)
+        self.repeat.addItem("Todos os anos", -12)
         self.repeat.addItem("Durante alguns meses", -1)
         self.debit_day = QSpinBox()
         self.debit_day.setRange(1, 31)
@@ -948,6 +983,8 @@ class ScheduledPaymentDialog(LiquidSheetDialog):
         form.addRow("Repete", self.repeat)
         form.addRow("Quantos meses", self.months)
         form.addRow("Dia do mês", self.debit_day)
+        if self.loan.count() > 1:
+            form.addRow("Abate à dívida", self.loan)
         form.addRow("Conta", self.account)
         form.addRow("Forma de pagamento", self.payment_method)
         form.addRow("Subcategoria", self.subcategory)
@@ -955,6 +992,9 @@ class ScheduledPaymentDialog(LiquidSheetDialog):
         self.repeat.currentIndexChanged.connect(self._repeat_changed)
         self.months.valueChanged.connect(self._show_repeat)
         self._form = form
+        # A value nobody sees must not be saved as if it had been chosen.
+        self.payment_method.setCurrentIndex(-1)
+        self.payment_method.clearEditText()
         buttons = QDialogButtonBox(QDialogButtonBox.Save | QDialogButtonBox.Cancel)
         buttons.accepted.connect(self.accept)
         buttons.rejected.connect(self.reject)
@@ -971,7 +1011,9 @@ class ScheduledPaymentDialog(LiquidSheetDialog):
             if category:
                 self.category.setCurrentText(category)
             self.subcategory.setText(str(row_get(row, "subcategory", "") or ""))
-            self.account.setText(str(row_get(row, "account", "") or "Conta principal"))
+            select_account(
+                self.account, str(row_get(row, "account", "") or "Conta principal")
+            )
             method = str(row_get(row, "payment_method", "") or "")
             if method:
                 self.payment_method.setCurrentText(method)
@@ -980,13 +1022,15 @@ class ScheduledPaymentDialog(LiquidSheetDialog):
             self.debit_day.setValue(
                 max(1, min(31, int(row_get(row, "debit_day", start.day) or start.day)))
             )
+            self.loan.setCurrentIndex(
+                max(0, self.loan.findData(int(row_get(row, "liability_id", 0) or 0)))
+            )
+            self.interval = max(1, int(row_get(row, "interval_months", 1) or 1))
             self.months.setValue(max(0, int(row_get(row, "months_total", 1) or 0)))
             self.notes.setPlainText(str(row_get(row, "notes", "") or ""))
         elif self.income:
             # A salary comes every month; the bank details do not matter for it.
             self.months.setValue(0)
-            self.payment_method.setCurrentIndex(-1)
-            self.payment_method.clearEditText()
             if self.category.count() == 1:
                 self.category.setCurrentIndex(0)
         self._show_repeat()
@@ -1002,15 +1046,19 @@ class ScheduledPaymentDialog(LiquidSheetDialog):
 
     def _show_repeat(self) -> None:
         months = self.months.value()
+        every = self.interval if months == 0 and self.interval > 1 else 0
         self.repeat.blockSignals(True)
-        self.repeat.setCurrentIndex(self.repeat.findData(months if months < 2 else -1))
+        self.repeat.setCurrentIndex(
+            self.repeat.findData(-every if every else months if months < 2 else -1)
+        )
         self.repeat.blockSignals(False)
         self._form.setRowVisible(self.months, months > 1)
         QTimer.singleShot(0, self, self.refit_sheet)
 
     def _repeat_changed(self) -> None:
         chosen = int(self.repeat.currentData())
-        self.months.setValue(12 if chosen < 0 else chosen)
+        self.interval = -chosen if chosen < -1 else 1
+        self.months.setValue(12 if chosen == -1 else max(0, chosen))
         self._show_repeat()
 
     def accept(self) -> None:  # type: ignore[override]
@@ -1042,11 +1090,13 @@ class ScheduledPaymentDialog(LiquidSheetDialog):
             "amount": self.amount.value(),
             "category": self.category.currentText().strip(),
             "subcategory": self.subcategory.text().strip(),
-            "account": self.account.text().strip() or "Conta principal",
+            "account": self.account.currentText().strip() or "Conta principal",
             "payment_method": self.payment_method.currentText().strip(),
             "start_date": self.start_date.date().toPython().isoformat(),
             "debit_day": self.debit_day.value(),
             "months": self.months.value(),
+            "liability_id": int(self.loan.currentData() or 0),
+            "interval": self.interval if self.months.value() != 1 else 1,
             "notes": self.notes.toPlainText().strip(),
             "kind": "income" if self.income else "expense",
         }
@@ -1312,7 +1362,6 @@ class SubscriptionDialog(LiquidSheetDialog):
         self.period = QComboBox()
         self.period.addItems(["Mensal", "Anual", "Trimestral", "Semestral"])
         self.account = QComboBox()
-        self.account.setEditable(True)
         account_rows = (
             list(repo.financial_accounts())
             if callable(getattr(repo, "financial_accounts", None))
@@ -2424,7 +2473,7 @@ class DashboardConfigDialog(ReleasedAfterExec, QDialog):
             ("show_savings_efficiency", "💚 Margem e taxa de poupança", True),
             ("show_waterfall", "🌊 Fluxo do dinheiro no período", True),
             ("show_budget_forecast", "🎯 Orçamento vs. realizado", True),
-            ("show_cashflow_calendar", "🗓️ Tesouraria futura · 30/60/90 dias", True),
+            ("show_cashflow_calendar", "🗓️ Saldo previsto · 30/60/90 dias", True),
             ("show_donut", "🍩 Despesas por categoria", True),
             (
                 "show_expense_work_time",
@@ -2737,8 +2786,6 @@ class TransferDialog(LiquidSheetDialog):
 
         self.source = QComboBox()
         self.dest = QComboBox()
-        self.source.setEditable(True)
-        self.dest.setEditable(True)
 
         # BUG-DLG-02: contas registadas em financial_accounts sem movimentos
         # nunca apareciam (só havia SELECT DISTINCT sobre transactions).
@@ -2761,8 +2808,11 @@ class TransferDialog(LiquidSheetDialog):
         self.source.addItems(accounts)
         self.dest.addItems(accounts)
         # With a single account there is no valid destination to suggest.
-        self.dest.setCurrentIndex(1 if len(accounts) > 1 else -1)
-        self.dest.lineEdit().setPlaceholderText("Escolhe ou escreve a conta de destino")
+        # Money usually leaves the main account for another one.
+        self.source.setCurrentIndex(accounts.index("Conta principal"))
+        others = [i for i, name in enumerate(accounts) if name != "Conta principal"]
+        self.dest.setCurrentIndex(others[0] if others else -1)
+        self.dest.setPlaceholderText("Escolhe a conta")
 
         if transfer is not None:
             for combo, value in (
@@ -2779,8 +2829,11 @@ class TransferDialog(LiquidSheetDialog):
 
         form.addRow("Valor a transferir:", self.amount)
         form.addRow("Data:", self.date_edit)
-        form.addRow("Da Conta (Saída):", self.source)
-        form.addRow("Para a Conta (Entrada):", self.dest)
+        from_label, to_label = QLabel("Da conta"), QLabel("Para a conta")
+        bind_field(from_label, self.source)
+        bind_field(to_label, self.dest)
+        form.addRow(from_label, with_new_account(self, self.source, self.repo))
+        form.addRow(to_label, with_new_account(self, self.dest, self.repo))
 
         main.addLayout(form)
         main.addStretch()
@@ -3301,7 +3354,7 @@ class PortugueseTaxDialog(QDialog):
         main.addWidget(body_scroll, 1)
 
         actions = QHBoxLayout()
-        self.copy_btn = QPushButton("📋 Copiar Resumo Fiscal")
+        self.copy_btn = QPushButton("Copiar Resumo Fiscal")
         self.copy_btn.setObjectName("Secondary")
         self.copy_btn.clicked.connect(self._copy_summary)
         self.close_btn = QPushButton("Fechar")

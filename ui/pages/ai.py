@@ -106,7 +106,7 @@ class AIAssistantPage(BasePage):
         self.open_settings.setToolTip("Definições da IA")
         self.open_settings.setAccessibleName("Definições da IA")
         self.open_settings.setObjectName("Secondary")
-        self.history_btn = QPushButton("🕘 Guardadas")
+        self.history_btn = QPushButton("Guardadas")
         self.history_btn.setToolTip("Ver as conversas guardadas")
         self.history_btn.setObjectName("Secondary")
         self.history_btn.setCheckable(True)

@@ -7,6 +7,7 @@ import statistics
 from datetime import date, timedelta
 from typing import TYPE_CHECKING, Any, Optional
 
+from database.net_flows import flow_table
 from database.validation import (
     sql_external_financial_flow,
     sql_finite_number,
@@ -88,7 +89,7 @@ class SpendingDiagnosticsService:
                            FROM transaction_splits present
                            WHERE present.transaction_id=t.id
                        ) THEN 1 ELSE 0 END AS has_split
-                FROM transactions t
+                FROM {flow_table(self.repo)} t
                 LEFT JOIN transaction_meta m ON m.transaction_id=t.id
                 WHERE {self._financial_date_sql()}>=?
                   AND {self._financial_date_sql()}<?
@@ -717,7 +718,7 @@ class SpendingDiagnosticsService:
             f"""
             SELECT {self._financial_date_sql()} AS financial_date,
                    ABS(t.amount) AS amount
-            FROM transactions t
+            FROM {flow_table(self.repo)} t
             LEFT JOIN transaction_meta m ON m.transaction_id=t.id
             WHERE {self._financial_date_sql()}>=?
               AND {self._financial_date_sql()}<=?
@@ -801,7 +802,7 @@ class SpendingDiagnosticsService:
             SELECT {merchant_sql} AS merchant,
                    SUM(ABS(t.amount)) AS total,
                    COUNT(*) AS movements
-            FROM transactions t
+            FROM {flow_table(self.repo)} t
             LEFT JOIN transaction_meta m ON m.transaction_id=t.id
             WHERE {self._financial_date_sql()}>=?
               AND {self._financial_date_sql()}<=?
@@ -809,9 +810,9 @@ class SpendingDiagnosticsService:
               AND {_EXTERNAL_FLOW_SQL}
               AND {sql_finite_number("t.amount")}
               AND {sql_iso_date(self._financial_date_sql())}
-            GROUP BY merchant
+            GROUP BY 1
             HAVING SUM(ABS(t.amount))>0
-            ORDER BY total DESC, merchant
+            ORDER BY total DESC, 1
             """,
             (str(start)[:10], str(end)[:10]),
         )

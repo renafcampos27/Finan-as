@@ -8,6 +8,7 @@ from calendar import monthrange
 from datetime import date, timedelta
 from typing import TYPE_CHECKING, Any, Optional
 
+from database.net_flows import flow_table
 from database.validation import (
     INVESTMENT_SALE_CATEGORY,
     sql_external_financial_flow,
@@ -1428,6 +1429,15 @@ class FinancialIntelligenceService:
                 except (ValueError):
                     continue
                 amount = safe_float(row_get(row, "amount"))
+                same = [
+                    safe_float(row_get(other, "amount"))
+                    for other in by_description.get(
+                        self._normalise(row_get(row, "description")), []
+                    )
+                    if other is not row
+                ]
+                if len(same) >= 2 and amount <= statistics.median(same) * 1.35:
+                    continue  # The usual price of this very bill.
                 if transaction_date >= recent_cutoff and amount > threshold:
                     alerts.append(
                         {
@@ -1610,7 +1620,7 @@ class FinancialIntelligenceService:
         def totals(start: str, end: str) -> dict[str, float]:
             income = safe_float(
                 self.repo.scalar(
-                    f"SELECT SUM(t.amount) FROM transactions t "
+                    f"SELECT SUM(t.amount) FROM {flow_table(self.repo)} t "
                     f"LEFT JOIN transaction_meta m ON m.transaction_id=t.id "
                     f"WHERE {_FINANCIAL_DATE_SQL}>=? "
                     f"AND {_FINANCIAL_DATE_SQL}<=? "
@@ -1622,7 +1632,7 @@ class FinancialIntelligenceService:
             )
             expenses = safe_float(
                 self.repo.scalar(
-                    f"SELECT SUM(ABS(t.amount)) FROM transactions t "
+                    f"SELECT SUM(ABS(t.amount)) FROM {flow_table(self.repo)} t "
                     f"LEFT JOIN transaction_meta m ON m.transaction_id=t.id "
                     f"WHERE {_FINANCIAL_DATE_SQL}>=? "
                     f"AND {_FINANCIAL_DATE_SQL}<=? "
@@ -1904,7 +1914,7 @@ class FinancialIntelligenceService:
             SELECT CAST(substr(COALESCE(NULLIF(m.payment_date,''),t.date), 6, 2) AS INTEGER) AS month,
                    COALESCE(SUM(CASE WHEN t.amount>0 THEN t.amount ELSE 0 END),0) AS income,
                    COALESCE(SUM(CASE WHEN t.amount<0 THEN ABS(t.amount) ELSE 0 END),0) AS expenses
-            FROM transactions t
+            FROM {flow_table(self.repo)} t
             LEFT JOIN transaction_meta m ON m.transaction_id=t.id
             WHERE COALESCE(NULLIF(m.payment_date,''),t.date)>=?
               AND COALESCE(NULLIF(m.payment_date,''),t.date)<=?

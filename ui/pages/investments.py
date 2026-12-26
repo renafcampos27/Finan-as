@@ -81,7 +81,6 @@ from services.investment_performance import (
     load_historical_benchmark_csv,
     portfolio_performance_attribution,
 )
-from services.investment_projection import build_financial_independence_outlook
 from services.valuation_provenance import valuation_coverage
 from utils.helpers import (
     decimal_comma,
@@ -138,10 +137,10 @@ class PortfolioPage(BasePage):
         self.close_position_btn.setObjectName("Secondary")
         self.delete_btn = QPushButton("Eliminar")
         self.delete_btn.setObjectName("Danger")
-        self.accounts_btn = QPushButton("🏦 Contas")
+        self.accounts_btn = QPushButton("Contas")
         self.accounts_btn.setToolTip("Abrir as contas e os seus saldos")
         self.accounts_btn.setObjectName("Secondary")
-        self.tax_btn = QPushButton("🏛️ IRS")
+        self.tax_btn = QPushButton("IRS")
         self.tax_btn.setToolTip("Mais-valias, dividendos e deduções para o IRS")
         self.tax_btn.setObjectName("Secondary")
         top.addStretch()
@@ -155,6 +154,7 @@ class PortfolioPage(BasePage):
         self.summary = QGridLayout()
         self.summary.setSpacing(14)
         self.investment_donut = DonutChart(lambda: self.app.theme)
+        self.investment_donut.uses_given_colors = True
         self.investment_donut.empty_message = "Sem investimentos registados na carteira"
         self.investment_donut.setMinimumHeight(260)
         self.investment_donut.configure_details(
@@ -266,11 +266,11 @@ class PortfolioPage(BasePage):
         nw_view_row = QHBoxLayout()
         nw_view_row.setContentsMargins(0, 0, 0, 0)
         nw_view_row.setSpacing(6)
-        self.nw_history_btn = QPushButton("📈 Evolução histórica")
+        self.nw_history_btn = QPushButton("Evolução histórica")
         self.nw_history_btn.setObjectName("WorkspaceTab")
         self.nw_history_btn.setCheckable(True)
         self.nw_history_btn.setCursor(Qt.PointingHandCursor)
-        self.nw_composition_btn = QPushButton("📊 Composição atual")
+        self.nw_composition_btn = QPushButton("Composição atual")
         self.nw_composition_btn.setObjectName("WorkspaceTab")
         self.nw_composition_btn.setCheckable(True)
         self.nw_composition_btn.setCursor(Qt.PointingHandCursor)
@@ -306,7 +306,7 @@ class PortfolioPage(BasePage):
         self.liability_table.verticalHeader().setVisible(False)
         self.liability_table.setMinimumHeight(190)
         liability_actions = QHBoxLayout()
-        self.open_debt_optimizer_btn = QPushButton("⚡ Otimizar dívidas && Euribor →")
+        self.open_debt_optimizer_btn = QPushButton("Otimizar dívidas && Euribor →")
         self.open_debt_optimizer_btn.setObjectName("Secondary")
         self.add_liability_btn = QPushButton("+ Nova dívida")
         self.add_liability_btn.setObjectName("CardAction")
@@ -520,7 +520,7 @@ class PortfolioPage(BasePage):
             self.projection_years.addItem(label, horizon_years)
         self.projection_years.setCurrentIndex(2)  # 5 anos (default compatível)
         self.projection_years.setAccessibleName("Horizonte da projeção de investimento")
-        self.projection_reset_btn = QPushButton("↺ Repor simulação")
+        self.projection_reset_btn = QPushButton("Repor simulação")
         self.projection_reset_btn.setObjectName("CardAction")
         self.projection_reset_btn.setToolTip("Repõe todos os parâmetros recomendados")
 
@@ -675,20 +675,6 @@ class PortfolioPage(BasePage):
         self.monte_carlo_card.v.addWidget(self.monte_carlo_method)
         self.monte_carlo_card.v.addWidget(self.monte_carlo_chart)
 
-        self.fire_card = GlassCard(
-            "Caminho para a independência financeira 🔥", strong=True
-        )
-        self.fire_lbl = QLabel()
-        self.fire_lbl.setWordWrap(True)
-        self.fire_lbl.setTextFormat(Qt.RichText)
-        self.fire_lbl.setStyleSheet(f"color: {self.app.theme.text}; font-size: 14px;")
-
-        self.fire_progress = QProgressBar()
-        self.fire_progress.setTextVisible(True)
-        self.fire_progress.setMinimumHeight(24)
-
-        self.fire_card.v.addWidget(self.fire_lbl)
-        self.fire_card.v.addWidget(self.fire_progress)
 
         # Debt Payoff Optimizer (Avalanche vs. Snowball) & Portuguese Mortgage (CH) Euribor Shock
         self._ch_prefilled_from_db = False
@@ -841,7 +827,6 @@ class PortfolioPage(BasePage):
                 ("wealth", "💎 Património"),
                 ("debt", "💳 Dívidas e casa"),
                 ("projections", "🎲 Projeções"),
-                ("fire", "🔥 Independência FIRE"),
                 ("all", "📑 Tudo"),
             )
         )
@@ -866,7 +851,6 @@ class PortfolioPage(BasePage):
         grid.addWidget(self.mortgage_shock_card, 7, 0, 1, 2)
         grid.addWidget(self.projection_card, 8, 0, 1, 2)
         grid.addWidget(self.monte_carlo_card, 9, 0, 1, 2)
-        grid.addWidget(self.fire_card, 10, 0, 1, 2)
         grid.setColumnStretch(0, 1)
         grid.setColumnStretch(1, 2)
 
@@ -1937,7 +1921,7 @@ class PortfolioPage(BasePage):
             f"🎯 Probabilidade de atingir {eur(result.get('target', 0), self.app.theme.privacy)}: "
             f"{percent(probability)} em {int(final.get('year', 0))} anos. "
             f"Mediana {eur(final.get('p50', 0), self.app.theme.privacy)} · "
-            f"faixa P10–P90 {eur(final.get('p10', 0), self.app.theme.privacy)} a "
+            f"faixa provável {eur(final.get('p10', 0), self.app.theme.privacy)} a "
             f"{eur(final.get('p90', 0), self.app.theme.privacy)}.\n"
             f"Risco de terminar abaixo das contribuições reais: "
             f"{percent(result.get('probability_loss_real', 0))} · "
@@ -1985,16 +1969,23 @@ class PortfolioPage(BasePage):
                 self.projection_card,
                 self.monte_carlo_card,
             ),
-            "fire": (self.fire_card,),
         }
 
     def _apply_portfolio_section_visibility(self) -> None:
         section_key = getattr(self, "_active_portfolio_section", "portfolio")
+        # A line needs two records; before that these charts are an empty box.
+        too_early = (
+            (self.evolution_card, self.quant_cockpit_card)
+            if self._monte_carlo_history_points < 2
+            else ()
+        )
         for group_key, cards in self._portfolio_section_groups().items():
             show = section_key in ("all", group_key)
             for card in cards:
                 if card is not None:
-                    card.setVisible(show and self.card_should_show(card))
+                    card.setVisible(
+                        show and self.card_should_show(card) and card not in too_early
+                    )
         self.updateGeometry()
         sync = getattr(self.app, "sync_content_size", None)
         if callable(sync):
@@ -2164,93 +2155,6 @@ class PortfolioPage(BasePage):
             summary_cards.append(card)
             self.summary.addWidget(card, 0, i)
         self.reflow_responsive_grid(self.summary)
-
-        # Financial independence uses up to 12 complete observed months. The
-        # current partial month is excluded and no synthetic expense is inserted.
-        complete_months = self.analytics_service.monthly_summary(13)
-        investable_capital = max(
-            0.0,
-            safe_float(net_worth.get("liquid_assets"))
-            + safe_float(net_worth.get("investment_assets"))
-            - safe_float(net_worth.get("total_liabilities")),
-        )
-        fire = build_financial_independence_outlook(
-            complete_months,
-            investable_capital=investable_capital,
-            annual_rate_pct=self.projection_rate.value(),
-            inflation_pct=self.projection_inflation.value(),
-            tax_pct=self.projection_tax.value(),
-            contribution_fee_pct=self.projection_fee.value(),
-        )
-        prog_pct = (
-            min(100, max(0, round(safe_float(fire.get("progress_pct")))))
-            if fire.get("available")
-            else 0
-        )
-        self.fire_progress.setValue(prog_pct)
-        self.fire_progress.setFormat(
-            f"{prog_pct}% do objetivo"
-            if fire.get("available")
-            else "Dados insuficientes"
-        )
-        self.fire_progress.setStyleSheet(
-            f"QProgressBar {{ border: 1px solid {self.app.theme.border}; border-radius: 12px; background: {self.app.theme.bg1}; text-align: center; color: {self.app.theme.text}; font-weight: bold; }} QProgressBar::chunk {{ background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 {ORANGE}, stop:1 {YELLOW}); border-radius: 11px; }}"
-        )
-
-        if not fire.get("available"):
-            self.fire_lbl.setText(
-                "<h3 style='margin-bottom: 4px;'>Estimativa ainda indisponível</h3>"
-                f"<p style='margin-top: 0;'>{fire.get('reason')} "
-                f"Meses completos encontrados: <b>{int(fire.get('months_used', 0))}</b>. "
-                "Não foi criado qualquer valor de despesas artificial.</p>"
-            )
-        elif prog_pct < 25:
-            badge = "🥉"
-        elif prog_pct < 50:
-            badge = "🥈"
-        elif prog_pct < 90:
-            badge = "🥇"
-        else:
-            badge = "💎"
-
-        if fire.get("available") and investable_capital >= safe_float(
-            fire.get("target")
-        ):
-            txt = (
-                f"<h3 style='color: {self.ink(GREEN).name()};'>Atingiste o objetivo estimado de independência financeira! 💎🏆</h3>"
-                f"<p>O capital investível líquido de <b>{eur(investable_capital, self.app.theme.privacy)}</b> "
-                f"cobre o objetivo de {eur(fire.get('target', 0), self.app.theme.privacy)}, "
-                f"calculado com uma retirada anual de {percent(fire.get('withdrawal_rate_pct', 4))}.</p>"
-            )
-            if not getattr(self, "_confetti_shown", False):
-                self.app.show_confetti()
-                self._confetti_shown = True
-        elif fire.get("available"):
-            months_to_target = fire.get("months_to_target")
-            if months_to_target is not None:
-                years = int(months_to_target) // 12
-                remaining_months = int(months_to_target) % 12
-                horizon = (
-                    f"{years} ano(s) e {remaining_months} mês(es)"
-                    if remaining_months
-                    else f"{years} ano(s)"
-                )
-                projection_text = f"projeção aproximada: <b>{horizon}</b>"
-            else:
-                projection_text = "sem data projetável enquanto a poupança média mensal não for positiva"
-            txt = (
-                "<h3 style='margin-bottom: 4px;'>Objetivo estimado: "
-                f"<span style='color: #F59E0B;'>{eur(fire.get('target', 0), self.app.theme.privacy)}</span> {badge}</h3>"
-                f"<p style='margin-top: 0;'>Capital investível líquido atual: "
-                f"<b>{eur(investable_capital, self.app.theme.privacy)}</b> · {projection_text}. "
-                f"Base: {int(fire.get('months_used', 0))} meses completos "
-                f"({fire.get('period_start')} a {fire.get('period_end')}, confiança {fire.get('confidence')}), "
-                f"despesa média {eur(fire.get('average_expenses', 0), self.app.theme.privacy)}/mês, "
-                f"poupança média {eur(fire.get('average_savings', 0), self.app.theme.privacy)}/mês "
-                f"e retorno real líquido estimado de {percent(fire.get('annual_real_rate_pct', 0))}/ano.</p>"
-            )
-        if fire.get("available"):
-            self.fire_lbl.setText(txt)
 
         colours = [GREEN, BLUE, PURPLE, ORANGE, PINK, TEAL, YELLOW, MINT]
         donut_data = []

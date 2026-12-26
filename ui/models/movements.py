@@ -96,6 +96,8 @@ class MovementsTableModel(QAbstractTableModel):
             and 0 <= section < len(self.HEADERS)
         ):
             return self.HEADERS[section]
+        if role == Qt.TextAlignmentRole and orientation == Qt.Horizontal and section in (8, 10):
+            return int(Qt.AlignRight | Qt.AlignVCenter)
         return None
 
     def row_object(self, row: int) -> Optional[Any]:

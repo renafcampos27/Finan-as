@@ -7,6 +7,7 @@ from collections.abc import Iterable
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import QFrame, QPushButton, QWidget
 
+from ui.components.icon_text import IconButton
 from ui.core.layouts import FlowLayout
 
 
@@ -24,7 +25,7 @@ class SectionBar(QFrame):
         self.buttons: dict[str, QPushButton] = {}
         self.active = ""
         for key, label in sections:
-            button = QPushButton(label.replace("&", "&&"))
+            button = IconButton(label.replace("&", "&&"))
             button.setObjectName("SectionTab")
             button.setCheckable(True)
             button.setCursor(Qt.PointingHandCursor)

@@ -143,7 +143,7 @@ def test_sub_02_search_filter_and_detect_recurring(qapp, mock_app):
     # Verificar presença dos componentes
     assert hasattr(page, "search_input")
     assert hasattr(page, "detect_btn")
-    assert page.search_input.placeholderText() == "🔍 Pesquisar subscrição..."
+    assert page.search_input.placeholderText() == "Pesquisar subscrição..."
 
     # Inserir duas subscrições de teste
     mock_app.repo.add_subscription(

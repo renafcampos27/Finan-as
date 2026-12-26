@@ -12,7 +12,7 @@ from PySide6.QtWidgets import QSizePolicy
 
 from ui.components.charts.base import StableChart
 from ui.components.charts.utils import (
-    _chart_bg,
+    draw_chart_surface,
     _chart_grid,
     _chart_muted,
     _chart_text,
@@ -330,7 +330,7 @@ class TreemapChart(StableChart):
 
     def render_chart(self, painter: QPainter):
         theme = self.theme_provider()
-        painter.fillRect(self.rect(), _chart_bg(theme))
+        draw_chart_surface(painter, self.rect(), theme)
         items = self._sorted_items()
         total = sum(value for _label, value, _color in items)
         if total <= 0:

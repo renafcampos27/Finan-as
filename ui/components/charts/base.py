@@ -31,7 +31,7 @@ from PySide6.QtWidgets import (
 
 from ui.components.chart_details import ChartDetailDialog
 from ui.components.charts.utils import (
-    _chart_bg,
+    draw_chart_surface,
     _chart_grid,
     _chart_muted,
     _chart_text,
@@ -39,7 +39,7 @@ from ui.components.charts.utils import (
 )
 from ui.core.theme import Theme
 from utils.app_logging import log_exception
-from utils.helpers import eur, format_period_variation, safe_float
+from utils.helpers import decimal_commas, eur, format_period_variation, safe_float
 from utils.output_security import mask_euro_amounts
 from utils.qt_runtime import is_qt_valid
 
@@ -775,7 +775,7 @@ class StableChart(QWidget):
             elif field_type == "money":
                 difference_text = self._format_detail_value(key, difference)
             elif field_type == "percent":
-                difference_text = f"{difference:+.1f} p.p.".replace(".", ",")
+                difference_text = decimal_commas(f"{difference:+.1f} p.p.")
             else:
                 difference_text = f"{difference:+.2f}".replace(".", ",")
             relative = difference / abs(baseline) * 100.0 if baseline else None
@@ -1649,7 +1649,7 @@ class StableChart(QWidget):
 
     def draw_error(self, painter: QPainter, exc: Exception) -> None:
         theme = self.theme_provider()
-        painter.fillRect(self.rect(), _chart_bg(theme))
+        draw_chart_surface(painter, self.rect(), theme)
         center = self.rect().center()
         badge = QRectF(center.x() - 18, center.y() - 46, 36, 36)
         painter.setPen(Qt.NoPen)

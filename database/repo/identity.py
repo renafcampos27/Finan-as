@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 import uuid
-from datetime import date
+from datetime import date, timedelta
 from difflib import SequenceMatcher
 from typing import Any
 
@@ -566,7 +566,8 @@ class IdentityRepoMixin:
 
         try:
             if selected == "account":
-                today = date.today().isoformat()
+                # The balance yesterday closed with: today is still being written.
+                today = (date.today() - timedelta(days=1)).isoformat()
                 source_balance, source_known = self._account_balance_at(source, today)
                 target_balance, target_known = self._account_balance_at(target, today)
                 for table, column, display_column in (

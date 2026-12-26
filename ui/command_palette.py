@@ -243,6 +243,8 @@ def _sentence_entry(raw_query: str, app: "LiquidFinanceApp") -> CommandEntry | N
         entry.day.strftime("%d/%m/%Y"),
         category or "sem categoria",
     ]
+    if len(app.repo.financial_accounts()) > 1:
+        details.append("Conta principal")
     return CommandEntry(
         "action",
         f"➕  {'Receita' if entry.amount > 0 else 'Despesa'}: " + " · ".join(details),
@@ -254,6 +256,8 @@ def _sentence_entry(raw_query: str, app: "LiquidFinanceApp") -> CommandEntry | N
             income=entry.amount > 0,
             day=entry.day,
             category=category,
+            # Nothing is left to say: it was all read back in this line.
+            ask=not (category and entry.certain),
         ),
         button="quick_btn",
     )
@@ -493,7 +497,7 @@ class CommandPaletteDialog(QDialog):
         layout.addWidget(self.results, 1)
 
         tools = QHBoxLayout()
-        self.favorite_btn = QPushButton("☆ Adicionar aos favoritos", self)
+        self.favorite_btn = QPushButton("Adicionar aos favoritos", self)
         self.favorite_btn.clicked.connect(self._toggle_favorite)
         self.clear_btn = QPushButton("Limpar recentes", self)
         self.clear_btn.clicked.connect(self._clear_recent)
@@ -571,7 +575,7 @@ class CommandPaletteDialog(QDialog):
             and entry.route in self._favorites
         )
         self.favorite_btn.setText(
-            "★ Remover dos favoritos" if favorite else "☆ Adicionar aos favoritos"
+            "Remover dos favoritos" if favorite else "☆ Adicionar aos favoritos"
         )
         self.clear_btn.setEnabled(
             bool(self.app._recent_pages) and not self.app.theme.privacy

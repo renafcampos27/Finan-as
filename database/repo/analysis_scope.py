@@ -3,6 +3,7 @@
 from dataclasses import dataclass
 from typing import Any
 
+from database.net_flows import flow_factor, flow_table
 from database.validation import (
     sql_external_financial_flow,
     sql_finite_number,
@@ -29,6 +30,7 @@ class AnalysisScope:
                 "Comerciante",
                 "Forma de pagamento",
                 "Conta",
+                "Etiqueta",
                 "Mês",
                 "Dia",
                 "Data",
@@ -44,7 +46,9 @@ class AnalysisScope:
             raise ValueError("Seleção de análise inválida.")
 
 
-def contributions(group: str, basis: str, kind: str, *, exclusive: bool = False) -> str:
+def contributions(
+    repo: Any, group: str, basis: str, kind: str, *, exclusive: bool = False
+) -> str:
     """Only SQL constants enter the statement. Bind dates and keys separately."""
     column = "purchase_date" if basis == "Compra" else "payment_date"
     day = f"COALESCE(NULLIF(m.{column},''), t.date)"
@@ -54,6 +58,7 @@ def contributions(group: str, basis: str, kind: str, *, exclusive: bool = False)
         "Comerciante": "m.merchant",
         "Forma de pagamento": "m.payment_method",
         "Conta": "COALESCE(a.name,t.account)",
+        "Etiqueta": "TRIM(tg.value)",
         "Mês": f"substr({day},1,7)",
         "Dia": day,
         "Data": day,
@@ -69,18 +74,24 @@ def contributions(group: str, basis: str, kind: str, *, exclusive: bool = False)
         valid = (
             f"AND (s.id IS NULL OR {sql_finite_number('s.amount', non_negative=True)})"
         )
-        amount = """CASE WHEN s.id IS NULL THEN t.amount
-                         WHEN t.amount < 0 THEN -s.amount ELSE s.amount END"""
+        amount = f"""CASE WHEN s.id IS NULL THEN t.amount
+                         ELSE (CASE WHEN t.amount < 0 THEN -s.amount ELSE s.amount END)
+                              *{flow_factor(repo)} END"""
         split = "s.id IS NOT NULL"
     elif group == "Conta":
         joins = "LEFT JOIN financial_accounts a ON a.stable_id=t.account_id AND t.account_id<>''"
         key = "CASE WHEN COALESCE(t.account_id,'')='' THEN 'name:'||t.account ELSE 'id:'||t.account_id END"
+    elif group == "Etiqueta":
+        # "lisboa, férias" counts once under each of the two.
+        joins = """JOIN json_each('["'||REPLACE(REPLACE(REPLACE(
+            IFNULL(m.tags,''),'\\',''),'"',''),',','","')||'"]') tg ON TRIM(tg.value)<>''"""
+        key = "LOWER(TRIM(tg.value))"
     sign = {"Despesas": "AND t.amount<0", "Receitas": "AND t.amount>0"}.get(kind, "")
     bound = "<" if exclusive else "<="
     return f"""
         SELECT t.id AS tx, {key} AS group_key, {field} AS display_name,
                {day} AS financial_date, {amount} AS contribution, {split} AS is_split
-        FROM transactions t LEFT JOIN transaction_meta m ON m.transaction_id=t.id
+        FROM {flow_table(repo)} t LEFT JOIN transaction_meta m ON m.transaction_id=t.id
         {joins}
         WHERE {day} >= ? AND {day} {bound} ? {sign}
           AND {sql_external_financial_flow("t.category")}
@@ -92,7 +103,7 @@ def contributions(group: str, basis: str, kind: str, *, exclusive: bool = False)
 def grouped_rows(
     repo: Any, start: str, end: str, group: str, basis: str, kind: str, exclusive: bool
 ) -> list[dict[str, Any]]:
-    source = contributions(group, basis, kind, exclusive=exclusive)
+    source = contributions(repo, group, basis, kind, exclusive=exclusive)
     order = (
         "display_name ASC"
         if group in ("Mês", "Dia", "Data")

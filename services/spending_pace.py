@@ -13,6 +13,7 @@ from datetime import date, timedelta
 from typing import TYPE_CHECKING, Any
 
 from services.cashflow_forecast import CashflowForecastService
+from services.payments import PaymentsService
 from utils.helpers import add_months, iso, parse_flexible_date, row_get, safe_float
 
 if TYPE_CHECKING:
@@ -37,6 +38,8 @@ class CategoryPace:
 
     variable: float = 0.0
     pending_fixed: float = 0.0
+    # The part of ``pending_fixed`` nobody marked: rent, electricity...
+    pending_detected: float = 0.0
     previous_variable: float = 0.0
 
 
@@ -107,13 +110,11 @@ def category_paces(
     older = _month_items(repo, add_months(month_start, -2), previous_start)
     bills_now, bills_before, bills_older = map(_single_bills, (current, previous, older))
 
-    explicit = CashflowForecastService(repo, None)  # type: ignore[arg-type]
+    explicit = CashflowForecastService(repo, PaymentsService(repo))
     signatures, linked_ids = explicit._explicit_spend_identifiers()
 
-    def is_fixed(item: _Item, others: tuple[dict[tuple[str, str], _Item], ...]) -> bool:
-        if item.movement_id in linked_ids or _BILL_WORDS & set(item.key.split()):
-            return True
-        if any(
+    def marked(item: _Item) -> bool:
+        return any(
             explicit._event_matches_signature(
                 description=item.description,
                 amount=item.amount,
@@ -121,7 +122,12 @@ def category_paces(
                 signature=signature,
             )
             for signature in signatures
-        ):
+        )
+
+    def is_fixed(item: _Item, others: tuple[dict[tuple[str, str], _Item], ...]) -> bool:
+        if item.movement_id in linked_ids or _BILL_WORDS & set(item.key.split()):
+            return True
+        if marked(item):
             return True
         key = (item.category, item.key)
         return any(_same_bill(item, bills.get(key)) for bills in others)
@@ -129,6 +135,7 @@ def category_paces(
     variable: dict[str, float] = defaultdict(float)
     previous_variable: dict[str, float] = defaultdict(float)
     pending: dict[str, float] = defaultdict(float)
+    detected: dict[str, float] = defaultdict(float)
     for item in current:
         alone = (item.category, item.key) in bills_now
         budget = safe_float(budgets.get(item.category))
@@ -145,12 +152,22 @@ def category_paces(
     for key, bill in bills_before.items():
         if key in seen_now or not _same_bill(bill, bills_older.get(key)):
             continue
+        if marked(bill):
+            continue
         if reference < next_month and reference.day <= bill.day + _LATE_BILL_DAYS:
             pending[key[0]] += bill.amount
+            detected[key[0]] += bill.amount
+    for category, amount in explicit.marked_bills(
+        reference, month_start, next_month - timedelta(days=1)
+    ).items():
+        pending[category] += amount
 
     return {
         category: CategoryPace(
-            variable[category], pending[category], previous_variable[category]
+            variable=variable[category],
+            pending_fixed=pending[category],
+            pending_detected=detected[category],
+            previous_variable=previous_variable[category],
         )
         for category in {*variable, *previous_variable, *pending}
     }

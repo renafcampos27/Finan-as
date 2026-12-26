@@ -258,13 +258,14 @@ def test_transaction_keyboard_entry_can_reach_and_activate_save(qapp, repo):
 def test_transfer_keyboard_fields_and_confirmation(qapp, repo):
     parent = QWidget()
     parent.resize(760, 480)
+    repo.create_account("Conta destino sintetica")
     dialog = TransferDialog(repo, parent)
     try:
         parent.show()
         dialog.show()
         qapp.processEvents()
-        dialog.dest.lineEdit().selectAll()
-        QTest.keyClicks(dialog.dest.lineEdit(), "Conta destino sintetica")
+        dialog.dest.setFocus()
+        QTest.keyClick(dialog.dest, Qt.Key_Home)
         dialog.amount.setFocus()
         dialog.amount.selectAll()
         QTest.keyClicks(dialog.amount, "10,50")

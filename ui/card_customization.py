@@ -114,7 +114,7 @@ class PageCardCustomizationDialog(ReleasedAfterExec, QDialog):
             disable.toggled.connect(
                 lambda checked, show_box=show: self._toggle_permanent(show_box, checked)
             )
-            phrase_btn = QPushButton("⚙️ Elementos…")
+            phrase_btn = QPushButton("Elementos…")
             phrase_btn.setObjectName("CardPhraseTableBtn")
             phrase_btn.setToolTip("Personalizar ou desativar elementos dinâmicos deste card (frases, base real, badges, métricas)")
             phrase_btn.clicked.connect(
